@@ -111,3 +111,14 @@ test("alleen een zoekprofiel levert zonder herleidbare woningtip geen opvolgconc
       binnenBedenktijd: false, verslag: "" } }, request);
   assert.deepEqual(result, { body: "", summary: "" });
 });
+
+test("een tussenstap met marktcriteria en samenvatting mag zonder concepttekst zoeken", () => {
+  const query = { cities: ["Stad"], minPrice: null, maxPrice: 420000, bedrooms: 3, kind: null, keywords: [] };
+  let searched = false;
+  const step = parseWhatsAppReplySuggestion(responseWith(JSON.stringify({ body: "", summary: "Geeft andere zoekwensen door", marketSearch: query })), q => {
+    assert.equal(q.bedrooms, 3);
+    searched = true;
+  });
+  assert.ok(searched);
+  assert.deepEqual(step, { body: "", summary: "" });
+});

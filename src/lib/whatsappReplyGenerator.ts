@@ -106,9 +106,10 @@ export function parseWhatsAppReplySuggestion(response: unknown, onSearch?: (quer
   } catch {
     throw new Error("Ongeldig concept van generator");
   }
+  let search: MarketSearch | null = null;
   if (draft && onSearch) {
     if (!("marketSearch" in draft)) throw Error("Marktbeslissing ontbreekt");
-    if (draft.marketSearch !== null) onSearch(parseMarketSearch(draft.marketSearch));
+    if (draft.marketSearch !== null) search = parseMarketSearch(draft.marketSearch);
     delete draft.marketSearch;
   }
   if (!draft || Object.keys(draft).length !== 2 || typeof draft.body !== "string" || typeof draft.summary !== "string") {
@@ -116,9 +117,10 @@ export function parseWhatsAppReplySuggestion(response: unknown, onSearch?: (quer
   }
   const body = draft.body.trim();
   const summary = draft.summary.trim();
-  if (body.length > WHATSAPP_REPLY_TEXT_LIMIT || summary.length > 160 || (!body && summary)) {
+  if (body.length > WHATSAPP_REPLY_TEXT_LIMIT || summary.length > 160 || (!body && summary && !search)) {
     throw new Error("Ongeldig concept van generator");
   }
+  if (search) onSearch?.(search);
   return { body, summary: body ? safeWhatsAppReplySummary(summary) : "" };
 }
 
@@ -146,6 +148,7 @@ export async function generateWhatsAppReplySuggestion(generator: Generator, cont
     `Kies voor summary exact één van deze korte Nederlandse omschrijvingen: ${summaries.join(" | ")}.`,
     purchase,
     context.viewing ? "Dit is proactieve opvolging van een bezichtiging, geen antwoord op een appje. Schrijf in het Nederlands, tenzij de kijker een andere taal gebruikt. Gebruik het bevestigde verslag en het zoekprofiel uitsluitend als interne context. Neem geen interne beoordelingen of gevoelige details over. Is binnenBedenktijd waar, schrijf uitsluitend voor een uitdrukkelijk voor nu toegezegde actie of een concrete vraag waarvoor de kijker al een antwoord verwacht. Geef anders lege strings zonder marktzoekopdracht. Respecteer bedenktijd, afgesproken datum, eigen initiatief van de kijker en voorkeurskanaal. Is de belofte nog niet aan de beurt, wacht de kijker zelf af, wil deze geen contact, of is er geen concrete aanleiding, geef lege strings en marketSearch null indien gevraagd. Maak alleen een concept dat nu een vastgelegde open vraag concreet beantwoordt, een beloofde actie daadwerkelijk invult, de geverifieerde gewijzigde vraagprijs deelt of een specifieke nieuwe woning onderbouwd aan bekende wensen koppelt. Een los zoekprofiel is alleen aanleiding als er werkelijk een passende woning in homes is. Een afgewezen specifieke woning sluit een gewenste andere match niet uit. Ontbreekt zo’n match, bruikbaar antwoord of toegezegde informatie, geef lege strings. Geen peiling van interesse, herhaling van wensen, vrijblijvende vraag, ongevraagd dienstenaanbod, fictieve toezegging of standaardlink naar de bezichtigde woning." : "",
+    context.viewing && lookup ? "Voor de marktbeslissing tellen de woonwensen in het bevestigde verslag en een actief zoekprofiel ook als zoekvraag, ook zonder inkomend bericht. Is een woningtip nu gepast en sluit geen eigen woning aan op de doorslaggevende wensen, vul dan verplicht marketSearch met de bekende criteria. Wacht die zoekstap af voordat je beslist dat er geen passende woning is. Is contact nog niet aan de beurt, laat marketSearch null." : "",
   ].join(" ");
   const input = JSON.stringify({
     ...(generator.account === "office" && context.previousOfficeMessage
