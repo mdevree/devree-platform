@@ -7,7 +7,7 @@ import {
 
 /**
  * POST /api/ai/follow-up-drafts/prepare-bezichtigingen
- * Maakt WhatsApp-conceptberichten aan voor bezichtigingen van 24-48 uur geleden,
+ * Maakt WhatsApp-conceptberichten aan bij een concrete aanleiding na een bezichtiging,
  * tenzij er sindsdien al contact is geweest. Verzendt niets; concepten worden
  * beoordeeld via de digitale medewerker. Aangeroepen door n8n (schedule) of
  * handmatig vanuit het dashboard. Body: { dryRun?: boolean }.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appointmentFollowUp, isMailNote, isOriginalViewingConfirmation, nextAppointment } from "./viewingFollowUpContext";
+import { confirmedViewingText, appointmentFollowUp, isMailNote, isOriginalViewingConfirmation, nextAppointment } from "./viewingFollowUpContext";
 
 const source = { mauticContactId: 123, agrcode: "ABC", relationRelationid: "10" };
 const when = new Date("2026-12-01T14:00:00Z");
@@ -30,4 +30,14 @@ test("onderscheid ontvangen mail, de eigen afspraakbevestiging en een andere won
   assert.ok(isOriginalViewingConfirmation(text, "Voorbeeldstraat 20"));
   assert.ok(!isOriginalViewingConfirmation(text, "Voorbeeldstraat 2"));
   assert.ok(!isOriginalViewingConfirmation(text.replace("verzonden", "ontvangen"), "Voorbeeldstraat 20"));
+});
+
+test("alleen bevestigde notities van deze bezichtiging leveren context", () => {
+  const note = { text: "<p>Bezichtiging<br>Vervolgactie: dinsdag terugkomen op erfpacht<br>Sleutelnummer: 9<br>[Bezichtigingsverslag:id]</p>", dateTime: when.toISOString() };
+  assert.equal(confirmedViewingText(note, "id", when), "Vervolgactie: dinsdag terugkomen op erfpacht");
+  assert.equal(confirmedViewingText(note, "ander-id", when), "");
+  const legacy = { ...note, text: "Bezichtiging-aantekeningen:\nInteresse: 75/100\nNotities: ruimte voor de bakfiets belangrijk" };
+  assert.match(confirmedViewingText(legacy, "id", when), /bakfiets/);
+  assert.equal(confirmedViewingText(legacy, "id", new Date(0)), "");
+  assert.equal(confirmedViewingText({ ...legacy, text: "Concept " + legacy.text }, "id", when), "");
 });

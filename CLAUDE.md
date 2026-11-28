@@ -12,11 +12,11 @@ Werknotities voor agents die aan het De Vree Makelaardij kantoorplatform werken.
 
 ## Bezichtiging-opvolging (WhatsApp-concepten)
 
-- `POST /api/ai/follow-up-drafts/prepare-bezichtigingen` maakt WhatsApp-concepten voor bezichtigingen van 24-48 uur geleden. Aangeroepen door n8n-workflow `Bezichtiging Follow-up Concepten` (elk uur) of handmatig via de Concepten-tab.
+- `POST /api/ai/follow-up-drafts/prepare-bezichtigingen` maakt WhatsApp-concepten bij een concrete aanleiding na een bezichtiging. Aangeroepen door n8n-workflow `Bezichtiging Follow-up Concepten` (elk uur) of handmatig via de Concepten-tab.
 - Altijd human-in-the-loop: concepten (`purpose: bezichtiging_followup`, `createdBy: auto_bezichtiging`) worden nooit automatisch verzonden. Het bestaande goedkeur/verzendpad (`sendFollowUpDraft`) niet aanraken.
 - Skip-regels staan als pure, geteste beslislogica in `src/lib/bezichtigingFollowUp.ts` (`beslisFollowUp`). Outbound WhatsApp vóór de bezichtiging (afspraakbevestiging) telt bewust níét als contact; inbound vanaf 48 uur ervoor wél.
 - Idempotency via unique `(agendaAfspraakId, purpose)` op `FollowUpDraft`. Branches nooit versoepelen zonder de unique te respecteren (P2002 = skip, geen fout).
-- Instellingen in `AppSetting` key `bezichtiging_followup` (venster/caps/template/rcodeTracking/enabled); laatste run in `bezichtiging_followup_last_run`.
+- Instellingen in `AppSetting` key `bezichtiging_followup` (venster/caps/rcodeTracking/enabled); laatste run in `bezichtiging_followup_last_run`.
 - `isBezichtigingType` en de enrich-logica staan gedeeld in `src/lib/agendaEnrich.ts`; WhatsApp-JID-normalisatie gedeeld in `src/lib/phone.ts` (`toWhatsAppJid`).
 - Aandachtspunt: skip op e-mailcontact leunt op `MauticEvent` `email.send`; controleer bij Mautic-webhookwijzigingen dat dit event doorkomt.
 

@@ -1,11 +1,15 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { enrichAgendaAfspraak, isBezichtigingType } from "@/lib/agendaEnrich";
 import { normalizePhoneNumber, toWhatsAppJid } from "@/lib/phone";
-import { fetchWoningVanWordPress } from "@/lib/wordpress";
+import { findWoningByRealworksId } from "./wordpressWoning";
+import { linksIn, officePage } from "./whatsappResourceLinks";
+import { replyResources } from "./whatsappRecommendationContext";
+import { generateWhatsAppReplySuggestion, selectWhatsAppReplyGenerator } from "./whatsappReplyGenerator";
 
 import { getContact, verifyViewingRelation } from "./mautic";
-import { appointmentFollowUp, isOriginalViewingConfirmation, latestContactEmail, readNextAppointment } from "./viewingFollowUpContext";
+import { isOriginalViewingConfirmation, readViewingNotes, readNextAppointment } from "./viewingFollowUpContext";
 
 export const BEZICHTIGING_FOLLOWUP_PURPOSE = "bezichtiging_followup";
 export const BEZICHTIGING_FOLLOWUP_CREATED_BY = "auto_bezichtiging";
@@ -37,7 +41,7 @@ De Vree Makelaardij`;
 export const DEFAULT_BEZICHTIGING_FOLLOWUP_SETTINGS: BezichtigingFollowUpSettings = {
   enabled: true,
   minUrenNaBezichtiging: 24,
-  maxUrenNaBezichtiging: 48,
+  maxUrenNaBezichtiging: 14 * 24,
   maxDraftsPerRun: 10,
   maxEnrichPerRun: 5,
   contactVoorloopUren: 48,
@@ -68,6 +72,9 @@ export type SkipReason =
   | "geen_contact_koppeling"
   | "geen_telefoonnummer"
   | "geen_woninglink"
+  | "vervolgafspraak"
+  | "bedenktijd"
+  | "geen_concrete_aanleiding"
   | "max_per_run_bereikt";
 
 export interface FollowUpKandidaat {
@@ -75,6 +82,7 @@ export interface FollowUpKandidaat {
   agtype: string | null;
   agbegin: Date | null;
   aginactive: boolean | null;
+  agstatus?: string | null;
   mauticContactId: number | null;
   contactTelefoon: string | null;
 }
@@ -108,7 +116,7 @@ export function beslisFollowUp(
   settings: BezichtigingFollowUpSettings,
 ): FollowUpBeslissing {
   if (!isBezichtigingType(kandidaat.agtype)) return { maakConcept: false, reason: "geen_bezichtiging" };
-  if (kandidaat.aginactive) return { maakConcept: false, reason: "geannuleerd" };
+  if (kandidaat.aginactive || /geannuleerd|vervallen|cancel|reservering|wacht op bevestiging/i.test(kandidaat.agstatus || "")) return { maakConcept: false, reason: "geannuleerd" };
 
   const bezichtiging = kandidaat.agbegin;
   const venster = berekenVenster(now, settings);
@@ -153,6 +161,21 @@ export function renderFollowUpTemplate(template: string, vars: Record<string, st
 }
 
 const WEEKDAGEN = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+
+const localDate = (date: Date) => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(date);
+
+export function weekdaysAfterViewing(viewing: Date, now: Date) {
+  const start = Date.parse(localDate(viewing));
+  const end = Date.parse(localDate(now));
+  let count = 0;
+  for (let day = start + 86_400_000; day <= end; day += 86_400_000) {
+    const weekday = new Date(day).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) count++;
+  }
+  return count;
+}
 
 export function dagLabelVoor(bezichtigingDatum: Date, now: Date): string {
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -201,7 +224,7 @@ async function verzamelSignals(afspraak: {
   const [bestaandDraft, laatsteInbound, laatsteOutbound, laatsteCall, laatsteEmailSend, anderDraft, actieveJob, personalThread] =
     await Promise.all([
       prisma.followUpDraft.findFirst({
-        where: { agendaAfspraakId: afspraak.id, purpose: BEZICHTIGING_FOLLOWUP_PURPOSE },
+        where: { agendaAfspraakId: afspraak.id, purpose: { in: [BEZICHTIGING_FOLLOWUP_PURPOSE, "bezichtiging_followup_persoonlijk"] } },
         select: { id: true },
       }),
       conversation.OR.length
@@ -244,7 +267,7 @@ async function verzamelSignals(afspraak: {
         ? prisma.followUpDraft.findFirst({
             where: {
               status: { not: "rejected" },
-              NOT: { agendaAfspraakId: afspraak.id },
+              AND: [{ OR: [{ agendaAfspraakId: null }, { agendaAfspraakId: { not: afspraak.id } }] }],
               OR: [
                 ...(afspraak.mauticContactId ? [{ mauticContactId: afspraak.mauticContactId }] : []),
                 ...(phoneFormats.length ? [{ recipientPhone: { in: phoneFormats } }] : []),
@@ -277,6 +300,9 @@ async function verzamelSignals(afspraak: {
   };
 }
 
+// A quiet dossier is reconsidered when its inputs change, and at least twice a day for new market listings.
+const quietUntil = new Map<string, number>();
+
 export async function prepareBezichtigingFollowUpDrafts(options?: {
   dryRun?: boolean;
   now?: Date;
@@ -285,6 +311,9 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
   const dryRun = options?.dryRun === true;
   const settings = await getBezichtigingFollowUpSettings();
   const venster = berekenVenster(now, settings);
+  for (const [key, until] of quietUntil) {
+    if (until <= now.getTime()) quietUntil.delete(key);
+  }
 
   const result: PrepareRunResult = {
     ok: true,
@@ -358,6 +387,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
     const kandidaat: FollowUpKandidaat = {
       afspraakId: afspraak.id,
       agtype: afspraak.agtype,
+      agstatus: afspraak.agstatus,
       agbegin: afspraak.agbegin,
       aginactive: afspraak.aginactive,
       mauticContactId: afspraak.mauticContactId,
@@ -365,7 +395,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
     };
 
     let beslissing: FollowUpBeslissing;
-    let nextAppointment: Awaited<ReturnType<typeof readNextAppointment>> = null;
+    let report = "";
     try {
       const signals = await verzamelSignals({
         id: afspraak.id,
@@ -374,10 +404,11 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
       });
       beslissing = beslisFollowUp(kandidaat, signals, now, settings);
       if (beslissing.maakConcept && afspraak.mauticContactId && afspraak.agbegin) {
-        const [appointment, mail] = await Promise.all([
-          readNextAppointment(afspraak, now), latestContactEmail(afspraak.mauticContactId),
+        const [appointment, notes] = await Promise.all([
+          readNextAppointment(afspraak, afspraak.agbegin), readViewingNotes(afspraak.mauticContactId, afspraak.id, afspraak.agbegin),
         ]);
-        nextAppointment = appointment;
+        const mail = notes.latest;
+        report = notes.report;
         const lastWa = mostRecent(signals.laatsteWaInboundAt, signals.laatsteWaOutboundAt);
         // A recent exchange may already settle the question in the standard template.
         const recentSince = new Date(afspraak.agbegin.getTime() - 14 * 86_400_000);
@@ -387,7 +418,9 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
         const afspraakGenoemd = /\b(afgesproken|afgezegd|annuleren|verplaat(?:st|sen)|geen interesse|huis gekocht|gestopt met zoeken)\b/i;
         const openAfspraak = afspraakGenoemd.test(signals.laatsteWaTekst || "") ||
           (mail && !originalConfirmation && !nextConfirmation && afspraakGenoemd.test(mail.text));
-        if (mail && !nextConfirmation && mail.at > afspraak.agbegin) {
+        if (appointment) {
+          beslissing = { maakConcept: false, reason: "vervolgafspraak" };
+        } else if (mail && !nextConfirmation && mail.at > afspraak.agbegin) {
           beslissing = { maakConcept: false, reason: "recent_email_contact" };
         } else if (openAfspraak || (lastWa && lastWa >= recentSince) || (mail && mail.at >= recentSince && !originalConfirmation && !nextConfirmation)) {
           beslissing = { maakConcept: false, reason: "contacthistorie_beoordelen" };
@@ -412,36 +445,69 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
     }
 
     try {
-      const woning = afspraak.project?.realworksId
-        ? await fetchWoningVanWordPress(afspraak.project.realworksId).catch(() => null)
-        : null;
-      const woningUrl = woning?.link || null;
-      if (!woningUrl) {
-        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid ?? null, reason: "geen_woninglink" });
+      const when = afspraak.agbegin!;
+      const werkdagen = weekdaysAfterViewing(when, now);
+      if (werkdagen < 3 && !report) {
+        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "bedenktijd" });
         continue;
       }
-
-      const woningTitel = woning?.titel
-        || afspraak.project?.woningAdres
-        || afspraak.project?.name
-        || afspraak.aglocation
-        || "de woning";
-      const naam = afspraak.contactNaam || afspraak.lead?.naam || "";
-      const trackedUrl = metRcode(woningUrl, afspraak.agrcode, settings.rcodeTracking);
-      const body = nextAppointment
-        ? appointmentFollowUp(naam || "mevrouw/meneer", woningTitel, nextAppointment, trackedUrl)
-        : renderFollowUpTemplate(settings.templateBody, {
-          naam: naam || "mevrouw/meneer",
-          woningTitel,
-          woningUrl: trackedUrl,
-          dagLabel: afspraak.agbegin ? dagLabelVoor(afspraak.agbegin, now) : "onlangs",
-        });
+      const code = afspraak.project?.realworksId || afspraak.agobjcode;
+      const listing = code ? await findWoningByRealworksId(code) : null;
+      if (listing?.errorStatus) throw Error("Woninginformatie tijdelijk niet beschikbaar");
+      const acf = listing?.woning?.acf;
+      const address = (acf?.straat && acf.huisnummer ? acf.straat + " " + acf.huisnummer : afspraak.project?.woningAdres) || "";
+      const priceChange = werkdagen >= 3 && acf?.straat && acf.huisnummer && acf.plaats && acf.koopsom && acf.status?.toLowerCase() === "beschikbaar"
+        ? await prisma.realworksObjectMutation.findFirst({
+            where: { street: acf.straat, houseNumber: String(acf.huisnummer), city: acf.plaats,
+              mutationDate: { gt: when, lte: now } },
+            orderBy: [{ mutationDate: "desc" }, { receivedAt: "desc" }],
+            select: { mutationType: true, askingPrice: true },
+          }) : null;
+      const price = priceChange?.mutationType === "price_changed" && priceChange.askingPrice === Number(acf?.koopsom)
+        ? priceChange.askingPrice : undefined;
+      const resources = await replyResources({ mauticContactId: afspraak.mauticContactId, conversationId: null }, [report], address);
+      const hasSearch = !!(resources.preferences?.length || resources.locations?.length || resources.budgets?.length);
+      if (!report && !price && !hasSearch) {
+        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
+        continue;
+      }
+      const generator = selectWhatsAppReplyGenerator("office");
+      if (!generator) throw Error("Conceptgenerator niet ingesteld");
+      const contactNaam = afspraak.contactNaam || afspraak.lead?.naam || "";
+      const naam = contactNaam.includes("@") ? "" : contactNaam;
+      const viewing = { woning: address, bezichtigdOp: localDate(when), vandaag: localDate(now),
+          verslag: report, naam, prijswijziging: price || undefined, binnenBedenktijd: werkdagen < 3 };
+      const fingerprint = createHash("sha256").update(JSON.stringify([afspraak.id, viewing, resources])).digest("hex");
+      if (!dryRun && quietUntil.has(fingerprint)) {
+        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
+        continue;
+      }
+      const suggestion = await generateWhatsAppReplySuggestion(generator, { inbound: [], resources, viewing });
+      if (!suggestion.body) {
+        if (!dryRun) quietUntil.set(fingerprint, now.getTime() + 6 * 3_600_000);
+        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
+        continue;
+      }
+      let body = suggestion.body;
+      const links = [...new Set(linksIn(body))].map(url => {
+        const item = [...resources.homes, ...resources.pages].find(resource => resource.url === url);
+        const woning = resources.homes.some(home => home.url === url);
+        const tracked = woning && officePage(url) ? metRcode(url, afspraak.agrcode, settings.rcodeTracking) : url;
+        if (url !== tracked) body = body.replaceAll(url, tracked);
+        return { title: item?.title || url, url: tracked, type: woning ? "woning" : "link" };
+      });
 
       if (dryRun) {
         result.created.push({ draftId: null, afspraakId: afspraak.id, recipientName: naam || null });
         continue;
       }
 
+      const currentSignals = await verzamelSignals({ id: afspraak.id, mauticContactId: kandidaat.mauticContactId, contactTelefoon: telefoon });
+      const latestDecision = beslisFollowUp(kandidaat, currentSignals, now, settings);
+      if (!latestDecision.maakConcept) {
+        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: latestDecision.reason });
+        continue;
+      }
       const draft = await prisma.followUpDraft.create({
         data: {
           channel: "whatsapp",
@@ -453,7 +519,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
           recipientPhone: telefoon,
           recipientEmail: afspraak.contactEmail,
           body,
-          links: [{ title: woningTitel, url: trackedUrl, type: "woning" }],
+          links,
           status: "draft",
           createdBy: BEZICHTIGING_FOLLOWUP_CREATED_BY,
         },

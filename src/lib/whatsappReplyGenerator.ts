@@ -42,7 +42,8 @@ const OFFICE_APPRAISAL = [
 type Generator =
   | { kind: "openai"; key: string; model: string; account: ReplyAccount }
   | { kind: "n8n"; endpoint: URL; secret: string; account: "office" };
-type Context = { inbound: string[]; previousOfficeMessage?: string; resources?: ReplyResources; externalMarket?: boolean };
+type Viewing = { binnenBedenktijd: boolean; woning: string; bezichtigdOp: string; vandaag: string; verslag: string; naam: string; prijswijziging?: number };
+type Context = { viewing?: Viewing; inbound: string[]; previousOfficeMessage?: string; resources?: ReplyResources; externalMarket?: boolean };
 
 export function selectWhatsAppReplyGenerator(
   account: ReplyAccount,
@@ -144,10 +145,12 @@ export async function generateWhatsAppReplySuggestion(generator: Generator, cont
     PURCHASE_ACKNOWLEDGEMENT,
     `Kies voor summary exact één van deze korte Nederlandse omschrijvingen: ${summaries.join(" | ")}.`,
     purchase,
+    context.viewing ? "Dit is proactieve opvolging van een bezichtiging, geen antwoord op een appje. Schrijf in het Nederlands, tenzij de kijker een andere taal gebruikt. Gebruik het bevestigde verslag en het zoekprofiel uitsluitend als interne context. Neem geen interne beoordelingen of gevoelige details over. Is binnenBedenktijd waar, schrijf uitsluitend voor een uitdrukkelijk voor nu toegezegde actie of een concrete vraag waarvoor de kijker al een antwoord verwacht. Geef anders lege strings zonder marktzoekopdracht. Respecteer bedenktijd, afgesproken datum, eigen initiatief van de kijker en voorkeurskanaal. Is de belofte nog niet aan de beurt, wacht de kijker zelf af, wil deze geen contact, of is er geen concrete aanleiding, geef lege strings en marketSearch null indien gevraagd. Maak alleen een concept dat nu een vastgelegde open vraag concreet beantwoordt, een beloofde actie daadwerkelijk invult, de geverifieerde gewijzigde vraagprijs deelt of een specifieke nieuwe woning onderbouwd aan bekende wensen koppelt. Een los zoekprofiel is alleen aanleiding als er werkelijk een passende woning in homes is. Een afgewezen specifieke woning sluit een gewenste andere match niet uit. Ontbreekt zo’n match, bruikbaar antwoord of toegezegde informatie, geef lege strings. Geen peiling van interesse, herhaling van wensen, vrijblijvende vraag, ongevraagd dienstenaanbod, fictieve toezegging of standaardlink naar de bezichtigde woning." : "",
   ].join(" ");
   const input = JSON.stringify({
     ...(generator.account === "office" && context.previousOfficeMessage
       ? { eerderKantoorbericht: context.previousOfficeMessage } : {}),
+    ...(context.viewing ? { bezichtigingsopvolging: context.viewing } : {}),
     inkomendeBerichtenOudsteEerst: context.inbound,
     ...(context.resources ? { kantoorbronnen: context.resources } : {}),
   });
@@ -203,5 +206,11 @@ export async function generateWhatsAppReplySuggestion(generator: Generator, cont
   }
   const allowed = new Set([...(context.resources?.pages || []), ...(context.resources?.homes || [])].map(item => item.url));
   if (linksIn(suggestion.body).some(url => !allowed.has(url))) throw Error("Concept bevat een niet-geverifieerde link");
+  if (context.viewing && !context.viewing.verslag && !context.viewing.prijswijziging &&
+      !context.resources?.homes.some(home => home.url
+        ? linksIn(suggestion.body).includes(home.url)
+        : suggestion.body.toLowerCase().includes(home.title.toLowerCase()) && !!home.broker && suggestion.body.toLowerCase().includes(home.broker.toLowerCase()))) {
+    return { body: "", summary: "" };
+  }
   return suggestion;
 }

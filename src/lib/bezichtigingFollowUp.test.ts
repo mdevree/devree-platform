@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_BEZICHTIGING_FOLLOWUP_SETTINGS,
   berekenVenster,
+  weekdaysAfterViewing,
   beslisFollowUp,
   dagLabelVoor,
   metRcode,
@@ -58,9 +59,9 @@ test("skipt niet-bezichtigingen en geannuleerde afspraken", () => {
   );
 });
 
-test("skipt bezichtigingen buiten het 24-48u venster", () => {
+test("skipt bezichtigingen buiten het ingestelde venster", () => {
   const teRecent = new Date(NOW.getTime() - 12 * 3_600_000);
-  const teOud = new Date(NOW.getTime() - 72 * 3_600_000);
+  const teOud = new Date(NOW.getTime() - 15 * 24 * 3_600_000);
   assert.deepEqual(
     beslisFollowUp({ ...KANDIDAAT, agbegin: teRecent }, GEEN_SIGNALEN, NOW, SETTINGS),
     { maakConcept: false, reason: "buiten_venster" },
@@ -159,9 +160,9 @@ test("skipt zonder contactkoppeling of bruikbaar telefoonnummer", () => {
   );
 });
 
-test("berekenVenster geeft 24-48u venster", () => {
+test("berekenVenster bekijkt twee weken vanaf 24 uur na de bezichtiging", () => {
   const venster = berekenVenster(NOW, SETTINGS);
-  assert.equal(venster.from.toISOString(), new Date(NOW.getTime() - 48 * 3_600_000).toISOString());
+  assert.equal(venster.from.toISOString(), new Date(NOW.getTime() - 14 * 24 * 3_600_000).toISOString());
   assert.equal(venster.to.toISOString(), new Date(NOW.getTime() - 24 * 3_600_000).toISOString());
 });
 
@@ -203,4 +204,10 @@ test("toWhatsAppJid normaliseert NL-nummers naar JID", () => {
   assert.equal(toWhatsAppJid("0031612345678"), "31612345678@s.whatsapp.net");
   assert.equal(toWhatsAppJid("12"), null);
   assert.equal(toWhatsAppJid(""), null);
+});
+
+test("weekend en overgang naar wintertijd tellen niet als werkdagen", () => {
+  const friday = new Date("2026-10-23T15:00:00+02:00");
+  assert.equal(weekdaysAfterViewing(friday, new Date("2026-10-25T20:00:00+01:00")), 0);
+  assert.equal(weekdaysAfterViewing(friday, new Date("2026-10-28T10:00:00+01:00")), 3);
 });

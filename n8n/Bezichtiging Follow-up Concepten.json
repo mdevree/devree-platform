@@ -2,7 +2,7 @@
   {
     "id": "BezichtFollowup1",
     "name": "Bezichtiging Follow-up Concepten (WhatsApp drafts)",
-    "description": "Roept elk uur het platform aan om WhatsApp-conceptberichten klaar te zetten voor bezichtigingen van 24-48 uur geleden. Het platform slaat kijkers over met recent contact; verzenden gebeurt altijd handmatig via de digitale medewerker.",
+    "description": "Roept elk uur het platform aan om WhatsApp-conceptberichten klaar te zetten bij een concrete aanleiding na een bezichtiging. Het platform slaat kijkers over met recent contact; verzenden gebeurt altijd handmatig via de digitale medewerker.",
     "active": false,
     "isArchived": false,
     "nodes": [

@@ -102,3 +102,12 @@ test("the parser rejects malformed or actionable JSON and allowlists notificatio
   assert.equal(safeWhatsAppReplySummary("Heeft mogelijk een taxatie nodig"), "Heeft mogelijk een taxatie nodig");
   assert.equal(safeWhatsAppReplySummary("Existing unapproved summary"), "Vraagt om een antwoord op WhatsApp");
 });
+
+test("alleen een zoekprofiel levert zonder herleidbare woningtip geen opvolgconcept op", async () => {
+  const generator = selectWhatsAppReplyGenerator("office", gateway)!;
+  const request: typeof fetch = async () => Response.json(responseWith(JSON.stringify({ body: "Hoe vond u de woning?", summary: "" })));
+  const result = await generateWhatsAppReplySuggestion(generator, { inbound: [], resources: { pages: [], homes: [] },
+    viewing: { naam: "", woning: "Teststraat 1", bezichtigdOp: "2026-11-20", vandaag: "2026-11-26",
+      binnenBedenktijd: false, verslag: "" } }, request);
+  assert.deepEqual(result, { body: "", summary: "" });
+});

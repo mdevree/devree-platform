@@ -67,18 +67,37 @@ export function isOriginalViewingConfirmation(text: string, address: string | un
   return !!subject && (subject === prefix || subject.startsWith(prefix + " te ") || subject.startsWith(prefix + ","));
 }
 
-export async function latestContactEmail(contactId: number) {
+export function confirmedViewingText(note: { text: string; dateTime: string }, afspraakId: string, when: Date) {
+  const text = note.text.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+  const marker = "[Bezichtigingsverslag:" + afspraakId + "]";
+  const mobile = text.startsWith("Bezichtiging\n") && text.endsWith(marker);
+  const legacy = text.startsWith("Bezichtiging-aantekeningen:") && new Date(note.dateTime).getTime() === when.getTime();
+  if (!mobile && !legacy) return "";
+  return text.replace(marker, "").split("\n").slice(1)
+    .filter(line => !/^\s*(?:Interesse|Status|Verkoopgesprek):/i.test(line))
+    .filter(line => !/sleutelnummer|sleutelcode|alarmcode|toegangscode/i.test(line))
+    .join("\n").trim().slice(0, 4000);
+}
+
+export async function readViewingNotes(contactId: number, afspraakId: string, when: Date) {
+  let report = "";
+  let reportId = 0;
   let start = 0;
   let latest: { at: Date; text: string } | null = null;
   for (;;) {
     const page = await getMauticNotesPage(contactId, start);
     for (const note of page.notes) {
+      const confirmed = confirmedViewingText(note, afspraakId, when);
+      if (confirmed && note.id > reportId) {
+        report = confirmed;
+        reportId = note.id;
+      }
       if (!isMailNote(note.text)) continue;
       const at = new Date(note.dateTime);
       if (!note.dateTime || !Number.isFinite(at.getTime())) throw Error("Onbekende datum bij contactmail");
       if (!latest || at > latest.at) latest = { at, text: note.text };
     }
-    if (page.nextStart === null) return latest;
+    if (page.nextStart === null) return { latest, report };
     if (page.nextStart <= start) throw Error("Contactmail is onvolledig opgehaald");
     start = page.nextStart;
   }
