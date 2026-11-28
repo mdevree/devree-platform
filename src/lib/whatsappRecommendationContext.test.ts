@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mentionsAddress, normal } from "./whatsappRecommendationContext";
+import { listingFacts, mentionsAddress, normal } from "./whatsappRecommendationContext";
 import { officePage, sentPageHashes } from "./whatsappResourceLinks";
 import { generateWhatsAppReplySuggestion } from "./whatsappReplyGenerator";
 
@@ -50,4 +50,11 @@ test("zoekt pas extern als eigen aanbod niet past, en geeft de historie nooit aa
   assert.match(result.body,/Teststraat 23/);assert.equal(lookups,1);
   await generateWhatsAppReplySuggestion(g,{inbound:["Eigenstraat lijkt me mooi"],resources},async()=>completion({body:"Eigenstraat 7 heeft een lift.",summary:"Stelt een vraag over een woning",marketSearch:null}));
   assert.equal(lookups,1);
+});
+
+test("parkeerligging blijft beschikbaar naast het algemene parkeerlabel", () => {
+  assert.match(listingFacts("Openbaar parkeren.", "public_in_front"), /direct voor de woning/);
+  assert.match(listingFacts("Openbaar parkeren.", "pedestrian_front"), /aan een voetpad/);
+  assert.match(listingFacts("De voordeur ligt aan een autovrij pad. Openbaar parkeren.", null), /autovrij pad/);
+  assert.equal(listingFacts("Openbaar parkeren.", null), "Openbaar parkeren.");
 });

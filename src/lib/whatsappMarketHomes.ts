@@ -67,8 +67,10 @@ export async function marketHomes(query: MarketSearch, known: Known): Promise<Ho
       .map(f=>f.label+": "+f.value).join(". ");
     const keywords = q.keywords.map(normal);
     const score = (s:string)=>keywords.filter(k=>normal(s).includes(k)).length;
-    const excerpts = text.split(/(?<=[.!?])\s+/).filter(s=>score(s)>0).sort((a,b)=>score(b)-score(a)).slice(0,3);
-    const description = [c.bedrooms !== null ? c.bedrooms+" slaapkamers" : "",details,...excerpts].filter(Boolean).join(". ").slice(0,1300);
+    const sentences = text.split(/(?<=[.!?])\s+/);
+    const access = sentences.filter(s=>/voetpad|autovrij|voetganger|parker(?:en|ing).*voor de deur|parkeerplaats.*voor de (?:deur|woning)/i.test(s));
+    const excerpts = sentences.filter(s=>score(s)>0 && !access.includes(s)).sort((a,b)=>score(b)-score(a)).slice(0,3);
+    const description = [c.bedrooms !== null ? c.bedrooms+" slaapkamers" : "",...access,details,...excerpts].filter(Boolean).join(". ").slice(0,1300);
     // Exchange links in the mutation email are intended for the broker. Only pass public listing URLs through.
     const url = c.sources.map(s=>s.sourceUrl || "").find(u=>/^https:\/\/(?:www\.)?funda\.nl\/detail\/koop\/[a-z0-9-]+\/[a-z0-9-]+\/\d+\/?$/i.test(u)) || "";
     return [{home:{ title,city:c.city,price,broker,description,url },score:score(description),

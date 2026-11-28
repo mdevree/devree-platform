@@ -8,6 +8,7 @@ import { officePage, pageHash, normal, mentionsAddress } from "./whatsappResourc
 type Page = { title: string; url: string; information?: string };
 export type Home = Page & { city: string; price: number; description: string; broker?: string };
 export type ReplyResources = {
+  discussedHomes?: { title: string; city: string; description: string }[];
   findMarket?: (query: MarketSearch) => Promise<Home[]>;
   pages: Page[]; homes: Home[]; reference?: { title: string; price: number; city: string };
   locations?: string[]; preferences?: string[]; budgets?: { priceMin: number | null; priceMax: number | null }[];
@@ -30,19 +31,30 @@ async function wpCollection<T>(type: string, fields: string) {
   }
 }
 
+export function listingFacts(description: string, parking: unknown) {
+  const confirmed = parking === "public_in_front" ? "Openbare parkeerplaatsen direct voor de woning."
+    : parking === "pedestrian_front" ? "De voordeur ligt aan een voetpad. Direct voor de woning parkeren kan niet." : "";
+  const lines = description.split(/(?<=[.!?])\s+|\s+-\s+/);
+  const access = /park(?:eer|eren)|oprit|voetpad|autovrij|voetganger/i;
+  const facts = lines.filter(line => /slaapkamer|keuken|moderniser|renover|instapklaar/i.test(line) && !access.test(line));
+  return [confirmed, ...lines.filter(line => access.test(line)), ...facts].filter(Boolean).join(" ").slice(0, 1600);
+}
+
 type Index = { homes: (Home & { code: string; status: string })[]; pages: Page[] };
 async function publicIndex(): Promise<Index> {
-  const [posts, catalog, pages, faqs] = await Promise.all([
+  const [posts, catalog, pages, faqs, parkingSettings] = await Promise.all([
     wpCollection<WoningPost>("woning", "link,acf.plaats,acf.straat,acf.huisnummer,acf.koopsom,acf.status,acf.realworks_id,acf.aanbiedingstekst"),
     prisma.aiLinkCatalogItem.findMany({ where: { active: true, type: "dienst" }, select: { title: true, url: true } }),
     wpCollection<{ title: { rendered: string }; link: string }>("pages", "title,link"),
     wpCollection<{ title: { rendered: string }; link: string; yoast_head_json?: { description?: string } }>("faq", "title,link,yoast_head_json.description"),
+    prisma.appSetting.findMany({ where: { key: { startsWith: "woning_front_parking:" } }, select: { key: true, value: true } }),
   ]);
+  const parking = new Map(parkingSettings.map(row => [row.key, row.value]));
   const homes = posts.flatMap(w => {
     const a = w.acf, url = officePage(w.link);
     if (!a?.straat || !a.huisnummer || !Number(a.koopsom) || !url) return [];
     return [{ title: `${a.straat.trim()} ${a.huisnummer}`, city: clean(a.plaats), price: Number(a.koopsom),
-      description: clean(a.aanbiedingstekst), status: clean(a.status).toLowerCase(), code: clean(a.realworks_id), url }];
+      description: listingFacts(clean(a.aanbiedingstekst), parking.get("woning_front_parking:" + clean(a.realworks_id))), status: clean(a.status).toLowerCase(), code: clean(a.realworks_id), url }];
   });
   const publicPages = pages.filter(p => !/bedankt|checkout|inloggen|dashboard|bevestiging|betaal|akkoord|voorwaarden|privacy|mijn-|formulier/i.test(p.link))
     .map(p => ({ title: p.title.rendered, url: p.link }));
@@ -128,7 +140,10 @@ export async function replyResources(draft: Draft, messages: string[], previous?
   const asksForLink = /\b(link(?:je)?|url|webadres|woningpagina)\b/i.test(inbound) && /[?]|\b(stuur|sturen|delen|send|share|opnieuw|nogmaals|again)\b/i.test(inbound);
   const pages = catalog.pages.filter(p => !seen(p.url) || (asksForLink && score(p) > 0)).map(p => ({ p, score: score(p) }))
     .sort((a,b) => b.score-a.score).slice(0,24).map(x => x.p);
-  if (!known) return { pages, homes: [] };
+  const discussion = ` ${normal([inbound, previous].filter(Boolean).join(" "))} `;
+  const mentioned = catalog.homes.filter(h => mentionsAddress(discussion, h.title));
+  const discussedHomes = mentioned.map(({ title, city, description }) => ({ title, city, description }));
+  if (!known) return { pages, homes: [], discussedHomes };
   const projects = await prisma.project.findMany({ where: { type: "VERKOOP", projectStatus: { in: ["ACTIEF", "LIVE_FUNDA"] },
     realworksId: { not: null } }, select: { realworksId: true } });
   const active = new Set(projects.map(p => p.realworksId));
@@ -140,16 +155,12 @@ export async function replyResources(draft: Draft, messages: string[], previous?
     select: { agobjcode: true },
   });
   for (const appointment of agreements) active.delete(appointment.agobjcode);
-  const discussion = ` ${normal([inbound, previous].filter(Boolean).join(" "))} `;
-  const reference = catalog.homes.find(h => mentionsAddress(discussion, h.title));
+  const reference = mentioned[0];
   const homes = catalog.homes.filter(h => h.status === "beschikbaar" && active.has(h.code) &&
     ((!seen(h.url) && !mentionsAddress(words,h.title)) || (asksForLink && mentionsAddress(" "+normal(inbound)+" ",h.title))) &&
     (!known.budgets.length || known.budgets.some(b => (!b.priceMin || h.price >= b.priceMin) && (!b.priceMax || h.price <= b.priceMax))))
     .sort((a,b) => reference ? Math.abs(a.price-reference.price)-Math.abs(b.price-reference.price) : a.price-b.price)
-    .slice(0,12).map(({title,city,price,url,description}) => {
-      const facts = description.split(/(?<=[.!?])\s+|\s+-\s+/).filter(s => /slaapkamer|keuken|parkeren|parkeerplaats|oprit|moderniser|renover|instapklaar/i.test(s));
-      return { title,city,price,url,description: facts.join(" ").slice(0,1400) };
-    });
+    .slice(0,12).map(({title,city,price,url,description}) => ({ title,city,price,url,description }));
   const ownAddresses = new Set(catalog.homes.filter(h => active.has(h.code)).map(h => normal(h.title + " " + h.city)));
   const searchArea = " " + normal([inbound, previous, reference?.city, ...known.locations, ...known.preferences].filter(Boolean).join(" ")) + " ";
   const findMarket = (query: MarketSearch) => {
@@ -158,7 +169,7 @@ export async function replyResources(draft: Draft, messages: string[], previous?
     return marketHomes({ ...query, cities }, { words, history, ownAddresses, hashes: known.hashes,
       knownIds: known.knownIds, referencePrice: reference?.price, budgets: known.budgets });
   };
-  return { pages, homes, findMarket, locations: known.locations, budgets:known.budgets, preferences:known.preferences, ...(reference ? { reference:{title:reference.title,price:reference.price,city:reference.city} } : {}) };
+  return { pages, homes, discussedHomes, findMarket, locations: known.locations, budgets:known.budgets, preferences:known.preferences, ...(reference ? { reference:{title:reference.title,price:reference.price,city:reference.city} } : {}) };
 }
 
 export { normal, mentionsAddress } from "./whatsappResourceLinks";
