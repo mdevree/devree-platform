@@ -3,6 +3,10 @@ export function isBezichtigingsblok(type: string | null): boolean {
   return /bezichtigingsblok/i.test(type ?? "");
 }
 
+export function isIndividueleBezichtiging(type: string | null): boolean {
+  return /bezicht|viewing/i.test(type ?? "") && !isBezichtigingsblok(type);
+}
+
 export function isExpectedMissingAgendaContact(item: {
   agtype: string | null;
   agrcode: string | null;

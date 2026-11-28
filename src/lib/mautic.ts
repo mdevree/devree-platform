@@ -86,7 +86,7 @@ async function getAccessToken(signal?: AbortSignal | null): Promise<string> {
 /**
  * Doe een geauthenticeerde API call naar Mautic
  */
-async function mauticFetch(path: string, options: RequestInit = {}): Promise<Response> {
+export async function mauticFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const token = await getAccessToken(options.signal);
 
   return fetch(`${MAUTIC_URL}${path}`, {
@@ -711,7 +711,15 @@ export async function verifyViewingRelation(code: string | null, systemId: strin
     const data = await response.json();
     const rows = Object.values(data.contacts || {}) as { id: number; fields?: { all?: Record<string, unknown> } }[];
     if (rows.length > 1 || Number(data.total) > 1) throw Error("Realworks-relatie hoort bij meerdere contacten");
+    if (!data.contacts || !Number.isInteger(Number(data.total)) || Number(data.total) !== rows.length) {
+      throw Error("Onvolledig antwoord bij controle Realworks-relatie");
+    }
     if (!rows.length) continue;
+    const fields = rows[0].fields?.all;
+    if ((code && fields?.realworks_code && String(fields.realworks_code) !== code) ||
+        (systemId && fields?.systemid && String(fields.systemid) !== systemId)) {
+      throw Error("Conflicterende Realworks-relatie");
+    }
     const id = Number(rows[0].id);
     if (!Number.isSafeInteger(id) || id <= 0 || (owner && id !== owner) || String(rows[0].fields?.all?.[field]) !== value) {
       throw Error("Conflicterende Realworks-relatie");

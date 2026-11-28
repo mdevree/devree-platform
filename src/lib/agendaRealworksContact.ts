@@ -89,14 +89,16 @@ function contactFromAgendaSave(fields: Record<string, unknown>): RealworksRelati
 }
 
 export async function findRealworksContactForAgenda(
-  afspraak: AgendaContactLookupInput
+  afspraak: AgendaContactLookupInput,
+  personOnly = false,
+  db: Pick<typeof prisma, "realworksBackupCapture"> = prisma,
 ): Promise<RealworksRelationContact | null> {
   const relationId = afspraak.relationRelationid?.trim() || null;
   const agrcode = afspraak.agrcode?.trim() || null;
   const systemid = String(afspraak.systemid);
 
   const personCaptures = relationId
-    ? await prisma.realworksBackupCapture.findMany({
+    ? await db.realworksBackupCapture.findMany({
         where: {
           host: "crm.realworks.nl",
           path: "/servlets/objects/rela.person/save",
@@ -114,7 +116,9 @@ export async function findRealworksContactForAgenda(
     if (contact?.relationId === relationId) return contact;
   }
 
-  const agendaCaptures = await prisma.realworksBackupCapture.findMany({
+  if (personOnly) return null;
+
+  const agendaCaptures = await db.realworksBackupCapture.findMany({
     where: {
       host: "crm.realworks.nl",
       path: "/servlets/objects/rela.agenda/save",

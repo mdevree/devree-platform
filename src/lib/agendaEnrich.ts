@@ -1,6 +1,9 @@
+import type { AgendaAfspraak } from "@prisma/client";
+import { eligibleViewing, reconcileViewingContact } from "./viewingContactImport";
 import { prisma } from "@/lib/prisma";
 import {
   createContact,
+  getContact,
   searchContactByEmail,
   searchContactByRealworksCode,
   updateContact,
@@ -142,6 +145,21 @@ async function resolveMauticContactForAfspraak(
   return null;
 }
 
+async function contactForAppointment(afspraak: AgendaAfspraak) {
+  if (eligibleViewing(afspraak)) {
+    const result = await reconcileViewingContact(afspraak.systemid);
+    if (result.status !== "linked") return null;
+    const contact = await getContact(result.contactId);
+    if (!contact) throw Error("Gekoppeld Mautic-contact is niet beschikbaar");
+    return contact;
+  }
+  const [byCode, captured] = await Promise.all([
+    afspraak.agrcode ? searchContactByRealworksCode(afspraak.agrcode) : null,
+    findRealworksContactForAgenda(afspraak),
+  ]);
+  return resolveMauticContactForAfspraak(afspraak.agrcode, byCode, captured);
+}
+
 export type EnrichedAgendaAfspraak = NonNullable<Awaited<ReturnType<typeof enrichAgendaAfspraak>>>;
 
 /**
@@ -153,41 +171,31 @@ export async function enrichAgendaAfspraak(afspraakId: string) {
   const afspraak = await prisma.agendaAfspraak.findUnique({ where: { id: afspraakId } });
   if (!afspraak) return null;
 
-  // Parallel: Mautic-contact opzoeken via agrcode, Realworks-capture uitlezen en project zoeken.
-  const [mauticByRealworksCode, realworksContact, project] = await Promise.all([
-    afspraak.agrcode ? searchContactByRealworksCode(afspraak.agrcode) : Promise.resolve(null),
-    findRealworksContactForAgenda(afspraak),
-    afspraak.agobjcode
-      ? prisma.project.findFirst({ where: { realworksId: afspraak.agobjcode } })
-      : afspraak.projectId
-      ? prisma.project.findUnique({ where: { id: afspraak.projectId } })
-      : Promise.resolve(null),
-  ]);
-
-  const mauticContact = await resolveMauticContactForAfspraak(
-    afspraak.agrcode,
-    mauticByRealworksCode,
-    realworksContact
-  );
-
+  const projectPromise = afspraak.agobjcode
+    ? prisma.project.findFirst({ where: { realworksId: afspraak.agobjcode } })
+    : afspraak.projectId ? prisma.project.findUnique({ where: { id: afspraak.projectId } }) : null;
+  const [mauticContact, project] = await Promise.all([contactForAppointment(afspraak), projectPromise]);
+  const current = await prisma.agendaAfspraak.findUnique({where:{id:afspraak.id}});
+  if (!current || current.agrcode !== afspraak.agrcode || current.relationRelationid !== afspraak.relationRelationid) return null;
   const hasContact = mauticContact !== null;
   const hasProject = project !== null;
 
   let enrichmentStatus: string;
   if (hasContact && hasProject) enrichmentStatus = "ok";
+  else if (!hasContact && current.enrichmentStatus === "needs_review") enrichmentStatus = "needs_review";
   else if (!hasContact && !hasProject) enrichmentStatus = "no_contact";
   else if (!hasContact) enrichmentStatus = "no_contact";
   else enrichmentStatus = "no_project";
 
   const updated = await prisma.agendaAfspraak.update({
-    where: { id: afspraakId },
+    where: { id: afspraakId, agrcode: current.agrcode, relationRelationid: current.relationRelationid, mauticContactId:current.mauticContactId },
     data: {
       contactNaam: mauticContact
         ? `${mauticContact.firstname} ${mauticContact.lastname}`.trim()
         : afspraak.contactNaam,
       contactEmail: mauticContact?.email ?? afspraak.contactEmail,
       contactTelefoon: mauticContact?.mobile ?? mauticContact?.phone ?? afspraak.contactTelefoon,
-      mauticContactId: mauticContact?.id ?? afspraak.mauticContactId,
+      mauticContactId: mauticContact?.id ?? current.mauticContactId,
       projectId: project?.id ?? afspraak.projectId,
       enrichedAt: new Date(),
       enrichmentStatus,

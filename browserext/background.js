@@ -1099,3 +1099,5 @@ async function writeRealworksWoningField(task) {
 // Independent of contact sync and generic discovery captures.
 importScripts('lijst-van-zaken.js');
 importScripts('vragenlijst.js');
+
+importScripts('viewing-contact-worker.js');

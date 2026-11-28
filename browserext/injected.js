@@ -1,6 +1,72 @@
 // Draait in pagina-context (niet isolated world) — onderschept XHR én form submits van GWT
 (function () {
   const CONTACT_SAVE_PATH = '/rela.person/save';
+  let recheckViewingImport;
+  const lastViewingDayRead = new Map();
+  function contactEvidence(rows) {
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(r => r && r.agrtype === 'P' && /bezicht|viewing/i.test(r.agtype || '')
+      && !/bezichtigingsblok/i.test(r.agtype) && ![1,'1',true,'true'].includes(r.viewing_block)
+      && ![1,'1',true,'true'].includes(r.aginactive) && /^\d+$/.test(String(r.agrcode || ''))
+      && /^\d+$/.test(String(r.relation_relationid || '')) && typeof r.html_content === 'string'
+      && r.html_content.length <= 5000 && /Email:/i.test(r.html_content))
+      .map(r => ({systemid:Number(r.systemid), code:String(r.agrcode),relationId:String(r.relation_relationid),html:r.html_content}));
+  }
+
+  function collectViewingContacts(response, params, requestUrl) {
+    const origin = 'https://crm.realworks.nl';
+    const endpoint = new URL(requestUrl, window.location.href);
+    if (location.origin !== origin || endpoint.origin !== origin ||
+        endpoint.pathname !== '/servlets/objects/rela.agenda/searchAgendaDay' || !Array.isArray(response)) return;
+    const rows = contactEvidence(response);
+
+    const nonce = crypto.randomUUID();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    window.addEventListener('message', async event => {
+      if (event.source !== window || event.origin !== origin || event.data?.type !== 'DEVREE_VIEWING_DATES'
+        || event.data.nonce !== nonce || !Array.isArray(event.data.pending)) return;
+      clearTimeout(timeout);
+      controller.abort();
+      const dates = new Map();
+      const available = [];
+      for (const item of event.data.pending) {
+        if (!Number.isSafeInteger(item.systemid) || !item.at || !Number.isFinite(Date.parse(item.at))) continue;
+        const present = rows.find(row => row.systemid === item.systemid && row.code === item.code && row.relationId === item.relationId);
+        if (present) {
+          available.push(present);
+          continue;
+        }
+        const day = new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',day:'2-digit',month:'2-digit',year:'numeric'})
+          .format(new Date(item.at)).replaceAll('/','-');
+        if (!dates.has(day)) dates.set(day,new Map());
+        dates.get(day).set(item.systemid,item);
+      }
+      if (available.length) window.postMessage({type:'DEVREE_VIEWING_ROWS',rows:available},origin);
+      let remaining = 3;
+      for (const [day, wanted] of dates) {
+        if ((lastViewingDayRead.get(day) || 0) > Date.now() - 900000) continue;
+        if (!remaining--) break;
+        lastViewingDayRead.set(day,Date.now());
+        // Same read-only day view as the current calendar, with its existing employee selection.
+        const dayParams = new URLSearchParams(params);
+        dayParams.set('fromdate',day);
+        dayParams.set('todate',day);
+        try {
+          const result = await origFetch.call(window,endpoint,{method:'POST',credentials:'same-origin',redirect:'error',
+            body:dayParams,headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+          if (!result.ok) continue;
+          const found = contactEvidence(await result.json()).filter(r => {
+            const item = wanted.get(r.systemid);
+            return item && item.code === r.code && item.relationId === r.relationId;
+          });
+          if (found.length) window.postMessage({type:'DEVREE_VIEWING_ROWS',rows:found},origin);
+        } catch { /* A subsequent calendar read can retry after maintenance or login. */ }
+      }
+    },{signal:controller.signal});
+    window.postMessage({type:'DEVREE_VIEWING_PENDING',nonce},origin);
+  }
+
   const AGENDA_TARGET = '/rela.agenda/searchAgendaDay';
   const TAXATIE_PATH = '/broker.taxatie/';
   const LEAD_RESPONSE_PATH = '/broker.response/save';
@@ -1104,6 +1170,10 @@
                 employees: params.get('employees'),
               };
               window.postMessage({ type: 'REALWORKS_AGENDA', data: response, meta, url: _url }, '*');
+              collectViewingContacts(response, params, _url);
+              // The agenda webhook acknowledges before storage finishes.
+              clearTimeout(recheckViewingImport);
+              recheckViewingImport = setTimeout(() => collectViewingContacts(response, params, _url), 45000);
             } catch {}
           }
         });

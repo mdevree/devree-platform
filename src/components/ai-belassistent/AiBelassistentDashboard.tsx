@@ -51,6 +51,7 @@ type FollowUpDraft = {
 };
 
 const contactMeldingen: Record<string, string> = {
+  contactidentiteit_beoordelen: "Controleer de identiteit van de Realworks-relatie en het Mautic-contact.",
   realworks_relatie_zonder_mautic_koppeling: "Realworks-relatie bekend. De koppeling met Mautic ontbreekt.",
   geen_realworks_relatie_of_mautic_koppeling: "De geïmporteerde afspraak bevat geen Realworks-relatiecode of relatie-ID en heeft geen Mautic-koppeling.",
 };

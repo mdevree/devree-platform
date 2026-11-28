@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { enrichAgendaAfspraak, isBezichtigingType } from "@/lib/agendaEnrich";
-import { isBezichtigingsblok } from "./systemDataQuality";
+import { enrichAgendaAfspraak } from "@/lib/agendaEnrich";
+import { isIndividueleBezichtiging } from "./systemDataQuality";
 import { normalizePhoneNumber, toWhatsAppJid } from "@/lib/phone";
 import { findWoningByRealworksId } from "./wordpressWoning";
 import { linksIn, officePage } from "./whatsappResourceLinks";
@@ -64,6 +64,7 @@ export type SkipReason =
   | "geannuleerd"
   | "buiten_venster"
   | "al_concept_voor_afspraak"
+  | "contactidentiteit_beoordelen"
   | "recent_whatsapp_contact"
   | "recent_telefonisch_contact"
   | "recent_email_contact"
@@ -110,10 +111,6 @@ export function berekenVenster(now: Date, settings: BezichtigingFollowUpSettings
     from: new Date(now.getTime() - settings.maxUrenNaBezichtiging * 3_600_000),
     to: new Date(now.getTime() - settings.minUrenNaBezichtiging * 3_600_000),
   };
-}
-
-function isIndividueleBezichtiging(type: string | null): boolean {
-  return isBezichtigingType(type) && !isBezichtigingsblok(type);
 }
 
 export function beslisFollowUp(
@@ -362,6 +359,10 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
   let enriched = 0;
   for (let index = 0; index < bezichtigingen.length; index += 1) {
     let afspraak = bezichtigingen[index];
+    if (!afspraak.mauticContactId && afspraak.enrichmentStatus === "needs_review") {
+      result.skipped.push({afspraakId:afspraak.id, systemid:afspraak.systemid, reason:"contactidentiteit_beoordelen"});
+      continue;
+    }
 
     // Verrijk alleen wat nog geen contactkoppeling heeft (gecapt: Mautic/Realworks-calls).
     if ((!afspraak.mauticContactId || !afspraak.contactTelefoon) && enriched < settings.maxEnrichPerRun) {

@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
+import { eligibleViewing, reconcileViewingContact } from "@/lib/viewingContactImport";
 import { parseRwDate } from "@/lib/realworksDate";
 
 interface RealworksItem {
@@ -16,6 +17,9 @@ interface RealworksItem {
   agobjcode?: string;
   agrcode?: string;
   relation_relationid?: string | number;
+  agrtype?: string;
+  viewing_block?: boolean | number | string | null;
+  html_content?: string;
   employee_employeeid?: number;
   medewerker_fullname?: string;
   agmemo?: string;
@@ -59,6 +63,7 @@ export async function POST(req: NextRequest) {
   const existingMap = new Map(existing.map((e) => [e.systemid, e]));
 
   const changed: RealworksItem[] = [];
+  const pendingContacts = new Map<number, { code: string; relationId: string; html: string } | undefined>();
 
   for (const item of items) {
     const prev = existingMap.get(item.systemid);
@@ -87,7 +92,7 @@ export async function POST(req: NextRequest) {
 
     if (isNew || isUpdated) changed.push(item);
 
-    await prisma.agendaAfspraak.upsert({
+    const saved = await prisma.agendaAfspraak.upsert({
       where: { systemid: item.systemid },
       create: {
         systemid: item.systemid,
@@ -131,6 +136,26 @@ export async function POST(req: NextRequest) {
         alastupd: item.alastupd,
         ...resetContactEnrichment,
       },
+    });
+    if (!saved.mauticContactId && eligibleViewing(saved) && !boolOrNull(item.viewing_block)) {
+      // A day view can supply contact details even when Realworks has not changed the appointment.
+      const preview = item.agrtype === "P" && typeof item.html_content === "string" &&
+        item.html_content.length <= 5000 && /Email:/i.test(item.html_content)
+        ? { code: saved.agrcode!, relationId: saved.relationRelationid!, html: item.html_content }
+        : undefined;
+      if (preview || isNew || isUpdated || contactIdentityChanged) pendingContacts.set(saved.systemid, preview);
+    }
+  }
+
+  if (pendingContacts.size) {
+    after(async () => {
+      for (const [systemid, preview] of pendingContacts) {
+        try {
+          await reconcileViewingContact(systemid, preview);
+        } catch {
+          console.warn("Mautic-koppeling uitgesteld voor afspraak", systemid);
+        }
+      }
     });
   }
 
