@@ -50,6 +50,11 @@ type FollowUpDraft = {
   };
 };
 
+const contactMeldingen: Record<string, string> = {
+  realworks_relatie_zonder_mautic_koppeling: "Realworks-relatie bekend. De koppeling met Mautic ontbreekt.",
+  geen_realworks_relatie_of_mautic_koppeling: "De geïmporteerde afspraak bevat geen Realworks-relatiecode of relatie-ID en heeft geen Mautic-koppeling.",
+};
+
 type PrepareBezichtigingenResult = {
   ok: boolean;
   enabled: boolean;
@@ -649,7 +654,7 @@ export default function AiBelassistentDashboard() {
                   <summary className="cursor-pointer">Overgeslagen bezichtigingen</summary>
                   <ul className="mt-1 space-y-0.5">
                     {prepareResult.skipped.map((skip) => (
-                      <li key={skip.afspraakId}>{skip.systemid ?? skip.afspraakId}: {skip.reason}</li>
+                      <li key={skip.afspraakId}>{skip.systemid ?? skip.afspraakId}: {contactMeldingen[skip.reason] ?? skip.reason}</li>
                     ))}
                   </ul>
                 </details>

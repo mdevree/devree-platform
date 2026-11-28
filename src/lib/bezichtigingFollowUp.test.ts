@@ -25,6 +25,7 @@ const KANDIDAAT: FollowUpKandidaat = {
   agtype: "Bezichtiging",
   agbegin: BEZICHTIGING,
   aginactive: false,
+  heeftRealworksRelatie: true,
   mauticContactId: 42,
   contactTelefoon: "0612345678",
 };
@@ -57,6 +58,12 @@ test("skipt niet-bezichtigingen en geannuleerde afspraken", () => {
     beslisFollowUp({ ...KANDIDAAT, aginactive: true }, GEEN_SIGNALEN, NOW, SETTINGS),
     { maakConcept: false, reason: "geannuleerd" },
   );
+});
+
+test("alleen de individuele plannerafspraak komt voor opvolging in aanmerking", () => {
+  const beoordeel = (agtype: string) => beslisFollowUp({ ...KANDIDAAT, agtype }, GEEN_SIGNALEN, NOW, SETTINGS);
+  assert.deepEqual(beoordeel("Bezichtigingsblok (planner)"), { maakConcept: false, reason: "geen_bezichtiging" });
+  assert.deepEqual(beoordeel("Bezichtiging (planner)"), { maakConcept: true });
 });
 
 test("skipt bezichtigingen buiten het ingestelde venster", () => {
@@ -148,7 +155,11 @@ test("ander concept voor hetzelfde contact na de bezichtiging skipt", () => {
 test("skipt zonder contactkoppeling of bruikbaar telefoonnummer", () => {
   assert.deepEqual(
     beslisFollowUp({ ...KANDIDAAT, mauticContactId: null }, GEEN_SIGNALEN, NOW, SETTINGS),
-    { maakConcept: false, reason: "geen_contact_koppeling" },
+    { maakConcept: false, reason: "realworks_relatie_zonder_mautic_koppeling" },
+  );
+  assert.deepEqual(
+    beslisFollowUp({ ...KANDIDAAT, heeftRealworksRelatie: false, mauticContactId: null }, GEEN_SIGNALEN, NOW, SETTINGS),
+    { maakConcept: false, reason: "geen_realworks_relatie_of_mautic_koppeling" },
   );
   assert.deepEqual(
     beslisFollowUp({ ...KANDIDAAT, contactTelefoon: null }, GEEN_SIGNALEN, NOW, SETTINGS),

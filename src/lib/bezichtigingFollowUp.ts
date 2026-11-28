@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { enrichAgendaAfspraak, isBezichtigingType } from "@/lib/agendaEnrich";
+import { isBezichtigingsblok } from "./systemDataQuality";
 import { normalizePhoneNumber, toWhatsAppJid } from "@/lib/phone";
 import { findWoningByRealworksId } from "./wordpressWoning";
 import { linksIn, officePage } from "./whatsappResourceLinks";
@@ -69,7 +70,8 @@ export type SkipReason =
   | "contacthistorie_beoordelen"
   | "recent_concept_zelfde_contact"
   | "ai_belafspraak_actief"
-  | "geen_contact_koppeling"
+  | "realworks_relatie_zonder_mautic_koppeling"
+  | "geen_realworks_relatie_of_mautic_koppeling"
   | "geen_telefoonnummer"
   | "geen_woninglink"
   | "vervolgafspraak"
@@ -83,6 +85,7 @@ export interface FollowUpKandidaat {
   agbegin: Date | null;
   aginactive: boolean | null;
   agstatus?: string | null;
+  heeftRealworksRelatie: boolean;
   mauticContactId: number | null;
   contactTelefoon: string | null;
 }
@@ -109,13 +112,17 @@ export function berekenVenster(now: Date, settings: BezichtigingFollowUpSettings
   };
 }
 
+function isIndividueleBezichtiging(type: string | null): boolean {
+  return isBezichtigingType(type) && !isBezichtigingsblok(type);
+}
+
 export function beslisFollowUp(
   kandidaat: FollowUpKandidaat,
   signals: ContactSignals,
   now: Date,
   settings: BezichtigingFollowUpSettings,
 ): FollowUpBeslissing {
-  if (!isBezichtigingType(kandidaat.agtype)) return { maakConcept: false, reason: "geen_bezichtiging" };
+  if (!isIndividueleBezichtiging(kandidaat.agtype)) return { maakConcept: false, reason: "geen_bezichtiging" };
   if (kandidaat.aginactive || /geannuleerd|vervallen|cancel|reservering|wacht op bevestiging/i.test(kandidaat.agstatus || "")) return { maakConcept: false, reason: "geannuleerd" };
 
   const bezichtiging = kandidaat.agbegin;
@@ -146,7 +153,14 @@ export function beslisFollowUp(
     return { maakConcept: false, reason: "recent_concept_zelfde_contact" };
   }
 
-  if (!kandidaat.mauticContactId) return { maakConcept: false, reason: "geen_contact_koppeling" };
+  if (!kandidaat.mauticContactId) {
+    return {
+      maakConcept: false,
+      reason: kandidaat.heeftRealworksRelatie
+        ? "realworks_relatie_zonder_mautic_koppeling"
+        : "geen_realworks_relatie_of_mautic_koppeling",
+    };
+  }
   if (!kandidaat.contactTelefoon || !toWhatsAppJid(kandidaat.contactTelefoon)) {
     return { maakConcept: false, reason: "geen_telefoonnummer" };
   }
@@ -343,7 +357,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
     orderBy: { agbegin: "asc" },
   });
 
-  const bezichtigingen = afspraken.filter((afspraak) => isBezichtigingType(afspraak.agtype));
+  const bezichtigingen = afspraken.filter((afspraak) => isIndividueleBezichtiging(afspraak.agtype));
 
   let enriched = 0;
   for (let index = 0; index < bezichtigingen.length; index += 1) {
@@ -388,6 +402,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
       afspraakId: afspraak.id,
       agtype: afspraak.agtype,
       agstatus: afspraak.agstatus,
+      heeftRealworksRelatie: Boolean(afspraak.agrcode?.trim() || afspraak.relationRelationid?.trim()),
       agbegin: afspraak.agbegin,
       aginactive: afspraak.aginactive,
       mauticContactId: afspraak.mauticContactId,

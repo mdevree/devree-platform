@@ -1,4 +1,8 @@
 /** A planner block groups viewings and does not identify an individual visitor. */
+export function isBezichtigingsblok(type: string | null): boolean {
+  return /bezichtigingsblok/i.test(type ?? "");
+}
+
 export function isExpectedMissingAgendaContact(item: {
   agtype: string | null;
   agrcode: string | null;
@@ -6,7 +10,7 @@ export function isExpectedMissingAgendaContact(item: {
   enrichmentStatus: string | null;
 }): boolean {
   return item.enrichmentStatus === "no_contact"
-    && /bezichtigingsblok/i.test(item.agtype ?? "")
+    && isBezichtigingsblok(item.agtype)
     && !item.agrcode?.trim()
     && !item.relationRelationid?.trim();
 }
