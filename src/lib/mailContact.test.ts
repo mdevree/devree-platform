@@ -6,8 +6,8 @@ test("mailkaart wordt exact gezocht en na gelijktijdige aanmaak en verloren beve
   const globals = globalThis as typeof globalThis & {prisma?: PrismaClient};
   const original = globals.prisma;
   let previous: Promise<unknown> = Promise.resolve();
-  const tx = { $executeRaw: async () => 1 };
-  globals.prisma = { $transaction: (work: (db: typeof tx) => Promise<unknown>) => {
+  const tx = { $queryRaw: async () => 1 };
+  globals.prisma = { $executeRaw: async () => 1, $transaction: (work: (db: typeof tx) => Promise<unknown>) => {
     const next = previous.then(() => work(tx));
     previous = next.catch(() => {});
     return next;

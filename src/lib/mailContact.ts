@@ -14,11 +14,14 @@ export async function resolveMailContact(email: string, createIfMissing: boolean
 
   // InnoDB holds the bucket row until the readback has finished. Hashing keeps addresses out of the lock table.
   const key = "mail_contact_lock:" + createHash("sha256").update(email).digest("hex").slice(0, 2);
+  // Commit a new lock row before contacting Mautic. A failed readback must never
+  // roll back the row while other requests are waiting for it.
+  await prisma.$executeRaw`
+    INSERT INTO app_settings (id, \`key\`, value, updatedAt) VALUES (UUID(), ${key}, 'true', UTC_TIMESTAMP(3))
+    ON DUPLICATE KEY UPDATE id = id
+  `;
   return prisma.$transaction(async tx => {
-    await tx.$executeRaw`
-      INSERT INTO app_settings (id, \`key\`, value, updatedAt) VALUES (UUID(), ${key}, 'true', UTC_TIMESTAMP(3))
-      ON DUPLICATE KEY UPDATE id = id
-    `;
+    await tx.$queryRaw`SELECT id FROM app_settings WHERE \`key\` = ${key} FOR UPDATE`;
     const existing = await lookup();
     if (existing) return existing.status === 200 ? { ...existing, body: { ...existing.body, wasCreated: false } } : existing;
     const response = await mauticFetch("/api/contacts/new", {
