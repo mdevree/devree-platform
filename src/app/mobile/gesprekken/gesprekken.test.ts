@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
+import { callSearch } from "../../../lib/callHistoryFilter";
 import { NextRequest } from "next/server";
 
 // Exercise the production page and POST handler without account data or outbound hooks.
@@ -50,4 +51,9 @@ test("kantoorlijst, terugkeer na login en opnieuw opslaan bij dezelfde oproep", 
   assert.equal((await save("Eén notitie")).status, 401);
   await assert.rejects(() => page({ searchParams: Promise.resolve({}) }), error =>
     typeof error === "object" && error !== null && "digest" in error && String(error.digest).includes("/login?gesprekken=1"));
+});
+
+test("een nummer uit Recente oproepen vindt ook de Nederlandse schrijfwijzen", () => {
+  const filter = JSON.stringify(callSearch("+31 6 0000 0000"));
+  for (const value of ["+31600000000", "0600000000", "06-00000000"]) assert.ok(filter.includes(value));
 });

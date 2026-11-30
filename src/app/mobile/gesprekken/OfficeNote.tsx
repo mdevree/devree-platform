@@ -13,7 +13,7 @@ export function OfficeNote({ callId, userId }: { callId: string; userId: string 
   const requestId = useRef("");
   useEffect(() => {
     try {
-      const draft = JSON.parse(sessionStorage.getItem(key) || "null");
+      const draft = JSON.parse(localStorage.getItem(key) || "null");
       if (draft && typeof draft.text === "string" && typeof draft.id === "string") {
         setNote(draft.text); requestId.current = draft.id; setSubmitted(draft.submitted === true);
       }
@@ -21,7 +21,7 @@ export function OfficeNote({ callId, userId }: { callId: string; userId: string 
   }, [key]);
   function remember(text: string, sent: boolean) {
     if (!requestId.current) requestId.current = crypto.randomUUID();
-    try { sessionStorage.setItem(key, JSON.stringify({ text, id: requestId.current, submitted: sent })); } catch {}
+    try { localStorage.setItem(key, JSON.stringify({ text, id: requestId.current, submitted: sent })); } catch {}
   }
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -35,7 +35,7 @@ export function OfficeNote({ callId, userId }: { callId: string; userId: string 
       const result = await res.json();
       if (!result.success || !result.note?.id) throw Error("Opslag niet bevestigd.");
       setNote(""); setSubmitted(false); requestId.current = "";
-      try { sessionStorage.removeItem(key); } catch {}
+      try { localStorage.removeItem(key); } catch {}
       setMessage("Notitie opgeslagen bij dit kantoorgesprek."); router.refresh();
     } catch (error) {
       setMessage(error instanceof Error && error.name !== "TypeError" ? error.message : "Verbinding onderbroken. Probeer dezelfde notitie opnieuw.");

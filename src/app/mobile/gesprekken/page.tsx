@@ -1,4 +1,4 @@
-import { visibleCallHistory } from "@/lib/callHistoryFilter";
+import { visibleCallHistory, callSearch } from "@/lib/callHistoryFilter";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
@@ -64,8 +64,7 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
 
 
   const calls = await prisma.call.findMany({
-    where: { ...visibleCallHistory(),
-      ...(q ? { AND: [{ OR: [{ callerNumber: { contains: q } }, { destinationNumber: { contains: q } }, { contactName: { contains: q } }, { callerName: { contains: q } }, { project: { name: { contains: q } } }] }] } : {}) },
+    where: { AND: [visibleCallHistory(), callSearch(q)] },
     orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: pageSize + 1, skip: (page - 1) * pageSize, select: fields,
   });
   return <main className="mx-auto max-w-xl px-4 pb-8">
