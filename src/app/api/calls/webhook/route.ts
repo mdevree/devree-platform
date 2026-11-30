@@ -67,6 +67,7 @@ export async function POST(request: NextRequest) {
     let mauticContactId: number | null = null;
     let contactName: string | null = officeHistory ? "Kantoorhistorie" : null;
 
+    let lookupFailed = false;
     if (contactNumber && !officeHistory) {
       try {
         const contact = await searchContactByPhone(contactNumber, true);
@@ -77,17 +78,20 @@ export async function POST(request: NextRequest) {
         }
       } catch (error) {
         console.error("Mautic zoekfout:", error);
-        return NextResponse.json({error:"Klantcontrole tijdelijk niet beschikbaar"}, {status:503});
+        lookupFailed = true;
       }
     }
 
-    const previous = await prisma.call.findUnique({where:{callId}, select:{projectId:true, status:true}});
-    const autoProject = officeHistory || previous?.projectId || previous?.status === "ended"
+    const previous = await prisma.call.findUnique({where:{callId}, select:{projectId:true}});
+    const autoProject = officeHistory || lookupFailed || previous?.projectId
       ? null
       : await findAutoProjectForCall({mauticContactId, contactNumber});
-    const {call, ignored} = await persistVoysCall({
+    const {call, ignored, lookupPending} = await persistVoysCall({
       callId, timestamp, status, reason, direction, callerNumber, callerName, destinationNumber, destinationUser,
-    }, officeHistory, mauticContactId, contactName, autoProject?.id ?? null);
+    }, officeHistory, mauticContactId, contactName, autoProject?.id ?? null, lookupFailed);
+    if (lookupPending) {
+      return NextResponse.json({ error: "Gesprek bewaard, klantcontrole tijdelijk niet beschikbaar" }, { status: 503 });
+    }
     mauticContactId = call.mauticContactId;
     contactName = call.contactName;
     const contactFound = mauticContactId !== null;

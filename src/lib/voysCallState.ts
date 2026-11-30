@@ -28,34 +28,49 @@ export async function persistVoysCall(
   contactId: number | null,
   contactName: string | null,
   projectId: string | null,
+  lookupFailed = false,
 ) {
   const { callId } = input;
-  const key = "voys_points_pending:" + createHash("sha256").update(callId).digest("hex");
+  const hash = createHash("sha256").update(callId).digest("hex");
+  const key = "voys_points_pending:" + hash;
+  const lookupKey = "voys_contact_pending:" + hash;
   const persist = () => prisma.$transaction(async tx => {
     // The unique call row serializes the first delivery as well as later events.
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM calls WHERE callId = ${callId} FOR UPDATE`;
     const current = rows.length
       ? await tx.call.findUniqueOrThrow({ where: { id: rows[0].id }, include: { project: true } })
       : await tx.call.create({ data: { ...input, status: "unknown", reason: null }, include: { project: true } });
-    if (keepStoredCall(current.status, input.status)) return { call: current, ignored: true };
-    const endedPoints = input.status === "ended" ? calculateCallPoints(input.direction, input.reason) : 0;
+    const previousLookup = current.status === "ended" && input.status === "ended"
+      ? await tx.appSetting.findUnique({ where: { key: lookupKey } }) : null;
+    if (keepStoredCall(current.status, input.status) && (!previousLookup || lookupFailed)) {
+      return { call: current, ignored: true, lookupPending: Boolean(previousLookup) };
+    }
+    const reason = previousLookup ? current.reason : input.reason;
+    const owner = lookupFailed ? current.mauticContactId : contactId;
+    const endedPoints = input.status === "ended" ? calculateCallPoints(current.direction, reason) : 0;
     const points = office ? current.points : endedPoints;
     const call = await tx.call.update({
       where: { id: current.id },
       data: {
         status: input.status,
-        reason: input.reason,
+        reason,
         points,
-        mauticContactId: contactId,
-        contactName: office ? current.contactName ?? contactName : contactName,
+        mauticContactId: owner,
+        contactName: lookupFailed ? current.contactName : office ? current.contactName ?? contactName : contactName,
         ...(projectId && !current.projectId ? { projectId } : {}),
       },
       include: { project: true },
     });
-    if (input.status === "ended" && !office && contactId && points > 0) {
+    // Keep the original terminal event if the CRM is unavailable. A retry may
+    // finish the ownership lookup without reopening the call or losing its time.
+    if (lookupFailed && input.status === "ended") {
+      await tx.appSetting.create({ data: { key: lookupKey, value: { callId } } });
+    }
+    if (previousLookup) await tx.appSetting.delete({ where: { id: previousLookup.id } });
+    if (input.status === "ended" && !lookupFailed && !office && contactId && points > 0) {
       await tx.appSetting.create({ data: { key, value: { contactId, points } } });
     }
-    return { call, ignored: false };
+    return { call, ignored: false, lookupPending: lookupFailed };
   }, { isolationLevel: "ReadCommitted", maxWait: 10000, timeout: 15000 });
 
   // At READ COMMITTED two first deliveries may both observe an absent row.
