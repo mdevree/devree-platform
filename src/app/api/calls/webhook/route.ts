@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
 
     if (contactNumber && !officeHistory) {
       try {
-        const contact = await searchContactByPhone(contactNumber);
+        const contact = await searchContactByPhone(contactNumber, true);
         if (contact) {
           mauticContactId = contact.id;
           contactName =
@@ -167,6 +167,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       officeHistory,
+      mauticContactId,
       callId: call.id,
       contactFound,
       contactName,

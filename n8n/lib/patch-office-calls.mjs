@@ -30,5 +30,11 @@ nodes[parse].parameters.jsCode = nodes[parse].parameters.jsCode.replace(
 // Office and unconfirmed responses retain ordinary platform logging and transcription.
 nodes[query].parameters.jsCode =
   "if ($('HTTP Request').first().json.officeHistory !== false) return [];\n" + nodes[query].parameters.jsCode;
+const matcher = nodes['Parse Zoekresultaten'];
+if (!matcher?.parameters.jsCode.includes('if (contactIds.length === 0)')) throw Error('Onverwachte contactselectie');
+matcher.parameters.jsCode = matcher.parameters.jsCode.replace(
+  'if (contactIds.length === 0)',
+  "if (contactIds.length !== 1 || Number(response.total) !== 1 || Number(contactIds[0]) !== $('HTTP Request').first().json.mauticContactId)",
+);
 workflow.versionId = randomUUID();
 fs.writeFileSync(output, JSON.stringify(workflows, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
