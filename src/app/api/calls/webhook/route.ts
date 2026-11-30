@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { searchContactByPhone, addContactPoints } from "@/lib/mautic";
+import { searchContactByPhone } from "@/lib/mautic";
 import {
   getContactNumber,
-  calculateCallPoints,
 } from "@/lib/phone";
+import { persistVoysCall } from "@/lib/voysCallState";
 import { officeCallKey } from "@/lib/officeCall";
 import { callEmitter, type CallEvent } from "@/lib/callStream";
 import { findAutoProjectForCall } from "@/lib/callProjects";
@@ -44,9 +44,9 @@ export async function POST(request: NextRequest) {
     const destinationUser =
       data.destination?.target?.user_emails?.[0] || data.destinationUser || null;
 
-    if (!callId) {
+    if (typeof callId !== "string" || !/^[A-Za-z0-9._:-]{1,150}$/.test(callId) || !Number.isFinite(timestamp.getTime())) {
       return NextResponse.json(
-        { error: "call_id is verplicht" },
+        { error: "Ongeldig gespreks-ID of tijdstip" },
         { status: 400 }
       );
     }
@@ -66,7 +66,6 @@ export async function POST(request: NextRequest) {
     // Zoek contact in Mautic
     let mauticContactId: number | null = null;
     let contactName: string | null = officeHistory ? "Kantoorhistorie" : null;
-    let contactFound = false;
 
     if (contactNumber && !officeHistory) {
       try {
@@ -75,70 +74,27 @@ export async function POST(request: NextRequest) {
           mauticContactId = contact.id;
           contactName =
             `${contact.firstname} ${contact.lastname}`.trim() || null;
-          contactFound = true;
         }
       } catch (error) {
         console.error("Mautic zoekfout:", error);
+        return NextResponse.json({error:"Klantcontrole tijdelijk niet beschikbaar"}, {status:503});
       }
     }
 
-    // Bereken punten (alleen bij ended calls)
-    const points =
-      status === "ended" && !officeHistory ? calculateCallPoints(direction, reason) : 0;
-
-    // Bestond deze call al? Bepaalt of we de Mautic-punten al toegekend hebben,
-    // zodat herhaalde webhooks voor dezelfde call geen dubbele punten geven.
-    const previous = await prisma.call.findUnique({ where: { callId } });
-    const autoProject = officeHistory || previous?.projectId
+    const previous = await prisma.call.findUnique({where:{callId}, select:{projectId:true, status:true}});
+    const autoProject = officeHistory || previous?.projectId || previous?.status === "ended"
       ? null
-      : await findAutoProjectForCall({ mauticContactId, contactNumber });
-
-    // Opslaan of bijwerken in database
-    const call = await prisma.call.upsert({
-      where: { callId },
-      update: {
-        status,
-        reason,
-        mauticContactId,
-        contactName: officeHistory ? previous?.contactName || contactName : contactName,
-        ...(autoProject ? { projectId: autoProject.id } : {}),
-        points: officeHistory ? previous?.points ?? 0 : points,
-        updatedAt: new Date(),
-      },
-      create: {
-        callId,
-        timestamp,
-        status,
-        reason,
-        direction,
-        callerNumber,
-        callerName,
-        destinationNumber,
-        destinationUser,
-        mauticContactId,
-        contactName,
-        projectId: autoProject?.id,
-        points,
-      },
-      include: {
-        project: { select: { id: true, name: true, status: true } },
-      },
-    });
-
-    // Voed Mautic's scoring met het telefoonsignaal — alleen wanneer de call net
-    // op "ended" komt en er punten zijn, en alleen de eerste keer voor deze call.
-    const alreadyEnded = previous?.status === "ended";
-    if (status === "ended" && !alreadyEnded && mauticContactId && points > 0) {
-      try {
-        await addContactPoints(mauticContactId, points);
-      } catch (error) {
-        console.error("Kon call-punten niet naar Mautic schrijven:", error);
-      }
-    }
+      : await findAutoProjectForCall({mauticContactId, contactNumber});
+    const {call, ignored} = await persistVoysCall({
+      callId, timestamp, status, reason, direction, callerNumber, callerName, destinationNumber, destinationUser,
+    }, officeHistory, mauticContactId, contactName, autoProject?.id ?? null);
+    mauticContactId = call.mauticContactId;
+    contactName = call.contactName;
+    const contactFound = mauticContactId !== null;
 
     // Push event naar alle verbonden SSE clients
     const eventType =
-      status === "ended" ? "call-ended" : "call-ringing";
+      call.status === "ended" ? "call-ended" : "call-ringing";
 
     const callEvent: CallEvent = {
       type: eventType as CallEvent["type"],
@@ -162,7 +118,7 @@ export async function POST(request: NextRequest) {
       },
     };
 
-    callEmitter.emit(callEvent);
+    if (!ignored) callEmitter.emit(callEvent);
 
     return NextResponse.json({
       success: true,
