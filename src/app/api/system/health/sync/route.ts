@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
     realworksTasks,
     taxatieTasks,
     woningTasks,
+    recentFailedRelationTasks,
     latestBackupCapture,
   ] = await Promise.all([
     prisma.realworksSyncEvent.groupBy({
@@ -66,6 +67,12 @@ export async function GET(request: NextRequest) {
     prisma.realworksTask.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.realworksTaxatieTask.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.realworksWoningTask.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.realworksTask.findMany({
+      where: { status: "failed" },
+      orderBy: { updatedAt: "desc" },
+      take: 100,
+      select: { error: true, updatedAt: true },
+    }),
     prisma.realworksBackupCapture.findFirst({
       orderBy: { receivedAt: "desc" },
       select: { source: true, url: true, receivedAt: true },
@@ -74,17 +81,36 @@ export async function GET(request: NextRequest) {
 
   const openQuarantine = quarantineCounts.find((row) => row.status === "open")?._count._all ?? 0;
   const failedEvents = eventCounts.find((row) => row.status === "failed")?._count._all ?? 0;
-  const health = openQuarantine > 0 || failedEvents > 0 ? "attention" : "ok";
+  const queues = {
+    relation: await statusCounts(realworksTasks),
+    taxatie: await statusCounts(taxatieTasks),
+    woning: await statusCounts(woningTasks),
+  };
+  const failedTasks = Object.values(queues).reduce((total, queue) => total + (queue.failed ?? 0), 0);
+  const health = openQuarantine > 0 || failedEvents > 0 || failedTasks > 0 ? "attention" : "ok";
+
+  const relationFailureReasons: Record<string, number> = {};
+  for (const { error } of recentFailedRelationTasks) {
+    // The browser error can contain customer data from a Realworks response.
+    const reason = error?.startsWith("Geen gecachede formulierdata") ? "Formulier ontbreekt"
+      : error?.startsWith("Verouderde cache") ? "Formuliercache verouderd"
+      : error?.startsWith("Sessie verlopen") ? "Sessie verlopen"
+      : error?.startsWith("Fetch mislukt") ? "Verbindingsfout"
+      : error?.startsWith("Realworks antwoordde") ? "Realworks gaf een HTTP-fout"
+      : "Onbekende oorzaak";
+    relationFailureReasons[reason] = (relationFailureReasons[reason] ?? 0) + 1;
+  }
 
   return NextResponse.json({
     health,
     since: since.toISOString(),
     eventCounts24h: await statusCounts(eventCounts),
     quarantineCounts: await statusCounts(quarantineCounts),
-    queues: {
-      relation: await statusCounts(realworksTasks),
-      taxatie: await statusCounts(taxatieTasks),
-      woning: await statusCounts(woningTasks),
+    queues,
+    relationFailures: {
+      sampled: recentFailedRelationTasks.length,
+      latestAt: recentFailedRelationTasks[0]?.updatedAt ?? null,
+      reasons: relationFailureReasons,
     },
     latestEvents,
     latestQuarantine,

@@ -10,6 +10,11 @@ type SyncHealth = {
   eventCounts24h: Record<string, number>;
   quarantineCounts: Record<string, number>;
   queues: Record<string, Record<string, number>>;
+  relationFailures?: {
+    sampled: number;
+    latestAt: string | null;
+    reasons: Record<string, number>;
+  };
   latestEvents: Array<{
     id: string;
     eventType: string;
@@ -234,14 +239,30 @@ export default function SysteemcontrolePage() {
 
       {error && <div className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
-      <div className="grid gap-3 md:grid-cols-6">
+      <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-7">
         <Stat label="Syncstatus" value={health?.health === "ok" ? "OK" : "Aandacht"} tone={health?.health === "ok" ? "good" : "warn"} />
         <Stat label="PBX bridge" value={pbx?.health === "ok" ? "OK" : "Aandacht"} tone={pbx?.health === "ok" ? "good" : "warn"} />
         <Stat label="Mutatiemail" value={realworksMutations?.health === "ok" ? "OK" : "Aandacht"} tone={realworksMutations?.health === "ok" ? "good" : "warn"} />
         <Stat label="Events 24 uur" value={countTotal(health?.eventCounts24h)} />
         <Stat label="Open quarantaine" value={health?.quarantineCounts?.open || 0} tone={(health?.quarantineCounts?.open || 0) > 0 ? "warn" : "good"} />
-        <Stat label="Queue pending" value={queueTotals.pending} tone={queueTotals.pending > 0 ? "warn" : "good"} />
+        <Stat label="Wachtende schrijftaken" value={queueTotals.pending} tone={queueTotals.pending > 0 ? "warn" : "good"} />
+        <Stat label="Mislukte schrijftaken" value={queueTotals.failed} tone={queueTotals.failed > 0 ? "warn" : "good"} />
       </div>
+
+      {health?.relationFailures && health.relationFailures.sampled > 0 && (
+        <section className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <h2 className="font-semibold">Mislukte Realworks-relatietaken</h2>
+          <p>Laatste taak bijgewerkt op {fmtDate(health.relationFailures.latestAt)}.</p>
+          <ul className="mt-1 list-inside list-disc">
+            {Object.entries(health.relationFailures.reasons).map(([reason, count]) => (
+              <li key={reason}>{reason} ({count})</li>
+            ))}
+          </ul>
+          {health.relationFailures.sampled < (health.queues.relation.failed ?? 0) && (
+            <p className="mt-1">Oorzaken van de {health.relationFailures.sampled} meest recente mislukte relatietaken.</p>
+          )}
+        </section>
+      )}
 
       {pbx?.health === "attention" && (
         <div className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
