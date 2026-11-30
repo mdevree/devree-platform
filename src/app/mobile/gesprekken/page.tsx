@@ -17,14 +17,14 @@ const fields = { id: true, callId: true, timestamp: true, direction: true, reaso
   contactName: true, callerName: true, callerNumber: true, destinationNumber: true, mauticContactId: true,
   project: { select: { name: true } }, _count: { select: { notes: true } } } as const;
 
-type Summary = { direction: string; contactName: string | null; callerName: string | null; callerNumber: string; destinationNumber: string; status: string; reason: string | null };
+type Summary = { callId: string; direction: string; contactName: string | null; callerName: string | null; callerNumber: string; destinationNumber: string; status: string; reason: string | null };
 function describe(call: Summary) {
   const incoming = call.direction === "inbound";
   const number = incoming ? call.callerNumber : call.destinationNumber;
   const name = call.contactName || (incoming ? call.callerName : null) || number || "Onbekend nummer";
-  const outcomes: Record<string, string> = { completed: "Beantwoord", answered: "Beantwoord", "no-answer": "Geen antwoord", busy: "In gesprek", cancelled: "Afgebroken" };
+  const outcomes: Record<string, string> = { completed: "Verbonden", answered: "Verbonden", "no-answer": "Geen antwoord", busy: "In gesprek", cancelled: "Afgebroken" };
   const outcome = call.status === "ringing" ? "Gaat over" : call.status === "in-progress" ? "In gesprek" : outcomes[call.reason ?? ""] ?? "Afloop onbekend";
-  return { name, number, outcome, direction: incoming ? "Inkomend" : "Uitgaand" };
+  return { name, number, outcome: call.callId.startsWith("mobile:") ? "Mobiel vastgelegd" : outcome, direction: incoming ? "Inkomend" : "Uitgaand" };
 }
 
 type Params = Promise<{ q?: string; p?: string; oproep?: string }>;
@@ -47,11 +47,14 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
       notes: { orderBy: { createdAt: "desc" }, select: { id: true, note: true, createdAt: true, createdBy: true } } } });
     if (!call) return <main className="p-4"><p>Oproep niet gevonden.</p><Link className={button} href={link(page)}>Terug naar gesprekken</Link></main>;
     const { name, number, outcome, direction } = describe(call);
+    const dialNumber = number.replace(/[() .-]/g, "");
     return <main className="mx-auto max-w-xl space-y-5 p-4">
       <Link className="inline-flex min-h-11 items-center text-primary" href={link(page)}>‹ Kantoorgesprekken</Link>
       <header><p className="text-sm text-gray-600">{day.format(call.timestamp)} · {time.format(call.timestamp)}</p>
         <h1 className="break-words text-2xl font-bold">{name}</h1>
-        <p>{direction} · {outcome}</p>{number && name !== number && <p>{number}</p>}</header>
+        <p>{direction} · {outcome}</p>{number && name !== number && <p>{number}</p>}
+        {outcome === "Verbonden" && <p className="mt-1 text-sm text-gray-600">De kantoorlijn registreerde een verbinding. Bij doorschakelen kan de uitkomst op jouw toestel verschillen.</p>}</header>
+      {/^\+?\d{6,15}$/.test(dialNumber) && <a className={button} href={"tel:" + dialNumber}>Terugbellen</a>}
       {call.project && <p><strong>Dossier</strong> · {call.project.name}</p>}
       {call.mauticContactId && <Link className={button} href={'/mobile/contact-card?id=' + call.mauticContactId + '&weergave=historie'}>Klantkaart en contacthistorie</Link>}
       <section><h2 className="mb-2 font-semibold">Notities bij deze oproep</h2>
