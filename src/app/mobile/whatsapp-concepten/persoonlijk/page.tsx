@@ -43,7 +43,7 @@ async function addContact(form: FormData) {
     tags.includes((process.env.WHATSAPP_REPLY_PERSONAL_EXCLUSION_TAG || "whatsapp-persoonlijk-uitsluiten").toLowerCase()))
     redirect(path+"?result=controle");
   const result = await prisma.waPersonalContact.createMany({data:[{ownerUserId:actor.id, chatHash:personalChatHash(chat),
-    contactId:id, name:[contact.firstname,contact.lastname].filter(Boolean).join(" ")}],skipDuplicates:true});
+    contactId:id, since:new Date(), name:[contact.firstname,contact.lastname].filter(Boolean).join(" ")}],skipDuplicates:true});
   revalidatePath(path);
   redirect(path+(result.count ? "?result=toegevoegd" : "?result=bestaat"));
 }
