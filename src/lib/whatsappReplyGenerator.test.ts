@@ -25,6 +25,9 @@ test("the n8n gateway requires explicit office configuration and never substitut
   assert.equal(selectWhatsAppReplyGenerator("office", { ...gateway, N8N_URL: "http://automation.example" }), null);
   assert.equal(selectWhatsAppReplyGenerator("office", { ...gateway, N8N_URL: "https://user:pass@automation.example" }), null);
 
+  const privateRoute = selectWhatsAppReplyGenerator("personal", { ...gateway, WHATSAPP_REPLY_PERSONAL_N8N_GATEWAY: "1" });
+  assert.ok(privateRoute?.kind === "n8n");
+  assert.equal(privateRoute.endpoint.pathname, "/webhook/whatsapp-personal-reply");
   const direct = { ...gateway, WHATSAPP_REPLY_OPENAI_API_KEY: "fake-direct-key" };
   const office = selectWhatsAppReplyGenerator("office", direct);
   const personal = selectWhatsAppReplyGenerator("personal", { ...direct, WHATSAPP_REPLY_OPENAI_MODEL: "gpt-6.1-terra" });

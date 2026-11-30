@@ -2,8 +2,8 @@ import { sentMarketHashes } from "./whatsappMarketHomes";
 import { sentPageHashes } from "./whatsappResourceLinks";
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, WaReplyDraft, WaReplyThread } from "@prisma/client";
-import { getContactFull, searchContactByPhone } from "./mautic";
-import { toWhatsAppJid } from "./phone";
+import { matchPersonalWhatsAppContact, personalChatHash } from "./whatsappPersonalContacts";
+export { matchPersonalWhatsAppContact } from "./whatsappPersonalContacts";
 import { prisma } from "./prisma";
 import { sendWhatsAppMessage, sendPersonalWhatsAppMessage, WhatsAppError } from "./whatsapp";
 import {
@@ -169,25 +169,6 @@ async function resolveChat(account: ReplyAccount, event: WahaReplyEvent): Promis
   return thread?.chatId;
 }
 
-export async function matchPersonalWhatsAppContact(chatId: string) {
-  const phone = "+" + chatId.split("@")[0];
-  const found = await searchContactByPhone(phone, true);
-  if (!found?.id) return null;
-  const details = await getContactFull(found.id, AbortSignal.timeout(5000));
-  if (!details) throw new Error("Mautic-contactcontrole niet beschikbaar");
-  const exclusion = (process.env.WHATSAPP_REPLY_PERSONAL_EXCLUSION_TAG ||
-    "whatsapp-persoonlijk-uitsluiten").toLowerCase();
-  const matches = [details.phone, details.mobile].some((candidate) => {
-    if (!candidate) return false;
-    const jid = toWhatsAppJid(candidate);
-    return jid && normalizeReplyChatId(jid) === chatId;
-  });
-  if (!matches || details.id !== found.id || details.tags.some((tag) => tag?.toLowerCase() === exclusion)) {
-    return null;
-  }
-  return { id: details.id, name: [details.firstname, details.lastname].filter(Boolean).join(" ") };
-}
-
 export async function processWahaReplyEvent(
   account: ReplyAccount,
   event: WahaReplyEvent,
@@ -198,10 +179,9 @@ export async function processWahaReplyEvent(
   if (!chatId) return;
   const ownerUserId = account === "personal" ? process.env.WHATSAPP_REPLY_OWNER_USER_ID! : null;
   const contact = account === "personal"
-    ? await matchPersonalWhatsAppContact(chatId)
+    ? await matchPersonalWhatsAppContact(chatId, event.occurredAt)
     : null;
   if (account === "personal" && !contact) {
-    await discardPendingWhatsAppReply(threadKey("personal", chatId));
     return;
   }
 
@@ -212,6 +192,12 @@ export async function processWahaReplyEvent(
     recipientName: (contact?.name || office?.waName)?.slice(0, 191) ?? null,
   };
   await prisma.$transaction(async (tx) => {
+    if (account === "personal") {
+      const pin = await tx.$queryRaw<{contactId:number}[]>`SELECT contactId FROM wa_personal_contacts
+        WHERE ownerUserId = ${ownerUserId} AND chatHash = ${personalChatHash(chatId)}
+        AND enabled = 1 AND since <= ${event.occurredAt} FOR UPDATE`;
+      if (!pin.length || pin[0].contactId !== contact?.id) return;
+    }
     // An outgoing event may beat the incoming webhook. Its timestamp must still be retained.
     const thread = await ensureThread(tx, account, chatId);
     if (event.lid && event.chatId) {
@@ -443,7 +429,7 @@ export async function sendWhatsAppReplyDraft(
     throw new WhatsAppReplyError("Concept niet gevonden.", 404);
   }
   if (access.account === "personal") {
-    const contact = await matchPersonalWhatsAppContact(access.thread.chatId).catch(() => {
+    const contact = await matchPersonalWhatsAppContact(access.thread.chatId, access.sourceAt).catch(() => {
       throw new WhatsAppReplyError("Mautic-contactcontrole tijdelijk niet beschikbaar.", 503);
     });
     if (!contact || contact.id !== access.mauticContactId) {

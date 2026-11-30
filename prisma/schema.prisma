@@ -1419,6 +1419,19 @@ model WaReplyThread {
   @@map("wa_reply_threads")
 }
 
+model WaPersonalContact {
+  ownerUserId String
+  chatHash    String   @db.Char(64)
+  contactId   Int
+  name        String
+  enabled     Boolean  @default(true)
+  since       DateTime @default(now())
+
+  @@id([ownerUserId, chatHash])
+  @@unique([ownerUserId, contactId])
+  @@map("wa_personal_contacts")
+}
+
 model WaSharedPage {
   contactId Int
   pageHash  String @db.Char(64)

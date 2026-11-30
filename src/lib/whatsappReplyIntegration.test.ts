@@ -41,7 +41,7 @@ test("WhatsApp-concepten coalesce, blijven per account en worden na een eigen an
     return {
       id,
       fields: { all: { phone: "+" + (id === 1 ? known : excluded), firstname: "Testpersoon" } },
-      tags: id === 2 ? [{ tag: "whatsapp-persoonlijk-uitsluiten" }] : [],
+      tags: [{ tag: "privé-whatsapp-concepten" }, ...(id === 2 ? [{ tag: "whatsapp-persoonlijk-uitsluiten" }] : [])],
     };
   }
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -91,7 +91,11 @@ test("WhatsApp-concepten coalesce, blijven per account en worden na een eigen an
     return prisma.waReplyDraft.findUniqueOrThrow({ where: { id: (await thread(account)).activeDraftId! } });
   }
 
+  const { personalChatHash } = await import("./whatsappPersonalContacts");
+  const pins = [chatId, excludedChat].map((chat,i) => ({ ownerUserId:"whatsapp-test-user",
+    chatHash:personalChatHash(chat), contactId:i+1,name:"Testpersoon",enabled:true,since:new Date(0) }));
   try {
+    await prisma.waPersonalContact.createMany({data:pins});
     await Promise.all([
       processWahaReplyEvent("office", event("o1", 1000)),
       processWahaReplyEvent("office", event("o1", 1000)),
@@ -175,6 +179,7 @@ test("WhatsApp-concepten coalesce, blijven per account en worden na een eigen an
     assert.notEqual(next.id, uncertain.id);
     assert.deepEqual((await listWhatsAppReplyDraftMessages(next)).map((message) => message.body), ["Testvraag p5"]);
   } finally {
+    await prisma.waPersonalContact.deleteMany({ where: {ownerUserId:"whatsapp-test-user", chatHash:{in:pins.map(p=>p.chatHash)}} });
     await prisma.waReplyThread.deleteMany({ where: { chatId: { in: chatIds } } });
     await prisma.$disconnect();
   }

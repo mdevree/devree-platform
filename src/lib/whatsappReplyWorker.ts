@@ -52,7 +52,7 @@ async function generate(draft: WaReplyDraft, generator: NonNullable<ReturnType<t
         where: { id: draft.threadId },
         select: { chatId: true },
       });
-      const contact = await matchPersonalWhatsAppContact(thread.chatId);
+      const contact = await matchPersonalWhatsAppContact(thread.chatId, draft.sourceAt);
       if (!contact || contact.id !== draft.mauticContactId) {
         await discardPendingWhatsAppReply(draft.threadId, { id: draft.id, claim });
         return;

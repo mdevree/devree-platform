@@ -41,7 +41,7 @@ const OFFICE_APPRAISAL = [
 
 type Generator =
   | { kind: "openai"; key: string; model: string; account: ReplyAccount }
-  | { kind: "n8n"; endpoint: URL; secret: string; account: "office" };
+  | { kind: "n8n"; endpoint: URL; secret: string; account: ReplyAccount };
 type Viewing = { binnenBedenktijd: boolean; woning: string; bezichtigdOp: string; vandaag: string; verslag: string; naam: string; prijswijziging?: number };
 type Context = { viewing?: Viewing; inbound: string[]; previousOfficeMessage?: string; resources?: ReplyResources; externalMarket?: boolean };
 
@@ -51,14 +51,15 @@ export function selectWhatsAppReplyGenerator(
 ): Generator | null {
   const key = env.WHATSAPP_REPLY_OPENAI_API_KEY?.trim();
   if (key) return { kind: "openai", key, model: env.WHATSAPP_REPLY_OPENAI_MODEL || "gpt-6-luna", account };
-  if (account !== "office" || env.WHATSAPP_REPLY_N8N_GATEWAY !== "1" ||
+  const gateway = account === "personal" ? env.WHATSAPP_REPLY_PERSONAL_N8N_GATEWAY : env.WHATSAPP_REPLY_N8N_GATEWAY;
+  if (gateway !== "1" ||
       !env.N8N_URL || !env.N8N_WEBHOOK_SECRET?.trim()) return null;
   try {
     const base = new URL(env.N8N_URL);
     if (base.protocol !== "https:" || base.username || base.password) return null;
     return {
       kind: "n8n",
-      endpoint: new URL("/webhook/whatsapp-preference-extract", base.origin),
+      endpoint: new URL(account === "personal" ? "/webhook/whatsapp-personal-reply" : "/webhook/whatsapp-preference-extract", base.origin),
       secret: env.N8N_WEBHOOK_SECRET,
       account,
     };
