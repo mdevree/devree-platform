@@ -33,7 +33,8 @@ export default function LoginPage() {
       const whatsappDraft = params.get("whatsappConcept") ?? undefined;
       const destination = params.get("whatsappConcepten") === "1"
         ? whatsappDraftPath(whatsappDraft)
-        : validDraftId(draft) ? draftReviewPath(draft) : "/";
+        : validDraftId(draft) ? draftReviewPath(draft)
+        : params.get("gesprekken") === "1" ? "/mobile/gesprekken" : "/";
       router.push(destination);
       router.refresh();
     }

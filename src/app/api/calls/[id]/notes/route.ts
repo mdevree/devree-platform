@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -61,9 +62,13 @@ export async function POST(
   }
 
   const { id } = await params;
-  const { note } = await request.json();
+  const { note, requestId } = await request.json();
+  if (requestId !== undefined && (!session?.user?.id || typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+    return NextResponse.json({ error: "Ongeldige notitiereferentie" }, { status: 400 });
+  }
 
-  if (!note?.trim()) {
+  if (typeof note !== "string" || !note.trim()) {
     return NextResponse.json({ error: "Notitie mag niet leeg zijn" }, { status: 400 });
   }
 
@@ -74,14 +79,23 @@ export async function POST(
     return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
   }
 
-  // Sla notitie op
-  const callNote = await prisma.callNote.create({
-    data: {
-      callId: call.id,
-      note: note.trim(),
+  // A retry reuses this note's primary key, including simultaneous requests.
+  const noteId = requestId ? "mobile-note-" + createHash("sha256")
+    .update(session!.user!.id + ":" + requestId.toLowerCase()).digest("hex") : undefined;
+  let callNote;
+  try {
+    callNote = await prisma.callNote.create({ data: {
+      id: noteId, callId: call.id, note: note.trim(),
       createdBy: session?.user?.name || session?.user?.email || "n8n",
-    },
-  });
+    } });
+  } catch (error) {
+    if (!noteId || !(error && typeof error === "object" && "code" in error && error.code === "P2002")) throw error;
+    const existing = await prisma.callNote.findUnique({ where: { id: noteId } });
+    if (existing?.callId !== call.id || existing.note !== note.trim()) {
+      return NextResponse.json({ error: "Notitiereferentie al gebruikt" }, { status: 409 });
+    }
+    return NextResponse.json({ success: true, note: existing });
+  }
 
   // Roep webhook aan als geconfigureerd
   const webhookUrl = process.env.CALL_NOTE_WEBHOOK_URL;
