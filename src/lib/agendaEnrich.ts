@@ -5,9 +5,11 @@ import {
   createContact,
   getContact,
   searchContactByEmail,
-  searchContactByRealworksCode,
   updateContact,
+  verifyViewingRelation,
+  getContactFull,
   type MauticContact,
+  type MauticContactFull,
 } from "@/lib/mautic";
 import { koppelAfspraakAanLead } from "@/lib/kijkerKoppeling";
 import { findRealworksContactForAgenda, type RealworksRelationContact } from "@/lib/agendaRealworksContact";
@@ -68,7 +70,7 @@ function normalizeEmail(email: string | null | undefined): string | null {
 
 function hasIdentity(contact: MauticContact | null): boolean {
   if (!contact) return false;
-  return Boolean(contact.firstname || contact.lastname || contact.email || contact.mobile || contact.phone);
+  return Boolean(contact.firstname || contact.lastname || contact.company || contact.email || contact.mobile || contact.phone);
 }
 
 function matchesRealworksContact(
@@ -100,29 +102,42 @@ function realworksContactFields(
 
 async function resolveMauticContactForAfspraak(
   agrcode: string | null,
-  byRealworksCode: MauticContact | null,
-  realworksContact: RealworksRelationContact | null
+  byRealworksCode: MauticContactFull | null,
+  realworksContact: RealworksRelationContact | null,
+  relationId: string | null,
 ): Promise<MauticContact | null> {
+  if (byRealworksCode && !hasIdentity(byRealworksCode) &&
+      !(relationId && byRealworksCode.realworksSystemId === relationId)) {
+    throw Error("De relatiecode staat alleen op een anonieme bezoekerskaart");
+  }
   if (!realworksContact) return byRealworksCode;
 
   const byEmail = realworksContact.email
     ? await searchContactByEmail(realworksContact.email)
     : null;
 
-  let chosen: MauticContact | null = null;
-  if (matchesRealworksContact(byRealworksCode, realworksContact)) {
-    chosen = byRealworksCode;
-  } else if (byEmail) {
-    chosen = byEmail;
-    if (byRealworksCode && byRealworksCode.id !== byEmail.id) {
-      await updateContact(byRealworksCode.id, { realworks_code: null });
+  if (byRealworksCode && byEmail && byRealworksCode.id !== byEmail.id) {
+    throw Error("Relatiecode en e-mailadres wijzen naar verschillende Mautic-kaarten");
+  }
+  let chosen = byRealworksCode ?? byEmail;
+  if (chosen) {
+    const full = byRealworksCode ?? await getContactFull(chosen.id);
+    if (!full) throw Error("De gevonden Mautic-kaart kon niet worden teruggelezen");
+    const code = realworksContact.realworksCode || agrcode;
+    const sourceId = realworksContact.relationId;
+    if ((code && full.realworksCode && full.realworksCode !== code) ||
+        (sourceId && full.realworksSystemId && full.realworksSystemId !== sourceId && full.realworksSystemId !== code)) {
+      throw Error("De Mautic-kaart hoort bij een andere Realworks-relatie");
     }
-  } else if (byRealworksCode && !hasIdentity(byRealworksCode)) {
-    chosen = byRealworksCode;
-  } else if (
-    (!byRealworksCode && (realworksContact.email || realworksContact.mobile || realworksContact.name)) ||
-    (byRealworksCode && (realworksContact.email || realworksContact.mobile))
-  ) {
+    const sameName = Boolean(realworksContact.name && contactNaam(chosen).toLowerCase() === realworksContact.name.toLowerCase());
+    const knownNumbers = [chosen.mobile, chosen.phone];
+    const samePhone = [realworksContact.mobile, realworksContact.phone].some(phone => phone && knownNumbers.includes(phone));
+    if (sourceId !== full.realworksSystemId || !sourceId) {
+      if (!(byRealworksCode && matchesRealworksContact(chosen, realworksContact)) && !sameName && !samePhone) {
+        throw Error("De identiteit van de agendarelatie is onvoldoende bevestigd");
+      }
+    }
+  } else if (realworksContact.email || realworksContact.mobile || realworksContact.name) {
     chosen = await createContact({
       firstname: realworksContact.firstname,
       lastname: realworksContact.lastname,
@@ -130,16 +145,12 @@ async function resolveMauticContactForAfspraak(
       mobile: realworksContact.mobile || undefined,
       phone: realworksContact.phone || undefined,
     });
-    if (chosen && byRealworksCode && byRealworksCode.id !== chosen.id) {
-      await updateContact(byRealworksCode.id, { realworks_code: null });
-    }
-  } else {
-    chosen = byRealworksCode;
   }
 
   if (chosen) {
     const updated = await updateContact(chosen.id, realworksContactFields(realworksContact, agrcode));
-    return updated ?? chosen;
+    if (!updated) throw Error("Mautic heeft het opslaan van de agendarelatie niet bevestigd");
+    return updated;
   }
 
   return null;
@@ -153,11 +164,16 @@ async function contactForAppointment(afspraak: AgendaAfspraak) {
     if (!contact) throw Error("Gekoppeld Mautic-contact is niet beschikbaar");
     return contact;
   }
-  const [byCode, captured] = await Promise.all([
-    afspraak.agrcode ? searchContactByRealworksCode(afspraak.agrcode) : null,
+  const [ownerId, captured] = await Promise.all([
+    verifyViewingRelation(afspraak.agrcode, afspraak.relationRelationid, null, true),
     findRealworksContactForAgenda(afspraak),
   ]);
-  return resolveMauticContactForAfspraak(afspraak.agrcode, byCode, captured);
+  if (captured?.realworksCode && afspraak.agrcode && captured.realworksCode !== afspraak.agrcode) {
+    throw Error("De vastgelegde relatiekaart heeft een andere Realworks-code dan de afspraak");
+  }
+  const existing = ownerId ? await getContactFull(ownerId) : null;
+  if (ownerId && !existing) throw Error("De eigenaar van de Realworks-relatie ontbreekt in Mautic");
+  return resolveMauticContactForAfspraak(afspraak.agrcode, existing, captured, afspraak.relationRelationid);
 }
 
 export type EnrichedAgendaAfspraak = NonNullable<Awaited<ReturnType<typeof enrichAgendaAfspraak>>>;

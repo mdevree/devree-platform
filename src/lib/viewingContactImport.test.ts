@@ -92,6 +92,14 @@ test("agenda → Mautic → herlezing → afspraak, inclusief uitval na aanmaak 
   assert.equal(contact.fields.all.realworks_code, undefined);
   assert.equal(creates, 1);
 
+  // A tracked browser can have a Realworks code from more than one visitor.
+  contact.fields.all = { realworks_code: "123" };
+  assert.deepEqual(await reconcileViewingContact(10, source), {
+    status: "review", reason: "anonymous_tracking_contact",
+  });
+  assert.equal(appointment.mauticContactId, null);
+  assert.deepEqual(contact.fields.all, { realworks_code: "123" });
+
   contact.fields.all = { email: "anna@example.invalid" };
   assert.deepEqual(await reconcileViewingContact(10, source), {
     status: "review",

@@ -114,6 +114,17 @@ export async function reconcileViewingContact(systemid: number, evidence?: Viewi
       const queries = lookupRequests(mapped);
       const replies = await Promise.all(queries.map((q) => request(q.url)));
       let plan = resolveContact(mapped, replies, Object.keys(mapped));
+      if (plan.status === "ready" && plan.matchStrategy === "realworks_code") {
+        const response = replies[queries.findIndex((query) => query.kind === "realworks_code")];
+        const fields = Object.values(response.body.contacts ?? {})[0]?.fields?.all;
+        if (fields && !fields.systemid &&
+            ![fields.firstname, fields.lastname, fields.company, fields.email, fields.mobile, fields.phone].some(value => value?.trim())) {
+          plan = {
+            status: "error", code: "anonymous_tracking_contact",
+            reason: "De relatiecode staat alleen op een anonieme bezoekerskaart.", statusCode: 409,
+          };
+        }
+      }
       if (plan.status === "ready" && plan.matchStrategy === "email" && person) {
         const emailReply = replies[queries.findIndex((query) => query.kind === "email")];
         const fields = Object.values(emailReply.body.contacts ?? {})[0]?.fields?.all;

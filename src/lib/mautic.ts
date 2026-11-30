@@ -497,26 +497,9 @@ export async function searchContactByEmail(email: string): Promise<MauticContact
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
 
-  const query = new URLSearchParams({
-    "where[0][col]": "email",
-    "where[0][expr]": "eq",
-    "where[0][val]": normalized,
-    limit: "1",
-  });
-
-  const response = await mauticFetch(`/api/contacts?${query}`);
-  if (!response.ok) {
-    console.error("Mautic e-mail zoekfout:", response.status, await response.text());
-    return null;
-  }
-
-  const data = await response.json();
-  const contacts = data.contacts || {};
-  const contactIds = Object.keys(contacts);
-  if (contactIds.length === 0) return null;
-
-  const contactId = parseInt(contactIds[0]);
-  return mapBasicContact(contacts[contactIds[0]], contactId);
+  const matches = await exactMauticContacts("email", normalized);
+  if (matches.length > 1) throw Error("Meerdere Mautic-kaarten bij dit e-mailadres");
+  return matches.length ? mapBasicContact(matches[0]) : null;
 }
 
 function stringField(val: unknown): string | null {
@@ -699,7 +682,7 @@ export async function searchContactsWithPipeline(options: {
 }
 
 /** Refuse ambiguous Realworks identifiers before using an unlinked appointment. */
-export async function verifyViewingRelation(code: string | null, systemId: string | null, expectedId: number | null) {
+export async function verifyViewingRelation(code: string | null, systemId: string | null, expectedId: number | null, allowLegacyCode = false) {
   let owner = expectedId;
   for (const [field, value] of [["realworks_code", code], ["systemid", systemId]] as const) {
     if (!value) continue;
@@ -716,8 +699,9 @@ export async function verifyViewingRelation(code: string | null, systemId: strin
     }
     if (!rows.length) continue;
     const fields = rows[0].fields?.all;
+    const legacy = allowLegacyCode && code && String(fields?.systemid) === code;
     if ((code && fields?.realworks_code && String(fields.realworks_code) !== code) ||
-        (systemId && fields?.systemid && String(fields.systemid) !== systemId)) {
+        (systemId && fields?.systemid && String(fields.systemid) !== systemId && !legacy)) {
       throw Error("Conflicterende Realworks-relatie");
     }
     const id = Number(rows[0].id);
@@ -733,39 +717,9 @@ export async function verifyViewingRelation(code: string | null, systemId: strin
  * Zoek een contact in Mautic op basis van Realworks Rcode (agrcode)
  */
 export async function searchContactByRealworksCode(agrcode: string): Promise<MauticContact | null> {
-  const query = new URLSearchParams({
-    "where[0][col]": "realworks_code",
-    "where[0][expr]": "eq",
-    "where[0][val]": agrcode,
-    limit: "1",
-  });
-
-  const response = await mauticFetch(`/api/contacts?${query}`);
-  if (!response.ok) {
-    console.error("Mautic Rcode zoekfout:", response.status, await response.text());
-    return null;
-  }
-
-  const data = await response.json();
-  const contacts = data.contacts || {};
-  const contactIds = Object.keys(contacts);
-  if (contactIds.length === 0) return null;
-
-  const contactId = contactIds[0];
-  const contact = contacts[contactId];
-  const fields = contact.fields?.all || {};
-
-  return {
-    id: parseInt(contactId),
-    firstname: fields.firstname || "",
-    lastname: fields.lastname || "",
-    email: fields.email || null,
-    phone: fields.phone || null,
-    mobile: fields.mobile || null,
-    company: fields.company || null,
-    points: contact.points || 0,
-    lastActive: fields.last_active || null,
-  };
+  const matches = await exactMauticContacts("realworks_code", agrcode.trim());
+  if (matches.length > 1) throw Error("Meerdere Mautic-kaarten bij deze Realworks-code");
+  return matches.length ? mapBasicContact(matches[0]) : null;
 }
 
 /**
