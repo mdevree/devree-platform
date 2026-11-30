@@ -5,6 +5,7 @@ import {
   getContactNumber,
   calculateCallPoints,
 } from "@/lib/phone";
+import { officeCallKey } from "@/lib/officeCall";
 import { callEmitter, type CallEvent } from "@/lib/callStream";
 import { findAutoProjectForCall } from "@/lib/callProjects";
 
@@ -57,12 +58,17 @@ export async function POST(request: NextRequest) {
       destinationNumber
     );
 
+    const routeKey = officeCallKey(direction, callerNumber, destinationNumber);
+    const officeHistory = Boolean(routeKey && (await prisma.appSetting.findUnique({
+      where: { key: routeKey }, select: { value: true },
+    }))?.value === true);
+
     // Zoek contact in Mautic
     let mauticContactId: number | null = null;
-    let contactName: string | null = null;
+    let contactName: string | null = officeHistory ? "Kantoorhistorie" : null;
     let contactFound = false;
 
-    if (contactNumber) {
+    if (contactNumber && !officeHistory) {
       try {
         const contact = await searchContactByPhone(contactNumber);
         if (contact) {
@@ -78,12 +84,12 @@ export async function POST(request: NextRequest) {
 
     // Bereken punten (alleen bij ended calls)
     const points =
-      status === "ended" ? calculateCallPoints(direction, reason) : 0;
+      status === "ended" && !officeHistory ? calculateCallPoints(direction, reason) : 0;
 
     // Bestond deze call al? Bepaalt of we de Mautic-punten al toegekend hebben,
     // zodat herhaalde webhooks voor dezelfde call geen dubbele punten geven.
     const previous = await prisma.call.findUnique({ where: { callId } });
-    const autoProject = previous?.projectId
+    const autoProject = officeHistory || previous?.projectId
       ? null
       : await findAutoProjectForCall({ mauticContactId, contactNumber });
 
@@ -94,9 +100,9 @@ export async function POST(request: NextRequest) {
         status,
         reason,
         mauticContactId,
-        contactName,
+        contactName: officeHistory ? previous?.contactName || contactName : contactName,
         ...(autoProject ? { projectId: autoProject.id } : {}),
-        points,
+        points: officeHistory ? previous?.points ?? 0 : points,
         updatedAt: new Date(),
       },
       create: {
@@ -160,6 +166,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      officeHistory,
       callId: call.id,
       contactFound,
       contactName,
