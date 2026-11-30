@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
-import { eligibleViewing, reconcileViewingContact } from "@/lib/viewingContactImport";
+import { eligibleViewing, reconcileViewingContact, type ViewingEvidence } from "@/lib/viewingContactImport";
 import { parseRwDate } from "@/lib/realworksDate";
 
 interface RealworksItem {
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   const existingMap = new Map(existing.map((e) => [e.systemid, e]));
 
   const changed: RealworksItem[] = [];
-  const pendingContacts = new Map<number, { code: string; relationId: string; html: string } | undefined>();
+  const pendingContacts = new Map<number, ViewingEvidence | undefined>();
 
   for (const item of items) {
     const prev = existingMap.get(item.systemid);
@@ -139,9 +139,9 @@ export async function POST(req: NextRequest) {
     });
     if (!saved.mauticContactId && eligibleViewing(saved) && !boolOrNull(item.viewing_block)) {
       // A day view can supply contact details even when Realworks has not changed the appointment.
-      const preview = item.agrtype === "P" && typeof item.html_content === "string" &&
+      const preview: ViewingEvidence | undefined = (item.agrtype === "P" || item.agrtype === "B") && typeof item.html_content === "string" &&
         item.html_content.length <= 5000 && /Email:/i.test(item.html_content)
-        ? { code: saved.agrcode!, relationId: saved.relationRelationid!, html: item.html_content }
+        ? { code: saved.agrcode!, relationId: saved.relationRelationid!, html: item.html_content, kind: item.agrtype }
         : undefined;
       if (preview || isNew || isUpdated || contactIdentityChanged) pendingContacts.set(saved.systemid, preview);
     }

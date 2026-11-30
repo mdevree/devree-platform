@@ -5,12 +5,12 @@
   const lastViewingDayRead = new Map();
   function contactEvidence(rows) {
     if (!Array.isArray(rows)) return [];
-    return rows.filter(r => r && r.agrtype === 'P' && /bezicht|viewing/i.test(r.agtype || '')
+    return rows.filter(r => r && ['P', 'B'].includes(r.agrtype) && /bezicht|viewing/i.test(r.agtype || '')
       && !/bezichtigingsblok/i.test(r.agtype) && ![1,'1',true,'true'].includes(r.viewing_block)
       && ![1,'1',true,'true'].includes(r.aginactive) && /^\d+$/.test(String(r.agrcode || ''))
       && /^\d+$/.test(String(r.relation_relationid || '')) && typeof r.html_content === 'string'
       && r.html_content.length <= 5000 && /Email:/i.test(r.html_content))
-      .map(r => ({systemid:Number(r.systemid), code:String(r.agrcode),relationId:String(r.relation_relationid),html:r.html_content}));
+      .map(r => ({systemid:Number(r.systemid), code:String(r.agrcode),relationId:String(r.relation_relationid),html:r.html_content,kind:r.agrtype}));
   }
 
   function collectViewingContacts(response, params, requestUrl) {

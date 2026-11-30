@@ -52,3 +52,14 @@ test("de agenda-import gebruikt uitsluitend actieve individuele afspraken met be
   ])
     assert.equal(eligibleViewing({ ...a, ...other }), false);
 });
+
+test("een expliciete aanhef met alleen een achternaam blijft een persoon", () => {
+  assert.deepEqual(parse([...header, "De heer Voorbeeld", contact[2]]), {
+    firstname: "", lastname: "Voorbeeld", email: "j@example.invalid", mobile: "", phone: "",
+  });
+});
+
+test("een zakelijke Realworks-relatie behoudt de volledige organisatienaam", () => {
+  const org = readAgendaContactPreview(html([...header, "Voorbeeld & Co B.V.", contact[2]]), type, address, "Definitief", "B");
+  assert.deepEqual(org, { company: "Voorbeeld & Co B.V.", firstname: "", lastname: "", email: "j@example.invalid", mobile: "", phone: "" });
+});

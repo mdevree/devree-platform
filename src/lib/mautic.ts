@@ -1124,26 +1124,53 @@ export async function newsletterMautic<T>(path: string, options: RequestInit = {
   return response.json() as Promise<T>;
 }
 
-/** Link Realworks searchers only through an exact, unique CRM identity. */
-export async function findUniqueRealworksContact(systemId: string | null, email: string | null, relationCode: string | null = null): Promise<number | null> {
-  for (const [field, value] of [["systemid", systemId], ["email", email]] as const) {
-    if (!value) continue;
-    const params = new URLSearchParams({
-      "where[0][col]": field, "where[0][expr]": "eq", "where[0][val]": value, limit: "2",
-    });
-    const response = await mauticFetch(`/api/contacts?${params}`);
-    if (!response.ok) throw new Error("Mautic identity lookup failed");
-    const data = await response.json();
-    const contacts = Object.values(data.contacts || {}) as Array<{id: number; fields?: {all?: Record<string, unknown>}}>;
-    if (Number(data.total) > 1 || contacts.length > 1) return null;
-    if (contacts.length === 1) {
-      const fields = contacts[0].fields?.all || {};
-      if (String(fields[field] || "").trim().toLowerCase() !== value.trim().toLowerCase()) return null;
-      if (field === "email" && !acceptsSearcherEmailIdentity(systemId, relationCode, fields.systemid, fields.realworks_code)) return null;
-      return Number(contacts[0].id);
+type IdentityField = "systemid" | "realworks_code" | "email";
+type IdentityCard = { id: number; fields: { all: Record<string, unknown> }; points?: number };
+
+export async function exactMauticContacts(field: IdentityField, value: string): Promise<IdentityCard[]> {
+  const params = new URLSearchParams({
+    "where[0][col]": field, "where[0][expr]": "eq", "where[0][val]": value, limit: "2",
+  });
+  const response = await mauticFetch(`/api/contacts?${params}`, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error(`Mautic identity lookup failed (${response.status})`);
+  const data = await response.json();
+  if (!data.contacts || typeof data.contacts !== "object" || data.total == null) throw new Error("Missing Mautic lookup result");
+  const total = Number(data.total);
+  const hits = Object.values(data.contacts) as IdentityCard[];
+  if (!Number.isSafeInteger(total) || total < 0 || hits.length !== Math.min(total, 2)) throw new Error("Incomplete Mautic identity lookup");
+  for (const card of hits) {
+    if (!Number.isSafeInteger(Number(card?.id)) || Number(card.id) <= 0 ||
+        String(card.fields?.all?.[field] ?? "").trim().toLowerCase() !== value.trim().toLowerCase()) {
+      throw new Error("Unexpected Mautic identity");
     }
   }
-  return null;
+  return hits;
+}
+
+export async function findUniqueRealworksContact(systemId: string | null, email: string | null, relationCode: string | null = null, clientName?: string | null, clientPhone?: string | null): Promise<number | null> {
+  const queries: [IdentityField, string][] = [];
+  if (systemId) queries.push(["systemid", systemId]);
+  if (relationCode) queries.push(["realworks_code", relationCode]);
+  if (relationCode && relationCode !== systemId) queries.push(["systemid", relationCode]);
+  if (email) queries.push(["email", email.trim().toLowerCase()]);
+  const results = await Promise.all(queries.map(([field, value]) => exactMauticContacts(field, value)));
+  const hits = results.flat();
+  if (!hits.length || new Set(hits.map(card => Number(card.id))).size !== 1) return null;
+  const card = hits[0];
+  const fields = card.fields.all;
+  if (!acceptsSearcherEmailIdentity(systemId, relationCode, fields.systemid, fields.realworks_code)) return null;
+  const direct = (systemId && String(fields.systemid) === systemId) ||
+    (email && String(fields.email ?? "").trim().toLowerCase() === email.trim().toLowerCase());
+  if (!direct) {
+    // Older cards can have only the short code. Corroborate that code before adding private search history.
+    const normalized = (name: unknown) => String(name || "").trim().normalize("NFKC").toLowerCase().replace(/\s+/g," ");
+    const name = normalized([fields.firstname, fields.lastname].filter(Boolean).join(" "));
+    const digits = (n: unknown) => String(n || "").replace(/\D/g, "").replace(/^(?:0031|31|0)(?=\d{9}$)/, "");
+    const number = digits(clientPhone);
+    if (!name || name !== normalized(clientName) || number.length < 8 ||
+        ![fields.phone, fields.mobile].some(n => digits(n) === number)) return null;
+  }
+  return Number(card.id);
 }
 
 /** Public pages this contact has already visited, including visits predating the webhook mirror. */

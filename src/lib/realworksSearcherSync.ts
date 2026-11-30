@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withProfileLock } from "./contactProfileLock";
 import { prisma } from "./prisma";
 import { findUniqueRealworksContact, getContactFull, updateContact } from "./mautic";
@@ -57,14 +58,28 @@ export async function ingestSearchers(payload: {searchers?: unknown[]; results?:
   let searchers = 0, results = 0;
   for (const item of payload.searchers || []) {
     const first = normalizeSearcher(item);
-    if (!first.searcherId) throw new Error("Missing searcher ID");
-    const existing = await prisma.realworksSearcher.findUnique({where:{searcherId:first.searcherId}});
+    const searcherId = first.searcherId;
+    if (!searcherId) throw new Error("Missing searcher ID");
+    const existing = await prisma.realworksSearcher.findUnique({where:{searcherId}});
     const s = normalizeSearcher(mergeSearcher(existing?.raw, item));
     const relationCode = Array.isArray(s.raw.clients) && s.raw.clients[0]?.code != null ? String(s.raw.clients[0].code) : null;
-    const contactId = await findUniqueRealworksContact(s.relationSystemId, s.clientEmail, relationCode);
-    const data = {...s, searcherId:first.searcherId, mauticContactId:contactId,
+    const contactId = await findUniqueRealworksContact(s.relationSystemId, s.clientEmail, relationCode, s.clientName, s.clientPhone);
+    const data = {...s, searcherId, mauticContactId:contactId,
       locations:jsonValue(s.locations), criteria:jsonValue(s.raw), raw:jsonValue(s.raw),lastSyncedAt:new Date()};
-    await prisma.realworksSearcher.upsert({where:{searcherId:first.searcherId},create:data,update:data});
+    await prisma.$transaction(async tx => {
+      const current = await tx.realworksSearcher.findUnique({where:{searcherId},select:{mauticContactId:true,updatedAt:true}});
+      if (current?.updatedAt.getTime() !== existing?.updatedAt.getTime()) throw Error("Searcher changed; retry");
+      await tx.realworksSearcher.upsert({where:{searcherId},create:data,update:data});
+      if (current?.mauticContactId && current.mauticContactId !== contactId) {
+        const key = "searcher_profile_reconcile:" + current.mauticContactId;
+        const value = randomUUID();
+        await tx.appSetting.upsert({where:{key},create:{key,value},update:{value}});
+        await tx.actionOpportunity.updateMany({
+          where:{realworksSearcherId:searcherId,mauticContactId:current.mauticContactId,status:{in:["open","picked_up"]}},
+          data:{mauticContactId:contactId,contactName:s.clientName,contactPhone:contactId?s.clientPhone:null,contactEmail:contactId?s.clientEmail:null},
+        });
+      }
+    }, {isolationLevel:"Serializable"});
     if(contactId) contactIds.add(contactId);
     searchers++;
   }
@@ -80,7 +95,17 @@ export async function ingestSearchers(payload: {searchers?: unknown[]; results?:
     const linked = await prisma.realworksSearcher.findMany({where:{searcherId:{in:[...resultSearcherIds]}},select:{mauticContactId:true}});
     linked.forEach(s=>{if(s.mauticContactId)contactIds.add(s.mauticContactId);});
   }
-  for(const contactId of contactIds) await withProfileLock(String(contactId),()=>syncProfile(contactId));
+  // Persist former owners until Mautic confirms that their copy has been rebuilt.
+  const pendingOwners = await prisma.appSetting.findMany({where:{key:{startsWith:"searcher_profile_reconcile:"}},orderBy:{updatedAt:"asc"},take:40});
+  const markers = new Map(pendingOwners.map(row => [Number(row.key.split(":")[1]), row]));
+  for (const id of markers.keys()) contactIds.add(id);
+  for(const contactId of contactIds) {
+    await withProfileLock(String(contactId),()=>syncProfile(contactId));
+    const marker = markers.get(contactId);
+    if (marker && typeof marker.value === "string") {
+      await prisma.appSetting.deleteMany({where:{key:marker.key,value:{equals:marker.value}}});
+    }
+  }
   return {searchers,results,profiles:contactIds.size};
 }
 

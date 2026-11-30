@@ -22,6 +22,7 @@ test("weekagenda haalt de dag binnen dezelfde medewerkersselectie op en levert a
     evidence,
     { ...evidence, systemid: 11, agrcode: "99" },
     { ...evidence, systemid: 12, viewing_block: true },
+    { ...evidence, systemid: 13, agrtype: "B" },
   ];
   class FakeXHR {
     status = 200;
@@ -40,7 +41,7 @@ test("weekagenda haalt de dag binnen dezelfde medewerkersselectie op en levert a
     }
   }
   const location = { href: origin + "/", origin };
-  const pending = [10, 11, 12].map((systemid) => ({
+  const pending = [10, 11, 12, 13].map((systemid) => ({
     systemid,
     code: "42",
     relationId: "55",
@@ -104,7 +105,7 @@ test("weekagenda haalt de dag binnen dezelfde medewerkersselectie op en levert a
   assert.equal(reads, 1);
   assert.deepEqual(
     rows.map((row) => [row.systemid, row.code, row.relationId]),
-    [[10, "42", "55"]],
+    [[10, "42", "55"], [13, "42", "55"]],
   );
 });
 

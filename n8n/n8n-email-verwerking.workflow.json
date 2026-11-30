@@ -23,26 +23,35 @@
     },
     {
       "parameters": {
-        "authentication": "oAuth2",
-        "operation": "getAll",
-        "limit": 1,
+        "method": "POST",
+        "url": "https://kantoor.devreemakelaardij.nl/api/mautic/mail-contact",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { email: $('ContactEmail en incoming bepalen').item.json.contactEmail, createIfMissing: false } }}",
         "options": {
-          "search": "=email:{{ $json.contactEmail }}"
+          "timeout": 50000
         }
       },
-      "type": "n8n-nodes-base.mautic",
-      "typeVersion": 1,
-      "position": [-1312, 80],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1312,
+        80
+      ],
       "id": "2241f12d-e532-4c12-9fae-8e4a2119a75e",
       "name": "Get many contacts",
       "alwaysOutputData": true,
       "retryOnFail": true,
       "credentials": {
-        "mauticOAuth2Api": {
-          "id": "cM1cWckWqxTr8y3V",
-          "name": "Mautic account"
+        "httpHeaderAuth": {
+          "id": "PlatformWebhookSecret01",
+          "name": "Platform Webhook Secret"
         }
-      }
+      },
+      "maxTries": 3,
+      "waitBetweenTries": 1500
     },
     {
       "parameters": {
@@ -164,33 +173,45 @@
     },
     {
       "parameters": {
-        "authentication": "oAuth2",
-        "email": "={{ $('ContactEmail en incoming bepalen').item.json.contactEmail }}",
-        "firstName": "=",
-        "lastName": "={{ $('ContactEmail en incoming bepalen').item.json.contactEmail.split('@')[0] }}",
-        "additionalFields": {},
-        "options": {}
+        "method": "POST",
+        "url": "https://kantoor.devreemakelaardij.nl/api/mautic/mail-contact",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { email: $('ContactEmail en incoming bepalen').item.json.contactEmail, createIfMissing: true } }}",
+        "options": {
+          "timeout": 50000
+        }
       },
-      "type": "n8n-nodes-base.mautic",
-      "typeVersion": 1,
-      "position": [-800, 192],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -800,
+        192
+      ],
       "id": "2d9395a3-6f71-44aa-a9d0-384721d2f13a",
       "name": "Create a contact1",
       "retryOnFail": true,
       "credentials": {
-        "mauticOAuth2Api": {
-          "id": "cM1cWckWqxTr8y3V",
-          "name": "Mautic account"
+        "httpHeaderAuth": {
+          "id": "PlatformWebhookSecret01",
+          "name": "Platform Webhook Secret"
         }
-      }
+      },
+      "maxTries": 3,
+      "waitBetweenTries": 1500
     },
     {
       "parameters": {
-        "jsCode": "const mauticResponse = $input.first().json;\n\nconst newContactId =\n  mauticResponse.id ||\n  mauticResponse.contact?.id ||\n  null;\n\nconst originalEmail = $('ContactEmail en incoming bepalen').item.json.contactEmail;\n\nconst points =\n  mauticResponse.fields?.core?.points?.normalizedValue ||\n  mauticResponse.points ||\n  0;\n\nreturn [{\n  json: {\n    contactId:             newContactId,\n    // FIX: email already lowercase from ContactEmail node\n    mautic_email:          originalEmail,\n    mautic_firstname:      null,\n    mautic_lastname:       originalEmail.split('@')[0],\n    mautic_mobile:         null,\n    mautic_realworks_code: null,\n    ai_profiel_data:       null,\n    points,\n    contactExists:         false\n  }\n}];"
+        "jsCode": "const card = $input.first().json;\nif (!Number.isSafeInteger(Number(card.id)) || !card.fields?.all) throw Error(\"Onbevestigde mailkaart\");\nconst f = card.fields.all;\nreturn [{ json: { contactId: Number(card.id), mautic_email: f.email,\n  mautic_firstname: f.firstname || null, mautic_lastname: f.lastname || null,\n  mautic_mobile: f.mobile || null, mautic_realworks_code: f.realworks_code || null,\n  ai_profiel_data: f.ai_profiel_data || null, points: card.points || 0, contactExists: !card.wasCreated,\n  kijker_eigen_woning: f.kijker_eigen_woning || null, kijker_hypotheek_status: f.kijker_hypotheek_status || null,\n  kijker_aanvrager_type: f.kijker_aanvrager_type || null, kijker_lead_herkomst: f.kijker_lead_herkomst || null,\n  dateAdded: card.dateAdded || null, dateModified: card.dateModified || null, lastActive: card.lastActive || null,\n} }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [-624, 192],
+      "position": [
+        -624,
+        192
+      ],
       "id": "21b73352-e9f2-4a4c-886c-a551ff091762",
       "name": "Transform nieuwe contact"
     },

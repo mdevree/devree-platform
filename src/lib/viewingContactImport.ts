@@ -22,7 +22,7 @@ type Appointment = Pick<
   | "relationRelationid"
   | "mauticContactId"
 >;
-type Evidence = { code: string; relationId: string; html: string };
+export type ViewingEvidence = { code: string; relationId: string; html: string; kind?: "P" | "B" };
 type MauticRecord = { id: number; fields?: { all?: Record<string, string> } };
 type ContactBody = { contact?: MauticRecord; contacts?: Record<string, MauticRecord> };
 
@@ -32,7 +32,8 @@ function corroboratesEmail(
 ) {
   const name = (s: string | undefined) => s?.trim().toLocaleLowerCase("nl").normalize("NFKC");
   const phone = (s: string | undefined) => s?.replace(/[^0-9]/g, "").replace(/^(?:0031|31|0)/, "");
-  const sameName =
+  if (person.company) return Boolean(fields.company && name(fields.company) === name(person.company));
+  const sameName = Boolean(person.firstname && person.lastname) &&
     name(person.lastname) === name(fields.lastname) && name(person.firstname) === name(fields.firstname);
   return (
     sameName ||
@@ -65,7 +66,7 @@ async function request(url: string, options: RequestInit = {}) {
   return { statusCode: response.status, body: (await response.json()) as ContactBody };
 }
 
-export async function reconcileViewingContact(systemid: number, evidence?: Evidence, dryRun = false) {
+export async function reconcileViewingContact(systemid: number, evidence?: ViewingEvidence, dryRun = false) {
   return prisma.$transaction(
     async (db) => {
       // Serialize competing agenda imports across workers. Rollback releases the lock even on timeout.
@@ -86,7 +87,7 @@ export async function reconcileViewingContact(systemid: number, evidence?: Evide
       }
       if (a.mauticContactId) return { status: "linked", contactId: a.mauticContactId } as const;
       let person =
-        evidence && readAgendaContactPreview(evidence.html, a.agtype!, a.agdescr ?? "", a.agstatus ?? "");
+        evidence && readAgendaContactPreview(evidence.html, a.agtype!, a.agdescr ?? "", a.agstatus ?? "", evidence.kind);
       if (!person && !evidence && a.enrichmentStatus !== "needs_review") {
         const card = await findRealworksContactForAgenda(a, true, db);
         if (
@@ -108,7 +109,8 @@ export async function reconcileViewingContact(systemid: number, evidence?: Evide
         }
       }
       const identifiers = { realworks_code: a.agrcode!, systemid: a.relationRelationid! };
-      const mapped = { ...identifiers, ...person };
+      const mapped: Record<string, string> = { ...identifiers };
+      if (person) Object.assign(mapped, person);
       const queries = lookupRequests(mapped);
       const replies = await Promise.all(queries.map((q) => request(q.url)));
       let plan = resolveContact(mapped, replies, Object.keys(mapped));
@@ -200,7 +202,7 @@ export async function reconcileViewingContact(systemid: number, evidence?: Evide
         },
         data: {
           mauticContactId: contactId,
-          contactNaam: [f.firstname, f.lastname].filter(Boolean).join(" ") || undefined,
+          contactNaam: (evidence?.kind === "B" ? f.company : "") || [f.firstname, f.lastname].filter(Boolean).join(" ") || f.company || undefined,
           contactEmail: f.email || undefined,
           contactTelefoon: f.mobile || f.phone || undefined,
           enrichmentStatus: null,

@@ -14,13 +14,14 @@ export async function POST(req: NextRequest) {
     typeof b.relationId !== "string" ||
     !/^\d{1,18}$/.test(b.relationId) ||
     typeof b.html !== "string" ||
+    (b.kind !== undefined && b.kind !== "P" && b.kind !== "B") ||
     b.html.length > 5000
   ) {
     return NextResponse.json({ error: "Ongeldige afspraakgegevens" }, { status: 400 });
   }
   const result = await reconcileViewingContact(
     b.systemid,
-    { code: b.code, relationId: b.relationId, html: b.html },
+    { code: b.code, relationId: b.relationId, html: b.html, kind: b.kind },
     b.dryRun === true,
   );
   return NextResponse.json(result);

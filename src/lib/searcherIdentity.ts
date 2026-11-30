@@ -10,7 +10,8 @@ export function acceptsSearcherEmailIdentity(
 ): boolean {
   const storedId = String(storedSystemId || "").trim();
   const storedCode = String(storedRelationCode || "").trim();
-  if (!storedId) return !storedCode || !sourceRelationCode || storedCode === sourceRelationCode;
+  if (storedCode && sourceRelationCode && storedCode !== sourceRelationCode) return false;
+  if (!storedId) return true;
   if (sourceSystemId && storedId === sourceSystemId) return true;
   return Boolean(sourceRelationCode && storedId === sourceRelationCode && (!storedCode || storedCode === sourceRelationCode));
 }

@@ -78,7 +78,7 @@
         continue;
       updates[prefix + row.systemid] = {
         at: Date.now(),
-        row: { systemid: row.systemid, code: row.code, relationId: row.relationId, html: row.html },
+        row: { systemid: row.systemid, code: row.code, relationId: row.relationId, html: row.html, kind: row.kind },
       };
     }
     chrome.storage.local
