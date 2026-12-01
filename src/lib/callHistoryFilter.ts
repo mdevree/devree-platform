@@ -9,7 +9,7 @@ export function visibleCallHistory(now = new Date()): Prisma.CallWhereInput {
   ] };
 }
 
-export function callSearch(query: string): Prisma.CallWhereInput {
+export function callSearch(query: string, nameFilter: Prisma.CallWhereInput): Prisma.CallWhereInput {
   if (!query) return {};
   const numbers = new Set([query]);
   if (/^[+()\d .-]+$/.test(query)) {
@@ -20,7 +20,7 @@ export function callSearch(query: string): Prisma.CallWhereInput {
     }
   }
   return { OR: [
-    { contactName: { contains: query } }, { callerName: { contains: query } },
+    nameFilter, { callerName: { contains: query } },
     { project: { name: { contains: query } } },
     ...Array.from(numbers).flatMap(number => [
       { callerNumber: { contains: number } }, { destinationNumber: { contains: number } },

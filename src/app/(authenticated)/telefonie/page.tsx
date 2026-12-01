@@ -40,6 +40,7 @@ interface Call {
   destinationUser: string | null;
   mauticContactId: number | null;
   contactName: string | null;
+  contactMissing: boolean;
   points: number;
   project: Project | null;
   _count: { notes: number };
@@ -872,7 +873,9 @@ export default function TelefoniePage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-sm">
-                    {call.contactName ? (
+                    {call.contactMissing ? (
+                      <span className="text-gray-500">Contactkaart ontbreekt</span>
+                    ) : call.mauticContactId ? (
                       <button
                         onClick={() =>
                           call.mauticContactId &&
@@ -881,10 +884,10 @@ export default function TelefoniePage() {
                         className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
                       >
                         <UserCircleIcon className="h-4 w-4" />
-                        {call.contactName}
+                        {call.contactName || "Gekoppeld contact"}
                       </button>
                     ) : (
-                      <span className="text-gray-400">-</span>
+                      <span className="text-gray-400">{call.contactName || "-"}</span>
                     )}
                   </td>
                   <td className="px-4 py-3 text-sm">
@@ -925,7 +928,7 @@ export default function TelefoniePage() {
                         Notitie{call._count?.notes > 0 && <span className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-green-600 text-[9px] font-bold text-white">{call._count.notes}</span>}
                       </button>
 
-                      {call.mauticContactId ? (
+                      {call.contactMissing ? null : call.mauticContactId ? (
                         <>
                           <button
                             onClick={() =>

@@ -1,3 +1,4 @@
+import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory } from "@/lib/callHistoryFilter";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -35,16 +36,12 @@ export async function GET(request: NextRequest) {
   }
 
   if (search) {
-    where.AND = [
-      {
-        OR: [
+    where.AND = [{ OR: [
       { callerNumber: { contains: search } },
       { callerName: { contains: search } },
-      { contactName: { contains: search } },
+      await callNameFilter(search),
       { destinationNumber: { contains: search } },
-        ],
-      },
-    ];
+    ] }];
   }
 
   const [calls, total] = await Promise.all([
@@ -62,7 +59,7 @@ export async function GET(request: NextRequest) {
   ]);
 
   return NextResponse.json({
-    calls,
+    calls: await resolveCallNames(calls),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   });
 }

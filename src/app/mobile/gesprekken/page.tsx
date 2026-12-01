@@ -1,3 +1,4 @@
+import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory, callSearch } from "@/lib/callHistoryFilter";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -17,11 +18,12 @@ const fields = { id: true, callId: true, timestamp: true, direction: true, reaso
   contactName: true, callerName: true, callerNumber: true, destinationNumber: true, mauticContactId: true,
   project: { select: { name: true } }, _count: { select: { notes: true } } } as const;
 
-type Summary = { callId: string; direction: string; contactName: string | null; callerName: string | null; callerNumber: string; destinationNumber: string; status: string; reason: string | null };
+type Summary = { mauticContactId: number | null; contactMissing: boolean; callId: string; direction: string; contactName: string | null; callerName: string | null; callerNumber: string; destinationNumber: string; status: string; reason: string | null };
 function describe(call: Summary) {
   const incoming = call.direction === "inbound";
   const number = incoming ? call.callerNumber : call.destinationNumber;
-  const name = call.contactName || (incoming ? call.callerName : null) || number || "Onbekend nummer";
+  const name = call.contactMissing ? "Contactkaart ontbreekt" : call.contactName ||
+    (call.mauticContactId ? "Gekoppeld contact" : null) || (incoming ? call.callerName : null) || number || "Onbekend nummer";
   const outcomes: Record<string, string> = { completed: "Verbonden", answered: "Verbonden", "no-answer": "Geen antwoord", busy: "In gesprek", cancelled: "Afgebroken" };
   const outcome = call.status === "ringing" ? "Gaat over" : call.status === "in-progress" ? "In gesprek" : outcomes[call.reason ?? ""] ?? "Afloop onbekend";
   return { name, number, outcome: call.callId.startsWith("mobile:") ? "Mobiel vastgelegd" : outcome, direction: incoming ? "Inkomend" : "Uitgaand" };
@@ -43,9 +45,10 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
   }
 
   if (typeof params.oproep === "string") {
-    const call = await prisma.call.findUnique({ where: { id: params.oproep }, select: { ...fields,
+    const storedCall = await prisma.call.findUnique({ where: { id: params.oproep }, select: { ...fields,
       notes: { orderBy: { createdAt: "desc" }, select: { id: true, note: true, createdAt: true, createdBy: true } } } });
-    if (!call) return <main className="p-4"><p>Oproep niet gevonden.</p><Link className={button} href={link(page)}>Terug naar gesprekken</Link></main>;
+    if (!storedCall) return <main className="p-4"><p>Oproep niet gevonden.</p><Link className={button} href={link(page)}>Terug naar gesprekken</Link></main>;
+    const [call] = await resolveCallNames([storedCall]);
     const { name, number, outcome, direction } = describe(call);
     const dialNumber = number.replace(/[() .-]/g, "");
     return <main className="mx-auto max-w-xl space-y-5 p-4">
@@ -56,7 +59,7 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
         {outcome === "Verbonden" && <p className="mt-1 text-sm text-gray-600">De kantoorlijn registreerde een verbinding. Bij doorschakelen kan de uitkomst op jouw toestel verschillen.</p>}</header>
       {/^\+?\d{6,15}$/.test(dialNumber) && <a className={button} href={"tel:" + dialNumber}>Terugbellen</a>}
       {call.project && <p><strong>Dossier</strong> · {call.project.name}</p>}
-      {call.mauticContactId && <Link className={button} href={'/mobile/contact-card?id=' + call.mauticContactId + '&weergave=historie'}>Klantkaart en contacthistorie</Link>}
+      {call.mauticContactId && !call.contactMissing && <Link className={button} href={'/mobile/contact-card?id=' + call.mauticContactId + '&weergave=historie'}>Klantkaart en contacthistorie</Link>}
       <section><h2 className="mb-2 font-semibold">Notities bij deze oproep</h2>
         {call.notes.length === 0 && <p className="text-gray-600">Nog geen notitie.</p>}
         {call.notes.map(note => <article key={note.id} className="border-b py-3"><p className="whitespace-pre-wrap break-words">{note.note}</p>
@@ -66,10 +69,11 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
   }
 
 
-  const calls = await prisma.call.findMany({
-    where: { AND: [visibleCallHistory(), callSearch(q)] },
+  const storedCalls = await prisma.call.findMany({
+    where: { AND: [visibleCallHistory(), callSearch(q, await callNameFilter(q))] },
     orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: pageSize + 1, skip: (page - 1) * pageSize, select: fields,
   });
+  const calls = await resolveCallNames(storedCalls.slice(0, pageSize));
   return <main className="mx-auto max-w-xl px-4 pb-8">
     <h1 className="sr-only">Kantoorgesprekken</h1>
     <form action={listPath} className="flex items-center gap-2 py-3">
@@ -77,7 +81,7 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
       <button className={button}>Zoek</button>{q && <Link href={listPath} className={button}>Wis</Link>}
     </form>
     {calls.length === 0 && <p className="py-6 text-gray-600">{q ? "Geen oproepen gevonden voor deze zoekopdracht." : "Geen kantoorgesprekken gevonden op deze pagina."}</p>}
-    {calls.slice(0,pageSize).map((call, index) => {
+    {calls.map((call, index) => {
       const label = day.format(call.timestamp);
       const heading = index === 0 || day.format(calls[index-1].timestamp) !== label;
       const { name, direction, outcome } = describe(call);
@@ -88,6 +92,6 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
           {call.project && <p className="break-words text-sm text-primary">{call.project.name}</p>}
         </Link></div>;
     })}
-    <nav aria-label="Gesprekspagina’s" className="mt-5 flex justify-between">{page > 1 && <Link className={button} href={link(page-1)}>Vorige</Link>}{calls.length > pageSize && <Link className={button} href={link(page+1)}>Meer gesprekken</Link>}</nav>
+    <nav aria-label="Gesprekspagina’s" className="mt-5 flex justify-between">{page > 1 && <Link className={button} href={link(page-1)}>Vorige</Link>}{storedCalls.length > pageSize && <Link className={button} href={link(page+1)}>Meer gesprekken</Link>}</nav>
   </main>;
 }
