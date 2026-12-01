@@ -138,11 +138,16 @@ export default function AgendaPage() {
   // Houdt bij welke objectcodes al opgevraagd zijn, zodat we niet dubbel fetchen.
   const opgevraagdeWoningen = useRef<Set<string>>(new Set());
 
+  const vandaagKop = useRef<HTMLDivElement>(null);
+  const scrollNaarVandaag = useRef(false);
+  const laatsteAanvraag = useRef(0);
+
   const weekEind = new Date(weekStart);
   weekEind.setDate(weekStart.getDate() + 6);
   weekEind.setHours(23, 59, 59, 999);
 
   const laadAfspraken = useCallback(async () => {
+    const aanvraag = ++laatsteAanvraag.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -171,6 +176,7 @@ export default function AgendaPage() {
       const res = await fetch(`/api/agenda?${params}`);
       if (res.ok) {
         const data: Afspraak[] = await res.json();
+        if (aanvraag !== laatsteAanvraag.current) return;
         setAfspraken(data);
 
         // Verzamel unieke types en medewerkers voor filters
@@ -205,13 +211,21 @@ export default function AgendaPage() {
         });
       }
     } finally {
-      setLoading(false);
+      if (aanvraag === laatsteAanvraag.current) setLoading(false);
     }
   }, [view, weekStart, typeFilter, medewerkerFilter]);
 
   useEffect(() => {
-    laadAfspraken();
+    void laadAfspraken();
+    return () => { laatsteAanvraag.current++; };
   }, [laadAfspraken]);
+
+  useEffect(() => {
+    if (!loading && scrollNaarVandaag.current && vandaagKop.current) {
+      vandaagKop.current.scrollIntoView({ block: "start" });
+      scrollNaarVandaag.current = false;
+    }
+  }, [loading, weekStart, view]);
 
   async function enrichAfspraak(id: string) {
     setEnrichingIds((prev) => new Set(prev).add(id));
@@ -245,49 +259,29 @@ export default function AgendaPage() {
     }
   }
 
-  function vorigeWeek() {
-    setWeekStart((d) => {
-      const n = new Date(d);
-      n.setDate(n.getDate() - 7);
-      return n;
-    });
-  }
-
-  function volgendeWeek() {
-    setWeekStart((d) => {
-      const n = new Date(d);
-      n.setDate(n.getDate() + 7);
-      return n;
-    });
-  }
-
-  function vorigeDag() {
-    setWeekStart((d) => {
-      const n = new Date(d);
-      n.setDate(n.getDate() - 1);
-      return n;
-    });
-  }
-
-  function volgendeDag() {
-    setWeekStart((d) => {
-      const n = new Date(d);
-      n.setDate(n.getDate() + 1);
-      return n;
+  function verschuifDatum(dagen: number) {
+    scrollNaarVandaag.current = false;
+    setWeekStart((datum) => {
+      const nieuw = new Date(datum);
+      nieuw.setDate(nieuw.getDate() + dagen);
+      return nieuw;
     });
   }
 
   function vandaag() {
-    if (view === "dag") {
-      const nu = new Date();
-      nu.setHours(0, 0, 0, 0);
-      setWeekStart(nu);
+    const nu = new Date();
+    nu.setHours(0, 0, 0, 0);
+    if (view === "week") {
+      scrollNaarVandaag.current = true;
+      setLoading(true);
+      setWeekStart(getMaandag(nu));
     } else {
-      setWeekStart(getMaandag(new Date()));
+      setWeekStart(nu);
     }
   }
 
   function switchView(v: ViewMode) {
+    scrollNaarVandaag.current = false;
     if (v === "dag") {
       const nu = new Date();
       nu.setHours(0, 0, 0, 0);
@@ -384,7 +378,8 @@ export default function AgendaPage() {
           {(view === "week" || view === "dag") && (
             <div className="flex items-center gap-1">
               <button
-                onClick={view === "dag" ? vorigeDag : vorigeWeek}
+                aria-label={view === "dag" ? "Vorige dag" : "Vorige week"}
+                onClick={() => verschuifDatum(view === "dag" ? -1 : -7)}
                 className="rounded-lg border border-gray-200 p-2 text-gray-600 transition-colors hover:bg-gray-50"
               >
                 <ChevronLeftIcon className="h-4 w-4" />
@@ -396,7 +391,8 @@ export default function AgendaPage() {
                 Vandaag
               </button>
               <button
-                onClick={view === "dag" ? volgendeDag : volgendeWeek}
+                aria-label={view === "dag" ? "Volgende dag" : "Volgende week"}
+                onClick={() => verschuifDatum(view === "dag" ? 1 : 7)}
                 className="rounded-lg border border-gray-200 p-2 text-gray-600 transition-colors hover:bg-gray-50"
               >
                 <ChevronRightIcon className="h-4 w-4" />
@@ -461,6 +457,7 @@ export default function AgendaPage() {
         />
       ) : view === "week" ? (
         <WeekWeergave
+          vandaagKop={vandaagKop}
           dagen={dagenInWeek}
           afsprakenOpDag={afsprakenOpDag}
           isVandaag={isVandaag}
@@ -565,6 +562,7 @@ function DagWeergave({
 // ── Week weergave ──────────────────────────────────────────────────────────────
 
 function WeekWeergave({
+  vandaagKop,
   dagen,
   afsprakenOpDag,
   isVandaag,
@@ -573,6 +571,7 @@ function WeekWeergave({
   onOpenDetail,
   woningFotos,
 }: {
+  vandaagKop: React.RefObject<HTMLDivElement | null>;
   dagen: Date[];
   afsprakenOpDag: (dag: Date) => Afspraak[];
   isVandaag: (dag: Date) => boolean;
@@ -590,7 +589,7 @@ function WeekWeergave({
         return (
           <div key={i}>
             {/* Dag-label */}
-            <div className="mb-2 flex items-center gap-2">
+            <div ref={vandaag ? vandaagKop : undefined} aria-current={vandaag ? "date" : undefined} className="mb-2 flex scroll-mt-20 items-center gap-2">
               <div
                 className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${
                   vandaag ? "bg-primary text-white" : "bg-gray-100 text-gray-600"
