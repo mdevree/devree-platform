@@ -1,5 +1,7 @@
 "use client";
 
+import TeamDraftButton from "@/components/whatsapp/TeamDraftButton";
+
 import { ArrowLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +14,7 @@ type Draft = {
   account: Account;
   kind: "reply" | "followup";
   recipientName: string;
+  recipientPhone?: string;
   summary: string;
   body: string | null;
   state: "open" | "answered" | "sent" | "uncertain" | "closed";
@@ -191,6 +194,7 @@ export default function WhatsAppDrafts({ draftId }: { draftId?: string }) {
               <div className="space-y-2">
                 <Badge draft={draft} />
                 <h1 className="break-words text-xl font-semibold text-gray-950">{draft.recipientName}</h1>
+                {draft.recipientPhone && draft.recipientPhone !== draft.recipientName && <p className="text-sm text-gray-600">{draft.recipientPhone}</p>}
                 {draft.summary && <p className="break-words text-sm text-gray-700">{draft.summary}</p>}
               </div>
               {draft.state === "open" ? (
@@ -274,6 +278,7 @@ export default function WhatsAppDrafts({ draftId }: { draftId?: string }) {
       ) : (
         <>
           <h1 className="text-2xl font-semibold text-gray-950">WhatsApp-concepten</h1>
+          <TeamDraftButton label="Nieuw kantoorconcept" />
           {personalAvailable && (
             <div className="flex flex-wrap gap-2" role="group" aria-label="WhatsApp-account">
               {(["all", "office", "personal"] as const).map((option) => (

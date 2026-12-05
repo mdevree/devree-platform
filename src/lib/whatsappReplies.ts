@@ -48,7 +48,7 @@ async function lockThread(tx: Transaction, id: string) {
   return tx.waReplyThread.findUniqueOrThrow({ where: { id } });
 }
 
-async function ensureThread(tx: Transaction, account: ReplyAccount, chatId: string) {
+export async function ensureThread(tx: Transaction, account: ReplyAccount, chatId: string) {
   const id = threadKey(account, chatId);
   // Use the existing row lock to serialize replies for a chat across requests and workers.
   await tx.$executeRaw`

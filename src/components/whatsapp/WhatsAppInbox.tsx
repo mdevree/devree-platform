@@ -1,5 +1,8 @@
 "use client";
 
+import { whatsappDraftPath } from "@/lib/whatsappDraftLinks";
+import TeamDraftButton from "@/components/whatsapp/TeamDraftButton";
+
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowTopRightOnSquareIcon,
@@ -50,7 +53,11 @@ export default function WhatsAppInbox() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [reply, setReply] = useState("");
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const reply = activeId ? replies[activeId] ?? "" : "";
+  function setReply(value: string) {
+    if (activeId) setReplies((previous) => ({ ...previous, [activeId]: value }));
+  }
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"OPEN" | "CLOSED">("OPEN");
@@ -193,6 +200,10 @@ export default function WhatsAppInbox() {
       <div className="w-80 flex-shrink-0 border-r border-gray-200 flex flex-col">
         <div className="p-4 border-b border-gray-200">
           <h1 className="text-lg font-semibold text-gray-900">WhatsApp</h1>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <TeamDraftButton />
+            <a href={whatsappDraftPath()} className="text-sm font-medium text-primary underline">Concepten</a>
+          </div>
           <div className="mt-2 flex gap-2">
             {(["OPEN", "CLOSED"] as const).map((s) => (
               <button
@@ -221,7 +232,13 @@ export default function WhatsAppInbox() {
           {conversations.map((conv) => (
             <button
               key={conv.id}
-              onClick={() => setActiveId(conv.id)}
+              onClick={() => {
+                if (conv.id !== activeId) {
+                  setError(null);
+                  setMessages([]);
+                  setActiveId(conv.id);
+                }
+              }}
               className={`w-full text-left px-4 py-3 border-b border-gray-100 hover:bg-gray-50 transition-colors ${
                 activeId === conv.id ? "bg-primary/10 border-l-2 border-l-primary" : ""
               }`}
@@ -348,7 +365,7 @@ export default function WhatsAppInbox() {
                     {error}
                   </div>
                 )}
-                <div className="p-4 flex gap-3">
+                <div className="flex flex-wrap items-end gap-3 p-4">
                 <textarea
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
@@ -360,7 +377,18 @@ export default function WhatsAppInbox() {
                   }}
                   placeholder="Typ een bericht… (Enter = versturen, Shift+Enter = nieuwe regel)"
                   rows={2}
-                  className="flex-1 resize-none text-sm border border-gray-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                  className="min-w-48 flex-1 resize-none text-sm border border-gray-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                />
+                <TeamDraftButton
+                  key={activeConversation.id}
+                  label="Concept maken"
+                  recipient={{
+                    conversationId: activeConversation.id,
+                    name: activeConversation.waName || "",
+                    phone: activeConversation.waPhone.replace(/@(?:s\.whatsapp\.net|c\.us)$/, ""),
+                  }}
+                  initialText={reply}
+                  onSaved={() => setReply("")}
                 />
                 <button
                   onClick={handleSend}

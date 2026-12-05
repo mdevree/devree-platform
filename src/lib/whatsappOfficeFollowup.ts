@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { TEAM_PURPOSE } from "./whatsappTeamDraft";
 import { reviewEmail } from "@/lib/listingSearch";
 
 export const officeFollowupInclude = {
@@ -32,6 +33,7 @@ export function canEditOfficeFollowup(draft: OfficeFollowup) {
 export function officeFollowupSummary(draft: OfficeFollowup) {
   const address = draft.housingDelivery?.event.address;
   switch (draft.purpose) {
+    case TEAM_PURPOSE: return `Klaargezet door ${draft.createdBy}`;
     case "zoekmelding": return address ? `Nieuwe woning die past bij de zoekopdracht: ${address}` : "Nieuwe woning die past bij de zoekopdracht";
     case "woningmelding": return address ? `Update over ${address}` : "Update over een woning";
     case "bezichtiging_followup": return "Opvolging na een bezichtiging";

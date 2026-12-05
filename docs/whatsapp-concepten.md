@@ -2,6 +2,14 @@
 
 `/mobile/whatsapp-concepten` toont antwoordconcepten voor nieuwe één-op-één-berichten en bestaande WhatsApp-opvolgconcepten die op beoordeling wachten. De lijst deelt de bestaande platformlogin met de Kantoor-weergave van De Vree Platform voor iOS. Aan medewerkers worden alleen kantoorconcepten getoond waarvoor ze toegang hebben. Persoonlijke concepten zijn alleen toegankelijk voor `WHATSAPP_REPLY_OWNER_USER_ID`.
 
+## Zelf een bericht klaarzetten voor een collega
+
+Iedere actieve medewerker kan met de eigen platformlogin een kantoorconcept maken. Open de contactkaart en kies **WhatsApp-concept maken**. In een open WhatsApp-gesprek neemt **Concept maken** de getypte tekst over. Begin voor een los nummer met **Nieuw concept** in WhatsApp of **Nieuw kantoorconcept** in het mobiele overzicht.
+
+Controleer de ontvanger en kies **Concept klaarzetten**. Het concept komt met de naam van de maker in de gezamenlijke lijst en bij de Digitale medewerker. De beoordelaar kan de tekst aanpassen en opslaan. Versturen vanaf kantoor is een aparte handeling. De bestaande directe verzendknop en Enter in het gewone chatveld blijven direct versturen. Binnen het conceptvenster geeft Enter in de tekst een nieuwe regel.
+
+De aanmaakroute `POST /api/whatsapp/concepten` vereist een actieve medewerkerssessie en dezelfde herkomst. Ze controleert het nummer bij een gekoppelde kaart of gesprek en gebruikt de sessie voor de auteur. Ze bewaart een `FollowUpDraft` met doel `kantoorconcept` en status `draft`. Eén open handmatig kantoorconcept per nummer voorkomt overschrijven. Bij een conflict verwijst de melding naar het bestaande concept. Automatische antwoorden en andere opvolgacties blijven afzonderlijk beschikbaar. Deze functie gebruikt uitsluitend het kantooraccount.
+
 ## Kantoorpilot
 
 1. Pas de Prisma-migraties toe via de normale platformdeploy. Laat persoonlijk uitgeschakeld. Zet pas in een testomgeving `WHATSAPP_REPLY_OFFICE_ENABLED=1` en stel `WHATSAPP_REPLY_OPENAI_API_KEY` in. Kantoor kan ook met `WHATSAPP_REPLY_N8N_GATEWAY=1` de bestaande beveiligde n8n-modelroute gebruiken via `N8N_URL` en `N8N_WEBHOOK_SECRET`. De n8n-route gebruikt GPT-6 Luna voor antwoordconcepten en GPT-6.1 Terra voor woonvoorkeuren. Een ingestelde directe sleutel heeft voorrang. Met `WHATSAPP_REPLY_PERSONAL_N8N_GATEWAY=1` gebruiken persoonlijke concepten de eigen webhook `whatsapp-personal-reply` met uitvoeringsopslag uit. De huidige WAHA-webhook levert al `message.any`; behoud de afleverstatus- en PBX-events.

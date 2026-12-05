@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
+import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
 import { prisma } from "@/lib/prisma";
 
 const ACTIVE_STATUSES = ["draft", "approved", "failed"];
@@ -178,7 +179,10 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json();
-  if (!body.channel || !body.body) {
+  if (body?.purpose === TEAM_PURPOSE) {
+    return NextResponse.json({ error: "Gebruik de ingelogde route voor kantoorconcepten." }, { status: 400 });
+  }
+  if (!body?.channel || !body.body) {
     return NextResponse.json({ error: "channel en body zijn verplicht" }, { status: 400 });
   }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { sendEditedFollowUpDraft } from "@/lib/followUpDraftActions";
 import {
@@ -680,7 +681,9 @@ export default function AiBelassistentDashboard() {
                   <div>
                     <p className="text-sm font-medium text-gray-900">{draft.recipientName || draft.recipientPhone || draft.recipientEmail || "Ontvanger onbekend"}</p>
                     <p className="text-sm text-gray-500">
-                      {draft.channel} · {draft.purpose}
+                      {draft.purpose === TEAM_PURPOSE
+                        ? `Klaargezet door ${draft.createdBy} · ${draft.recipientPhone}`
+                        : `${draft.channel} · ${draft.purpose}`}
                       {draft.sentAt ? ` · verzonden ${formatDateTime(draft.sentAt)}` : ""}
                     </p>
                   </div>

@@ -1,6 +1,7 @@
 import type { WaReplyDraft } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { FollowUpDraftConflict, sendFollowUpDraft } from "@/lib/aiBelassistent";
+import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
 import { isWhatsAppDraftId } from "@/lib/whatsappDraftLinks";
 import { sameWhatsAppMobileOrigin, whatsappMobileActor, type WhatsAppMobileActor } from "@/lib/whatsappMobileAccess";
 import { canAccessOfficeFollowup, canEditOfficeFollowup, officeFollowupInclude, officeFollowupOpenWhere, officeFollowupSummary, type OfficeFollowup } from "@/lib/whatsappOfficeFollowup";
@@ -38,6 +39,7 @@ function followupView(draft: OfficeFollowup) {
   return {
     id: `followup-${draft.id}`, account: "office", kind: "followup",
     recipientName: draft.recipientName || "WhatsApp-contact",
+    ...(draft.purpose === TEAM_PURPOSE && { recipientPhone: draft.recipientPhone }),
     summary: officeFollowupSummary(draft), body: canEdit ? draft.body : null, state,
     version: draft.updatedAt.toISOString(), canEdit, canSend: canEdit && !!draft.recipientPhone,
     updatedAt: draft.updatedAt.toISOString(), messages: [],
