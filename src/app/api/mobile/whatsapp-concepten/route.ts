@@ -1,3 +1,5 @@
+import {logChange} from "@/lib/office/audit";
+import {visiblePurposes} from "@/lib/office/draft";
 import type { WaReplyDraft } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { FollowUpDraftConflict, sendFollowUpDraft } from "@/lib/aiBelassistent";
@@ -85,7 +87,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.followUpDraft.findMany({
       where: {
-        AND: [officeFollowupOpenWhere, ...(canAccessOfficeFollowup("zoekmelding", actor.email) ? [] : [{ purpose: { not: "zoekmelding" } }])],
+        AND: [officeFollowupOpenWhere, visiblePurposes(actor.email)],
       },
       include: officeFollowupInclude,
       orderBy: { updatedAt: "desc" }, take: limit + 1,
@@ -129,14 +131,16 @@ async function write(req: NextRequest, send: boolean) {
       return response({ error: "Dit concept is inmiddels gewijzigd of verwerkt. Vernieuw het gesprek." }, 409);
     }
     if (send && !original.recipientPhone) return response({ error: "Dit concept heeft geen ontvanger." }, 409);
-    const updated = await prisma.followUpDraft.update({
+    const updated = await prisma.$transaction(async tx=>{const next=await tx.followUpDraft.update({
       where: {
         id: original.id, channel: "whatsapp", status: original.status, sentAt: null, updatedAt: original.updatedAt,
         ...(original.housingDelivery ? { housingDelivery: { state: "ready", rule: { mode: "draft", state: "active" } } } : {}),
       },
       include: officeFollowupInclude,
-      data: { body, ...(send && { status: "approved", reviewedBy: actor.email, reviewedAt: new Date() }) },
+      data: { body, ...(send ? { status: "approved", reviewedBy: actor.email, reviewedAt: new Date() } : {status:"draft",reviewedBy:null,reviewedAt:null}), updatedAt:new Date(Math.max(Date.now(),+original.updatedAt+1)) },
     });
+    await logChange(tx,"concept",original.id,actor.id,send?"approved":"draft",original,next,original.agendaAfspraakId);
+    return next;});
     if (!send) return response({ draft: followupView(updated) });
     try {
       await sendFollowUpDraft(updated.id, actor.email, actor.email, updated.updatedAt);

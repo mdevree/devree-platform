@@ -1,63 +1,104 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
+import { logChange } from "@/lib/office/audit";
+import { visiblePurposes } from "@/lib/office/draft";
+import {
+  sameWhatsAppMobileOrigin,
+  whatsappMobileActor,
+} from "@/lib/whatsappMobileAccess";
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  if (!(await isAuthorized(req))) {
-    return NextResponse.json({ error: "Niet geautoriseerd" }, { status: 401 });
+type Params = { params: Promise<{ id: string }> };
+async function change(req: NextRequest, params: Params, remove: boolean) {
+  const actor = await whatsappMobileActor();
+  if (!actor || !sameWhatsAppMobileOrigin(req))
+    return NextResponse.json({ error: "Log opnieuw in." }, { status: 403 });
+  const { id } = await params.params;
+  const data = await req.json().catch(() => null);
+  const status = remove ? "rejected" : (data?.status ?? "draft");
+  if (
+    !data ||
+    typeof data.version !== "string" ||
+    !["draft", "approved", "rejected"].includes(status) ||
+    (!remove &&
+      (typeof data.body !== "string" ||
+        !data.body.trim() ||
+        data.body.length > 10000)) ||
+    Object.keys(data).some(
+      (k) => !["status", "body", "version", "reviewedBy"].includes(k),
+    )
+  ) {
+    return NextResponse.json(
+      { error: "Controleer de tekst en versie van dit concept." },
+      { status: 400 },
+    );
   }
-
-  const { id } = await params;
-  // Retain the appointment link so automatic preparation cannot recreate it.
-  const result = await prisma.$transaction(async tx => {
-    const row=await tx.housingAlertDelivery.findUnique({where:{draftId:id}});
-    if(row){
-      const cancelled=await tx.housingAlertDelivery.updateMany({where:{id:row.id,state:"ready"},data:{state:"rejected"}});
-      if(!cancelled.count) return {count:0};
-    }
-    return tx.followUpDraft.updateMany({
-    where: { id, channel: "whatsapp", status: { in: ["draft", "approved", "failed"] }, sentAt: null },
-    data: { status: "rejected", reviewedBy: "platform", reviewedAt: new Date() },
-  });
-  });
-  if (!result.count) {
-    return NextResponse.json({ error: "Dit concept kan niet meer worden verwijderd. Vernieuw de lijst." }, { status: 409 });
-  }
-  return NextResponse.json({ ok: true });
+  const result = await prisma
+    .$transaction(async (tx) => {
+      const original = await tx.followUpDraft.findFirst({
+        where: {
+          id,
+          ...visiblePurposes(actor.email),
+          sentAt: null,
+          status: { in: ["draft", "approved", "failed"] },
+        },
+        include: { housingDelivery: true },
+      });
+      if (
+        !original ||
+        original.updatedAt.toISOString() !== data.version ||
+        (original.housingDelivery && original.housingDelivery.state !== "ready")
+      )
+        return null;
+      const changed = await tx.followUpDraft.updateMany({
+        where: {
+          id,
+          updatedAt: original.updatedAt,
+          status: original.status,
+          sentAt: null,
+        },
+        data: {
+          status,
+          body: remove ? original.body : data.body,
+          reviewedBy: status === "draft" ? null : actor.email,
+          reviewedAt: status === "draft" ? null : new Date(),
+          updatedAt: new Date(Math.max(Date.now(), +original.updatedAt + 1)),
+        },
+      });
+      if (!changed.count) return null;
+      if (original.housingDelivery && status === "rejected") {
+        const cancelled = await tx.housingAlertDelivery.updateMany({
+          where: { draftId: id, state: "ready" },
+          data: { state: "rejected" },
+        });
+        if (!cancelled.count) throw Error("conflict");
+      }
+      const next = await tx.followUpDraft.findUniqueOrThrow({ where: { id } });
+      await logChange(
+        tx,
+        "concept",
+        id,
+        actor.id,
+        status,
+        original,
+        next,
+        original.agendaAfspraakId,
+      );
+      return next;
+    })
+    .catch((e) => {
+      if (e.message === "conflict") return null;
+      throw e;
+    });
+  return result
+    ? NextResponse.json(remove ? { ok: true } : result)
+    : NextResponse.json(
+        { error: "Concept gewijzigd of niet beschikbaar. Vernieuw de pagina." },
+        { status: 409 },
+      );
 }
-
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  if (!(await isAuthorized(req))) {
-    return NextResponse.json({ error: "Niet geautoriseerd" }, { status: 401 });
-  }
-
-  const { id } = await params;
-  const body = await req.json();
-  const match = await prisma.housingAlertDelivery.findUnique({where:{draftId:id}});
-  if(match && (match.state!=="ready" || Object.keys(body).some(k=>!["body","status","reviewedBy"].includes(k)) || (body.status && body.status!=="approved"))) {
-    return NextResponse.json({error:"Deze woningmelding kan niet zo worden gewijzigd"},{status:409});
-  }
-  const draft = await prisma.followUpDraft.update({
-    where: { id, ...(match ? { housingDelivery: { state:"ready" } } : {}), status: { in: ["draft", "approved", "failed"] }, sentAt: null },
-    data: {
-      ...(typeof body.status === "string" ? { status: body.status } : {}),
-      ...(typeof body.body === "string" ? { body: body.body } : {}),
-      ...(typeof body.subject === "string" ? { subject: body.subject } : {}),
-      ...(typeof body.recipientPhone === "string" ? { recipientPhone: body.recipientPhone } : {}),
-      ...(typeof body.recipientEmail === "string" ? { recipientEmail: body.recipientEmail } : {}),
-      ...(typeof body.recipientName === "string" ? { recipientName: body.recipientName } : {}),
-      ...(body.links ? { links: body.links } : {}),
-      ...(body.reviewedBy || body.status === "approved" || body.status === "rejected"
-        ? { reviewedBy: body.reviewedBy || null, reviewedAt: new Date() }
-        : {}),
-    },
-  });
-
-  return NextResponse.json(draft);
+export function DELETE(req: NextRequest, params: Params) {
+  return change(req, params, true);
+}
+export function PATCH(req: NextRequest, params: Params) {
+  return change(req, params, false);
 }

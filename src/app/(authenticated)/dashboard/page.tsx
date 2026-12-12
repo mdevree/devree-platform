@@ -8,7 +8,6 @@ import {
   ClockIcon,
   DocumentCheckIcon,
   ExclamationTriangleIcon,
-  EyeIcon,
   FireIcon,
   WrenchScrewdriverIcon,
 } from "@heroicons/react/24/outline";
@@ -50,7 +49,6 @@ const actionIcons: Record<string, typeof ChatBubbleLeftRightIcon> = {
   "WhatsApp concept": ChatBubbleLeftRightIcon,
   "WhatsApp mislukt": ChatBubbleLeftRightIcon,
   "Voorstel akkoord": DocumentCheckIcon,
-  "Voorstel bekeken": EyeIcon,
   "Voorstelfout": ExclamationTriangleIcon,
   "Agenda controleren": CalendarDaysIcon,
   "Bezichtiging opvolgen": ChatBubbleLeftRightIcon,
@@ -151,7 +149,7 @@ function ActionList({ actions }: { actions: DashboardAction[] }) {
 
 export default async function DashboardPage() {
   const session = await auth();
-  const overview = await getDashboardOverview();
+  const overview = await getDashboardOverview(new Date(),session?.user?.email);
   const proposalPreview = overview.proposals.slice(0, 3);
   const agendaPreview = overview.agenda.slice(0, 4);
 

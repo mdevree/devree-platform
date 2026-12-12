@@ -1,3 +1,4 @@
+import {logChange} from "./office/audit";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -524,7 +525,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
         result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: latestDecision.reason });
         continue;
       }
-      const draft = await prisma.followUpDraft.create({
+      const draft = await prisma.$transaction(async tx=>{const created=await tx.followUpDraft.create({
         data: {
           channel: "whatsapp",
           purpose: BEZICHTIGING_FOLLOWUP_PURPOSE,
@@ -540,6 +541,8 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
           createdBy: BEZICHTIGING_FOLLOWUP_CREATED_BY,
         },
       });
+      await logChange(tx,"concept",created.id,"system","voorbereid",null,created,afspraak.id);
+      return created;});
       result.created.push({ draftId: draft.id, afspraakId: afspraak.id, recipientName: naam || null });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {

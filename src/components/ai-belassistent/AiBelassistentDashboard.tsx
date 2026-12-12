@@ -1,8 +1,9 @@
 "use client";
 
+import { saveEditedFollowUpDraft, sendEditedFollowUpDraft } from "@/lib/followUpDraftActions";
 import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { sendEditedFollowUpDraft } from "@/lib/followUpDraftActions";
+
 import {
   ArrowPathIcon,
   CheckCircleIcon,
@@ -29,6 +30,7 @@ type AiCallJob = {
 };
 
 type FollowUpDraft = {
+  updatedAt: string;
   id: string;
   channel: string;
   purpose: string;
@@ -354,15 +356,18 @@ export default function AiBelassistentDashboard() {
   async function deleteDraft(draft: FollowUpDraft) {
     await runAction(
       `delete-${draft.id}`,
-      () => jsonFetch(`/api/ai/follow-up-drafts/${draft.id}`, { method: "DELETE" }),
+      () => jsonFetch(`/api/ai/follow-up-drafts/${draft.id}`, { method: "DELETE",body:JSON.stringify({version:draft.updatedAt}) }),
       "Concept verwijderd."
     );
   }
 
+  async function reviewDraft(draft: FollowUpDraft,status:"draft"|"approved") {
+    await runAction("review-"+draft.id,()=>saveEditedFollowUpDraft(jsonFetch,draft,draftBodies[draft.id]??draft.body,status),status==="approved"?"Goedgekeurd. Nog niet verzonden.":"Wijzigingen opgeslagen.");
+  }
   async function sendDraft(draft: FollowUpDraft) {
     await runAction(
       `send-${draft.id}`,
-      () => sendEditedFollowUpDraft(jsonFetch, draft.id, draftBodies[draft.id] ?? draft.body),
+      () => sendEditedFollowUpDraft(jsonFetch,draft,draftBodies[draft.id]??draft.body),
       "WhatsApp-concept verzonden."
     );
   }
@@ -720,12 +725,12 @@ export default function AiBelassistentDashboard() {
                 )}
                 <textarea
                   value={draftBodies[draft.id] ?? draft.body}
-                  disabled={busy !== null || draft.status === "sent" || draft.status === "rejected"}
+                  disabled={busy !== null || !["draft","approved","failed"].includes(draft.status)}
                   onChange={(event) => setDraftBodies((current) => ({ ...current, [draft.id]: event.target.value }))}
                   className="min-h-28 w-full rounded-md border border-gray-300 px-3 py-2 text-sm leading-6 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                 />
                 {draft.deliveryError && <p className="text-sm text-red-600">{draft.deliveryError}</p>}
-                {draft.status !== "sent" && draft.status !== "rejected" && (
+                {["draft","approved","failed"].includes(draft.status) && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       onClick={() => deleteDraft(draft)}
@@ -735,14 +740,17 @@ export default function AiBelassistentDashboard() {
                       <TrashIcon className="h-4 w-4" />
                       Verwijderen
                     </button>
+                    <button className="rounded border px-3 py-2 text-sm" disabled={busy!==null||draftBodies[draft.id]===undefined||draftBodies[draft.id]===draft.body} onClick={()=>reviewDraft(draft,"draft")}>Bewaren</button>
+                    {draft.status!=="approved"||(draftBodies[draft.id]??draft.body)!==draft.body ?
+                      <button className="rounded bg-primary px-3 py-2 text-sm text-white" disabled={busy!==null} onClick={()=>reviewDraft(draft,"approved")}>Goedkeuren zonder verzenden</button> :
                     <button
                       onClick={() => sendDraft(draft)}
                       disabled={busy !== null || draft.channel !== "whatsapp"}
                       className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-60"
                     >
                       <PaperAirplaneIcon className="h-4 w-4" />
-                      {draft.purpose === "zoekmelding" ? "Goedkeuren en verzenden" : "Verzenden"}
-                    </button>
+                      Nu versturen
+                    </button>}
                   </div>
                 )}
               </div>

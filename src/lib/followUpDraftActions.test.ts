@@ -1,48 +1,56 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { saveEditedFollowUpDraft, sendEditedFollowUpDraft } from "./followUpDraftActions";
-
-test("direct verzenden wacht op opslaan en verstuurt de aangepaste tekst", async () => {
-  let storedBody = "Oorspronkelijk bericht";
-  let sentBody: string | undefined;
+import {
+  saveEditedFollowUpDraft,
+  sendEditedFollowUpDraft,
+} from "./followUpDraftActions";
+const d = {
+  id: "test",
+  updatedAt: "2026-01-01T10:00:00Z",
+  body: "Tekst",
+  status: "draft",
+};
+test("Aanpassen en goedkeuren doen nooit een verzendverzoek", async () => {
   const calls: string[] = [];
-  const saved = Promise.withResolvers<void>();
-  const editedBody = "Aangepast bericht\nMet vriendelijke groet";
-  const sending = sendEditedFollowUpDraft(async (url, options) => {
-    calls.push(options.method!);
-    if (options.method === "PATCH") {
-      assert.equal(url, "/api/ai/follow-up-drafts/test-draft");
-      await saved.promise;
-      storedBody = JSON.parse(options.body as string).body;
-    } else {
-      assert.equal(url, "/api/ai/follow-up-drafts/test-draft/send");
-      sentBody = storedBody;
-    }
-  }, "test-draft", editedBody);
-  await Promise.resolve();
-  assert.deepEqual(calls, ["PATCH"]);
-  assert.equal(sentBody, undefined);
-  saved.resolve();
-  await sending;
-  assert.deepEqual(calls, ["PATCH", "POST"]);
-  assert.equal(sentBody, editedBody);
+  for (const status of ["draft", "approved"] as const)
+    await saveEditedFollowUpDraft(
+      async (url, init) => {
+        calls.push(url);
+        assert.equal(init.method, "PATCH");
+        assert.deepEqual(JSON.parse(String(init.body)), {
+          body: "Anders",
+          status,
+          version: d.updatedAt,
+        });
+      },
+      d,
+      "Anders",
+      status,
+    );
+  assert.deepEqual(calls, Array(2).fill("/api/ai/follow-up-drafts/test"));
 });
-
-test("mislukt opslaan voorkomt verzending van het oude bericht", async () => {
-  const calls: string[] = [];
-  await assert.rejects(sendEditedFollowUpDraft(async (_url, options) => {
-    calls.push(options.method!);
-    throw new Error("Opslaan mislukt");
-  }, "test-draft", "Gewijzigd"), /Opslaan mislukt/);
-  assert.deepEqual(calls, ["PATCH"]);
-});
-
-test("leeg gemaakt concept valt niet terug op de oorspronkelijke tekst", async () => {
-  for (const action of [saveEditedFollowUpDraft, sendEditedFollowUpDraft]) {
-    for (const body of ["", " \n "]) {
-      await assert.rejects(action(async () => {
-        assert.fail("Lege berichten mogen geen verzoek starten");
-      }, "test-draft", body), /Vul een bericht in/);
-    }
-  }
+test("Verzenden vereist aparte actie op exacte goedgekeurde versie", async () => {
+  const never = async () => assert.fail();
+  await assert.rejects(
+    saveEditedFollowUpDraft(never, d, "  ", "approved"),
+    /Controleer/,
+  );
+  await assert.rejects(sendEditedFollowUpDraft(never, d, d.body), /Keur/);
+  const approved = { ...d, status: "approved" };
+  for (const text of ["Anders", ""])
+    await assert.rejects(
+      sendEditedFollowUpDraft(never, approved, text),
+      /Keur/,
+    );
+  await sendEditedFollowUpDraft(
+    async (url, init) => {
+      assert.match(url, /test\/send$/);
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        confirm: true,
+        version: d.updatedAt,
+      });
+    },
+    approved,
+    d.body,
+  );
 });

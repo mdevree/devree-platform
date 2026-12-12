@@ -2153,3 +2153,41 @@ model WaWebPushDelivery {
   @@index([createdAt])
   @@map("wa_web_push_deliveries")
 }
+
+// Immutable, append-only business changes. No cascade when the source is removed.
+model OfficeChange {
+  id Int @id @default(autoincrement())
+  domain String @db.VarChar(40)
+  recordId String
+  actor String
+  action String @db.VarChar(64)
+  source String?
+  changes Json
+  createdAt DateTime @default(now())
+  @@index([domain,recordId,id])
+  @@index([createdAt])
+  @@map("office_changes")
+}
+
+// One internal, versioned review per subject. Never consumed by any delivery queue.
+model OfficeReview {
+  id String @id @default(cuid())
+  sourceKey String @unique
+  kind String
+  appointmentId String?
+  projectId String?
+  contactId Int?
+  taskId String? @unique
+  ownerId String
+  state String
+  title String
+  body String @db.Text
+  evidence String
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([appointmentId])
+  @@index([projectId,kind])
+  @@index([state,updatedAt])
+  @@map("office_reviews")
+}

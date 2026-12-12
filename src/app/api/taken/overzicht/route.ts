@@ -1,3 +1,4 @@
+import {midnight} from "@/lib/office/time";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { activeStatuses } from "@/lib/taskReview";
@@ -12,11 +13,7 @@ export async function GET(req: NextRequest) {
     projectId: q.get("projectId") || undefined,
     category: q.get("category") || undefined,
   };
-  const day = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Amsterdam",
-  }).format(new Date());
-  const today = new Date(day + "T00:00:00Z");
-  const tomorrow = new Date(+today + 86400000);
+  const now=new Date(),today=midnight(now),tomorrow=midnight(now,1);
   const active = { status: { in: activeStatuses } };
   const topic = q.get("topic") || "";
   const search = (q.get("q") || "").trim().slice(0, 120);

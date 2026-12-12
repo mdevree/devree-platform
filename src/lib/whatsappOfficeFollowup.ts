@@ -21,7 +21,7 @@ export const officeFollowupOpenWhere: Prisma.FollowUpDraftWhereInput = {
 };
 
 export function canAccessOfficeFollowup(purpose: string, email: string) {
-  return purpose !== "zoekmelding" || email.toLowerCase() === reviewEmail;
+  return !["zoekmelding","bezichtiging_followup_persoonlijk"].includes(purpose) || email.toLowerCase() === reviewEmail;
 }
 
 export function canEditOfficeFollowup(draft: OfficeFollowup) {

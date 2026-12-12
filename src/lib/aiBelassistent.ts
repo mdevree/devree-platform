@@ -1,3 +1,5 @@
+import {logChange} from "./office/audit";
+import {mayRelease,isViewing} from "./office/draft";
 import { reviewEmail } from "./listingSearch";
 import { claimHousingDraft } from "./housingAlertClaim";
 import type { Prisma } from "@prisma/client";
@@ -670,6 +672,12 @@ export async function sendFollowUpDraft(
   if (draft.channel !== "whatsapp") throw new Error("Alleen WhatsApp verzenden is nu ondersteund");
   if (!draft.recipientPhone) throw new Error("Geen telefoonnummer op concept");
 
+  if(isViewing(draft.purpose)){
+    if(!mayRelease(draft,approvedBySession,expectedUpdatedAt)) throw new FollowUpDraftConflict("Keur de actuele versie eerst goed.");
+    const {viewingSafeToRelease}=await import("./office/checkViewing");
+    if(!await viewingSafeToRelease(draft).catch(()=>false))throw new FollowUpDraftConflict("Afspraak, ontvanger of contacthistorie gewijzigd of niet verifieerbaar. Controleer de afspraak.");
+  }
+  const actor=approvedBySession||reviewedBy||"system";
   const search = draft.purpose === "zoekmelding";
   if (search && (approvedBySession?.toLowerCase() !== reviewEmail || draft.status !== "approved"))
     throw new Error("Melvin moet het concept eerst goedkeuren");
@@ -677,10 +685,12 @@ export async function sendFollowUpDraft(
   if (housing) {
     await claimHousingDraft(draft.id, draft.recipientPhone, search, draft.updatedAt);
   } else {
-    const claim = await prisma.followUpDraft.updateMany({
+    const claim = await prisma.$transaction(async tx=>{const row=await tx.followUpDraft.updateMany({
       where: { id, status: draft.status, updatedAt: draft.updatedAt, sentAt: null },
       data: { status: "sending" },
     });
+    if(row.count)await logChange(tx,"concept",id,actor,"verzendverzoek",draft,{...draft,status:"sending"},draft.agendaAfspraakId);
+    return row;});
     if (!claim.count) throw new FollowUpDraftConflict("Dit concept wordt al verwerkt of is gewijzigd.");
   }
   let sendAttempted = false;
@@ -744,7 +754,8 @@ export async function sendFollowUpDraft(
       ]);
       return updatedDraft;
     }
-    return updateDraft;
+    const [sent]=await prisma.$transaction([updateDraft,prisma.officeChange.create({data:{domain:"concept",recordId:id,actor,source:draft.agendaAfspraakId,action:"verzonden",changes:{status:{van:"sending",naar:"sent"},sentAt:{van:null,naar:sentAt.toISOString()},waMessageId:{van:null,naar:message.id}}}})]);
+    return sent;
   } catch (error) {
     const detail =
       error instanceof WhatsAppError && error.detail
@@ -759,9 +770,10 @@ export async function sendFollowUpDraft(
       ]);
       return updated;
     }
-    return prisma.followUpDraft.update({
-      where: { id },
-      data: { status: sendAttempted ? "uncertain" : "failed", deliveryError: detail },
+    return prisma.$transaction(async tx=>{
+      const next=await tx.followUpDraft.update({where:{id,status:"sending"},data:{status:sendAttempted?"uncertain":"failed",deliveryError:detail}});
+      await logChange(tx,"concept",id,actor,next.status,{...draft,status:"sending"},next,draft.agendaAfspraakId);
+      return next;
     });
   }
 }

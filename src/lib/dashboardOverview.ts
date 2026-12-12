@@ -1,6 +1,7 @@
-import {activeOpportunityIds} from "./activeOpportunities";
 import {isIndividueleBezichtiging} from "./systemDataQuality";
-import {beslisFollowUp,getBezichtigingFollowUpSettings,verzamelSignals} from "./bezichtigingFollowUp";
+import {activeOpportunityIds} from "./activeOpportunities";
+import {visiblePurposes, proposalNeedsAttention} from "./office/draft";
+import {midnight} from "./office/time";
 import { ProjectStatus, ProjectType } from "@prisma/client";
 
 import { getBezichtigingFollowUpLastRun } from "@/lib/bezichtigingFollowUp";
@@ -73,16 +74,6 @@ export interface DashboardOverview {
   proposals: DashboardProposal[];
   agenda: DashboardAgendaItem[];
   system: DashboardSystemHealth;
-}
-
-function startOfDay(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
 }
 
 function hoursAgo(now: Date, hours: number) {
@@ -171,19 +162,16 @@ async function queueCounts(since: Date) {
   );
 }
 
-export async function getDashboardOverview(now = new Date()): Promise<DashboardOverview> {
-  const today = startOfDay(now);
-  const tomorrowEnd = addDays(today, 2);
-  const since24h = hoursAgo(now, 24);
-  const [available,settings]=await Promise.all([activeOpportunityIds(now),getBezichtigingFollowUpSettings()]);
-  const viewingFollowUpFrom = hoursAgo(now, settings.maxUrenNaBezichtiging);
-  const viewingFollowUpTo = hoursAgo(now, settings.minUrenNaBezichtiging);
+export async function getDashboardOverview(now = new Date(), email?:string|null): Promise<DashboardOverview> {
+  const today=midnight(now);
+  const tomorrowEnd=midnight(now,2);
+  const since24h=hoursAgo(now,24);
+  const available=await activeOpportunityIds(now);
 
   const [
     whatsappDrafts,
     proposalsRaw,
     agendaRaw,
-    recentAgendaRaw,
     openTasks,
     opportunities,
     openQuarantine,
@@ -193,7 +181,7 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
     followUpLastRun,
   ] = await Promise.all([
     prisma.followUpDraft.findMany({
-      where: { channel: "whatsapp", status: { in: ["draft", "failed"] } },
+      where: { ...visiblePurposes(email), channel: "whatsapp", sentAt:null, status: { in: ["draft", "approved", "failed","uncertain"] } },
       orderBy: { createdAt: "desc" },
       take: 12,
       select: {
@@ -244,20 +232,8 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
         lead: { select: { naam: true } },
       },
     }),
-    prisma.agendaAfspraak.findMany({
-      where: {
-        agbegin: { gte: viewingFollowUpFrom, lte: viewingFollowUpTo },
-        NOT: { aginactive: true },
-      },
-      orderBy: { agbegin: "desc" },
-      take: 80,
-      include: {
-        project: { select: { id: true, name: true, woningAdres: true } },
-        lead: { select: { naam: true } },
-      },
-    }),
     prisma.task.findMany({
-      where: { status: { in: ["open", "bezig"] }, dueDate: { gte:today,lt: tomorrowEnd } },
+      where: { status: { in: ["open", "bezig"] }, OR:[{taskKind:null},{taskKind:{notIn:["office_promise","office_wait"]}}], dueDate: { gte:today,lt: midnight(now,1) } },
       orderBy: [{ dueDate: "asc" }, { priority: "desc" }],
       take: 8,
       select: { id: true, title: true, priority: true, dueDate: true, projectId: true },
@@ -296,20 +272,6 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
     : [];
   const draftProjectMap = new Map(draftProjects.map((project) => [project.id, project]));
 
-  const followUpDraftAfspraakIds = new Set(
-    (
-      await prisma.followUpDraft.findMany({
-        where: {
-          agendaAfspraakId: { in: recentAgendaRaw.map((item) => item.id) },
-          purpose: {in:["bezichtiging_followup","bezichtiging_followup_persoonlijk"]},
-        },
-        select: { agendaAfspraakId: true },
-      })
-    )
-      .map((draft) => draft.agendaAfspraakId)
-      .filter(Boolean) as string[],
-  );
-
   const proposals: DashboardProposal[] = proposalsRaw
     .map((proposal) => {
       const sessions = new Set(proposal.events.map((event) => event.sessionId).filter(Boolean));
@@ -317,7 +279,7 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       const latestEvent = proposal.events[0];
       const needsOfficeAction =
         proposal.status === "ACCEPTED"
-        && (!proposal.documensoDocumentId || proposal.project.projectStatus !== ProjectStatus.OTD_ONDERTEKEND);
+        && proposalNeedsAttention(proposal.status,proposal.project.projectStatus,proposal.expiresAt,now);
 
       return {
         id: proposal.id,
@@ -372,10 +334,10 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       id: actionKey("draft", draft.id),
       priority: draft.status === "failed" ? 1 : 2,
       tone: draft.status === "failed" ? "red" : "amber",
-      label: draft.status === "failed" ? "WhatsApp mislukt" : "WhatsApp concept",
+      label: draft.status==="uncertain"?"Verzending controleren":draft.status === "failed" ? "WhatsApp mislukt" : "WhatsApp concept",
       title: draft.recipientName || draft.recipientPhone || "Concept beoordelen",
       meta: [project?.woningAdres || project?.name, draft.purpose, relativeLabel(draft.createdAt, now)].filter(Boolean).join(" · "),
-      href: "/digitale-medewerker",
+      href: "/digitale-medewerker?draft="+encodeURIComponent(draft.id),
       cta: "Beoordelen",
       createdAt: draft.createdAt.toISOString(),
     });
@@ -394,19 +356,7 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
         cta: "Dossier openen",
         createdAt: proposal.acceptedAt,
       });
-    } else if (proposal.status === "OPEN" && proposal.lastViewedAt && new Date(proposal.lastViewedAt) >= hoursAgo(now, 48)) {
-      actions.push({
-        id: actionKey("proposal-viewed", proposal.id),
-        priority: 5,
-        tone: "blue",
-        label: "Voorstel bekeken",
-        title: proposal.projectName,
-        meta: `${proposal.viewCount} opening${proposal.viewCount === 1 ? "" : "en"} · laatste ${relativeLabel(new Date(proposal.lastViewedAt), now)}`,
-        href: proposal.href,
-        cta: "Bekijken",
-        createdAt: proposal.lastViewedAt,
-      });
-    } else if (proposal.status === "ERROR") {
+    } else if (proposal.status === "ERROR" && proposalNeedsAttention(proposal.status,proposal.projectStatus,proposal.expiresAt?new Date(proposal.expiresAt):null,now)) {
       actions.push({
         id: actionKey("proposal-error", proposal.id),
         priority: 2,
@@ -435,23 +385,8 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
     });
   }
 
-  for (const viewing of recentAgendaRaw.filter((item) => isIndividueleBezichtiging(item.agtype) && item.agstatus==="Definitief")) {
-    if (followUpDraftAfspraakIds.has(viewing.id)) continue;
-    const signals=await verzamelSignals(viewing);
-    if (!beslisFollowUp({...viewing,afspraakId:viewing.id,heeftRealworksRelatie:!!(viewing.agrcode||viewing.relationRelationid)},signals,now,settings).maakConcept)continue;
-    actions.push({
-      id: actionKey("viewing-followup", viewing.id),
-      priority: 4,
-      tone: "amber",
-      label: "Bezichtiging opvolgen",
-      title: viewing.contactNaam || viewing.lead?.naam || viewing.agdescr || "Kijker",
-      meta: [viewing.project?.woningAdres || viewing.project?.name || viewing.aglocation, relativeLabel(viewing.agbegin, now)].filter(Boolean).join(" · "),
-      href: "/digitale-medewerker",
-      cta: "Concepten maken",
-      createdAt: viewing.agbegin?.toISOString(),
-    });
-  }
-
+  // The actual persisted draft is the result of the complete follow-up assessment.
+  // Never prompt the user to prepare a second draft from an abbreviated set of signals.
   for (const task of openTasks) {
     actions.push({
       id: actionKey("task", task.id),

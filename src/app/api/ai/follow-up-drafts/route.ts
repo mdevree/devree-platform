@@ -1,3 +1,5 @@
+import {auth} from "@/lib/auth";
+import {visiblePurposes} from "@/lib/office/draft";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
@@ -127,12 +129,12 @@ export async function GET(req: NextRequest) {
   const status = searchParams.get("status") || "active";
   const limit = Math.min(parseInt(searchParams.get("limit") || "100", 10), 200);
   const drafts = await prisma.followUpDraft.findMany({
-    where: searchParams.get("id") ? { id: searchParams.get("id")! } :
+    where: {AND:[visiblePurposes((await auth())?.user?.email),searchParams.get("id") ? { id: searchParams.get("id")! } :
       status === "alle"
         ? {}
         : status === "active"
         ? { status: { in: ACTIVE_STATUSES } }
-        : { status },
+        : { status }]},
     orderBy: { createdAt: "desc" },
     take: limit,
   });
