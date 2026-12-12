@@ -18,6 +18,9 @@ export async function GET(req: NextRequest) {
   const today = new Date(day + "T00:00:00Z");
   const tomorrow = new Date(+today + 86400000);
   const active = { status: { in: activeStatuses } };
+  const topic = q.get("topic") || "";
+  const search = (q.get("q") || "").trim().slice(0, 120);
+  const titleFilter = search ? { title: { contains: search } } : {};
   const groups: Record<string, Prisma.TaskWhereInput> = {
     urgent: { ...active, reviewGroup: "urgent" },
     today: { ...active, dueDate: { gte: today, lt: tomorrow } },
@@ -25,6 +28,12 @@ export async function GET(req: NextRequest) {
     review: { ...active, reviewGroup: "controle" },
     waiting: { status: "wacht_op_klant" },
     mail: { ...active, reviewGroup: "mail" },
+    archive: { status: "gearchiveerd", ...titleFilter },
+    lists: {
+      status: "gebundeld",
+      ...(topic ? { reviewGroup: topic } : {}),
+      ...titleFilter,
+    },
     auto: { reviewGroup: "automatisch", status: "afgerond" },
   };
   const group = q.get("group") || "";
@@ -37,11 +46,20 @@ export async function GET(req: NextRequest) {
       ]),
     ),
   );
+  const topics = await prisma.task.groupBy({
+    by: ["reviewGroup"],
+    where: { ...filter, status: "gebundeld" },
+    _count: { _all: true },
+    orderBy: { reviewGroup: "asc" },
+  });
   const rows = Object.hasOwn(groups, group)
     ? await prisma.task.findMany({
         where: { ...filter, ...groups[group] },
         orderBy:
-          group === "mail" || group === "urgent"
+          group === "mail" ||
+          group === "urgent" ||
+          group === "archive" ||
+          group === "lists"
             ? [{ createdAt: "desc" }, { id: "desc" }]
             : group === "overdue"
               ? [{ dueDate: "desc" }, { id: "desc" }]
@@ -51,6 +69,8 @@ export async function GET(req: NextRequest) {
         select: {
           id: true,
           title: true,
+          reviewGroup: true,
+          createdAt: true,
           status: true,
           updatedAt: true,
           explanation: true,
@@ -86,6 +106,10 @@ export async function GET(req: NextRequest) {
   return Response.json(
     {
       counts,
+      topics: topics.map((t) => ({
+        name: t.reviewGroup,
+        count: t._count._all,
+      })),
       rows: rows.map((r) => ({
         ...r,
         source: sources.find((s) => r.evidenceKey?.endsWith(":" + s.id)),

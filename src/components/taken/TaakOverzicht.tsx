@@ -16,6 +16,8 @@ type Row = {
   title: string;
   status: string;
   updatedAt: string;
+  createdAt: string;
+  reviewGroup?: string;
   explanation?: string;
   source?: { subject: string; receivedAt?: string; archiveStatus: string };
   evidenceKey?: string;
@@ -32,6 +34,7 @@ type Row = {
   }[];
 };
 type Result = {
+  topics: { name: string; count: number }[];
   counts: Record<string, number>;
   rows: Row[];
   last?: { at: string };
@@ -46,12 +49,24 @@ export default function TaakOverzicht({
   filters = "",
   revision = 0,
   onChange,
+  onOpen,
 }: {
   filters?: string;
   revision?: number;
   onChange?: () => void;
+  onOpen?: (id: string) => void;
 }) {
   const [group, setGroup] = useState("");
+  const [topic, setTopic] = useState("");
+  const [search, setSearch] = useState("");
+  const stored = group === "archive" || group === "lists";
+  function select(key: string, name = "") {
+    setGroup(group === key && topic === name ? "" : key);
+    setTopic(name);
+    setSearch("");
+    setPage(1);
+    setData(undefined);
+  }
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Result>();
   const [version, setVersion] = useState(0);
@@ -60,7 +75,16 @@ export default function TaakOverzicht({
     const controller = new AbortController();
     const refresh = () =>
       fetch(
-        "/api/taken/overzicht?" + filters + "&group=" + group + "&page=" + page,
+        "/api/taken/overzicht?" +
+          filters +
+          "&group=" +
+          group +
+          "&page=" +
+          page +
+          "&topic=" +
+          encodeURIComponent(topic) +
+          "&q=" +
+          encodeURIComponent(search),
         { signal: controller.signal, cache: "no-store" },
       )
         .then(async (r) => {
@@ -83,7 +107,7 @@ export default function TaakOverzicht({
       clearInterval(timer);
       controller.abort();
     };
-  }, [filters, group, page, revision, version]);
+  }, [filters, group, page, revision, version, topic, search]);
   async function change(row: Row, status: string) {
     try {
       const response = await fetch("/api/taken", {
@@ -92,6 +116,7 @@ export default function TaakOverzicht({
         body: JSON.stringify({ id: row.id, status, expected: row.updatedAt }),
       });
       if (!response.ok) throw Error();
+      if (page > 1 && data?.rows.length === 1) setPage(page - 1);
       setVersion((v) => v + 1);
       onChange?.();
     } catch {
@@ -116,11 +141,7 @@ export default function TaakOverzicht({
             key={key}
             type="button"
             aria-expanded={key === group}
-            onClick={() => {
-              setGroup(group === key ? "" : key);
-              setPage(1);
-              setData(undefined);
-            }}
+            onClick={() => select(key)}
             className={
               "rounded-lg p-3 text-left " +
               (group === key
@@ -135,6 +156,68 @@ export default function TaakOverzicht({
           </button>
         ))}
       </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <button
+          type="button"
+          className="font-medium text-primary underline"
+          aria-expanded={group === "lists"}
+          onClick={() => select("lists")}
+        >
+          Controlelijsten ({data?.topics?.length ?? "…"})
+        </button>
+        <span className="text-gray-400">·</span>
+        <button
+          type="button"
+          className="text-gray-600 underline"
+          aria-expanded={group === "archive"}
+          onClick={() => select("archive")}
+        >
+          Taakarchief
+        </button>
+      </div>
+      {stored && (
+        <div className="mt-3 rounded-lg bg-gray-50 p-3">
+          <p className="mb-2">
+            {group === "lists"
+              ? "Deze punten moeten nog worden gecontroleerd. Kies een onderwerp of zoek op titel."
+              : "Deze taken zijn apart bewaard. Archiveren bevestigt geen uitvoering."}
+          </p>
+          {group === "lists" && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {data?.topics?.map((t) => (
+                <button
+                  type="button"
+                  key={t.name}
+                  aria-pressed={topic === t.name}
+                  className={
+                    "rounded-md border px-2 py-1 " +
+                    (topic === t.name ? "bg-primary text-white" : "bg-white")
+                  }
+                  onClick={() => {
+                    setTopic(topic === t.name ? "" : t.name);
+                    setPage(1);
+                    setSearch("");
+                  }}
+                >
+                  {t.name} ({t.count})
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            type="search"
+            aria-label="Zoek op taaktitel"
+            value={search}
+            placeholder="Zoek op adres of taak"
+            className="w-full rounded border p-2 sm:max-w-sm"
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+          />
+          <span className="ml-2">{data?.counts[group] ?? "…"} resultaten</span>
+        </div>
+      )}
       {error && (
         <p role="alert" className="pt-3 text-red-700">
           {error}
@@ -151,6 +234,12 @@ export default function TaakOverzicht({
               <div className="min-w-0 flex-1 break-words">
                 <div className="font-medium">{r.title}</div>
                 <div className="text-xs text-gray-500">
+                  {stored && (
+                    <>
+                      {group === "lists" ? r.reviewGroup : "Archief"} ·{" "}
+                      {date(r.createdAt)} ·{" "}
+                    </>
+                  )}
                   {r.assignee.name}
                   {r.completedAt
                     ? " · Afgerond " + date(r.completedAt)
@@ -196,7 +285,60 @@ export default function TaakOverzicht({
                   </details>
                 )}
               </div>
-              {r.status === "afgerond" ? (
+              {stored ? (
+                <div className="flex flex-wrap gap-3">
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      className="font-semibold text-primary"
+                      onClick={() => onOpen(r.id)}
+                    >
+                      Bekijken
+                    </button>
+                  ) : (
+                    <Link className="text-primary" href={"/taken?taak=" + r.id}>
+                      Bekijken
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    className="font-semibold text-primary"
+                    onClick={() => {
+                      const prior = r.history.find((h) =>
+                        ["bezig", "open", "wacht_op_klant"].includes(
+                          h.previousStatus,
+                        ),
+                      )?.previousStatus;
+                      void change(
+                        r,
+                        prior === "bezig" || prior === "wacht_op_klant"
+                          ? prior
+                          : "open",
+                      );
+                    }}
+                  >
+                    Terugzetten
+                  </button>
+                  {group === "lists" && (
+                    <button
+                      type="button"
+                      className="text-gray-600 underline"
+                      onClick={() => change(r, "gearchiveerd")}
+                    >
+                      Archiveren
+                    </button>
+                  )}
+                  {group === "lists" && (
+                    <button
+                      type="button"
+                      className="rounded border bg-white px-2 py-1"
+                      onClick={() => change(r, "afgerond")}
+                    >
+                      Afronden
+                    </button>
+                  )}
+                </div>
+              ) : r.status === "afgerond" ? (
                 <button
                   className="font-semibold text-primary"
                   onClick={() =>

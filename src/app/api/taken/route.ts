@@ -215,9 +215,15 @@ export async function PATCH(request: NextRequest) {
   const task = await prisma.$transaction(async tx=>{
     const current=await tx.task.findUniqueOrThrow({where:{id:data.id}});
     if(data.expected && data.expected!==current.updatedAt.toISOString())return null;
+    if(data.status==="gearchiveerd" && (current.timerStartedAt || current.status==="afgerond" || await tx.pbxRequest.count({where:{taskId:current.id}}))) return null;
+    const stored = current.status==="gearchiveerd" || current.status==="gebundeld";
+    const preserve = stored && (!data.status || data.status===current.status);
+    const returningMail = stored && current.title.startsWith("Controleer taxatiemail:") && data.status!=="afgerond";
+    const archive = data.status==="gearchiveerd";
     const updated=await tx.task.update({
     where: { id: data.id,updatedAt:current.updatedAt },
-    data: {...updateData,manualAt:new Date(),reviewGroup:current.reviewGroup==="mail"?"mail":null,explanation:null},
+    data: {...updateData,manualAt:new Date(),reviewGroup:preserve || archive ? current.reviewGroup : returningMail && current.reviewGroup==="urgent"?"urgent":current.reviewGroup==="mail"||returningMail?"mail":null,
+      explanation:archive?"Handmatig gearchiveerd zonder afronding.":preserve?current.explanation:null},
     include: {
       assignee: { select: { id: true, name: true, role: true } },
       creator: { select: { id: true, name: true } },
@@ -225,7 +231,7 @@ export async function PATCH(request: NextRequest) {
     },
   });
 
-    if(current.status!==updated.status)await tx.taskHistory.create({data:{taskId:current.id,previousStatus:current.status,nextStatus:updated.status,actor:session.user.id,evidenceKey:current.evidenceKey,explanation:current.explanation||"Handmatig bijgewerkt"}});
+    if(current.status!==updated.status)await tx.taskHistory.create({data:{taskId:current.id,previousStatus:current.status,nextStatus:updated.status,actor:session.user.id,evidenceKey:current.evidenceKey,explanation:archive?"Handmatig gearchiveerd zonder afronding.":stored?"Handmatig bijgewerkt vanuit "+(current.status==="gebundeld"?current.reviewGroup:"het archief"):current.explanation||"Handmatig bijgewerkt"}});
     return updated;
   });
   if(!task)return NextResponse.json({error:"Taak gewijzigd. Ververs de pagina."},{status:409});

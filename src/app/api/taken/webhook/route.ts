@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
 
       // Een taalmodel mag geen status, eigenaar of dossier zonder bewijs overschrijven.
       if (
-        task.status === "afgerond" ||
+        !["open", "bezig", "wacht_op_klant"].includes(task.status) ||
         task.manualAt ||
         task.taskKind === "archive" ||
         task.title.startsWith("Controleer taxatiemail:")

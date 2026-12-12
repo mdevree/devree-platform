@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { mailGroup } from "./taskRules";
+import { mailGroup, isRoutineNotice } from "./taskRules";
 import type { TaxatieMailArchive } from "@prisma/client";
 
 export async function ensureMailReview(a: TaxatieMailArchive) {
@@ -14,11 +14,21 @@ export async function ensureMailReview(a: TaxatieMailArchive) {
   if (!owner) throw new Error("Geen behandelaar beschikbaar");
   const group =
     a.archiveStatus === "failed" ? "urgent" : mailGroup(a.subject ?? "");
+  const routine = isRoutineNotice(a);
   return prisma.task.upsert({
     where: { sourceKey },
     update: {},
     create: {
       sourceKey,
+      ...(routine
+        ? {
+            status: "gearchiveerd",
+            checkedAt: new Date(),
+            explanation:
+              "Systeembericht zonder dossier. De oorspronkelijke mail blijft bewaard.",
+            evidenceKey: sourceKey,
+          }
+        : {}),
       taskKind: "archive",
       subjectId: a.id,
       category: "taxatie",

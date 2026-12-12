@@ -99,7 +99,7 @@ export function canApply(
     !!f.next &&
     f.group === "automatisch" &&
     !task.timerStartedAt &&
-    task.status !== "afgerond" &&
+    ["open", "bezig", "wacht_op_klant"].includes(task.status) &&
     f.next !== task.status &&
     f.at >= task.createdAt &&
     f.at <= now &&
@@ -150,4 +150,44 @@ export function externalProof(
     next,
     text: "Bevestigd door de gekoppelde bron (" + event.type + ").",
   };
+}
+
+// Alleen herkenbare systeemberichten zonder dossier. Geen algemene regels op trefwoord.
+export function isRoutineNotice(a: {
+  matchStatus: string;
+  archiveStatus: string;
+  projectId: string | null;
+  error: string | null;
+  subject: string | null;
+  fromEmail: string | null;
+}) {
+  if (
+    a.matchStatus !== "unmatched" ||
+    a.archiveStatus !== "review_needed" ||
+    a.projectId ||
+    a.error
+  )
+    return false;
+  const from = a.fromEmail
+    ?.trim()
+    .toLowerCase()
+    .replace(/^[^<>]*<([^<>]+)>$/, "$1");
+  const subject = a.subject?.trim();
+  switch (from) {
+    case "support@brainbay.nl":
+      return subject === "Je verificatiecode voor NVM";
+    case "noreply@mailing.nwwi.nl":
+      return subject === "Inlogverificatiecode";
+    case "noreply@nwwi.nl":
+      return (
+        subject === "Validatie Update" ||
+        subject === "Validatie Update Special Edition"
+      );
+    case "position-tracking@semrush.com":
+      return /^Position Tracking Update( - Your rankings (increased|declined))? [(]devreemakelaardij[.]nl[)]$/.test(
+        subject || "",
+      );
+    default:
+      return false;
+  }
 }

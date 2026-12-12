@@ -41,6 +41,7 @@ interface Task {
   assignee: User;
   creator: { id: string; name: string };
   project: Project | null;
+  updatedAt: string;
   completedAt: string | null;
   createdAt: string;
 }
@@ -253,6 +254,7 @@ export default function TakenPage() {
 
     // Tabel: alles, gesorteerd op status + deadline
     const allParams = new URLSearchParams(baseParams);
+    allParams.set("status","open,bezig,wacht_op_klant,afgerond");
     allParams.set("sortBy", "dueDate");
     allParams.set("sortOrder", "asc");
     allParams.set("limit", "100");
@@ -336,6 +338,16 @@ export default function TakenPage() {
       console.error("Fout bij aanmaken taak");
     }
     setSaving(false);
+  }
+
+  async function showTask(id: string) {
+    try {
+      const result = await fetch("/api/taken?id="+encodeURIComponent(id));
+      if (!result.ok) throw Error();
+      const {tasks} = await result.json();
+      if (!tasks[0]) throw Error();
+      openEditModal(tasks[0]);
+    } catch { alert("Taak kon niet worden geopend."); }
   }
 
   function openEditModal(task: Task) {
@@ -530,7 +542,7 @@ export default function TakenPage() {
         />
       </div>
 
-      <TaakOverzicht key={filterString} filters={filterString} revision={revision} onChange={fetchTasks}/>
+      <TaakOverzicht key={filterString} filters={filterString} revision={revision} onChange={fetchTasks} onOpen={showTask}/>
       {viewMode!=="kanban"&&tablePages>1&&<div className="my-4 flex justify-between text-sm"><button disabled={tablePage<=1} onClick={()=>setTablePage(v=>v-1)}>Vorige</button><span>Pagina {tablePage} van {tablePages}</span><button disabled={tablePage>=tablePages} onClick={()=>setTablePage(v=>v+1)}>Volgende</button></div>}
       {/* Kanban View */}
       {viewMode === "kanban" && (
@@ -802,7 +814,7 @@ export default function TakenPage() {
       {/* Nieuwe taak modal */}
       {showNewTask && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900">Nieuwe taak</h2>
               <button
@@ -828,7 +840,7 @@ export default function TakenPage() {
       {/* Bewerk modal */}
       {editTask && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900">Taak bewerken</h2>
               <button
@@ -839,6 +851,22 @@ export default function TakenPage() {
               </button>
             </div>
 
+            {(editTask.status === "gearchiveerd" || editTask.status === "gebundeld") && (
+              <p className="mb-3 text-sm text-gray-600">{editTask.status === "gearchiveerd" ? "In het taakarchief" : "Op een controlelijst"}. Kies Open om de taak terug te zetten.</p>
+            )}
+            {["open", "bezig", "wacht_op_klant"].includes(editTask.status) && (
+              <button type="button" className="mb-3 text-xs text-gray-600 underline" onClick={async () => {
+                try {
+                  const response = await fetch("/api/taken", {
+                    method:"PATCH", headers:{"Content-Type":"application/json"},
+                    body:JSON.stringify({id:editTask.id,status:"gearchiveerd",expected:editTask.updatedAt}),
+                  });
+                  if(!response.ok) throw Error();
+                  setEditTask(null);
+                  fetchTasks();
+                } catch { alert("Archiveren mislukt. Controleer de timer en ververs de takenlijst."); }
+              }}>Archiveren zonder af te ronden</button>
+            )}
             {/* Status toggle in bewerk modal */}
             <div className="mb-4 flex gap-2">
               {["open", "bezig", "wacht_op_klant", "afgerond"].map((s) => (

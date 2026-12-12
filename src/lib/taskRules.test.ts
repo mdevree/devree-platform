@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isRoutineNotice,
   acceptedAddress,
   canApply,
   externalProof,
@@ -89,9 +90,34 @@ test("Geen afsluiting bij timer, oude feiten, dubbele of handmatig heropende taa
     { manualAt: before, evidenceKey: finding.key },
     { timerStartedAt: before },
     { status: "afgerond" },
+    { status: "gearchiveerd" },
+    { status: "gebundeld" },
   ])
     assert.ok(!canApply({ ...task, ...change }, finding, now));
   assert.ok(!canApply(task, { ...finding, at: new Date(+before - 10) }, now));
   assert.ok(!canApply(task, { ...finding, at: new Date(+now + 10) }, now));
   assert.ok(!canApply(task, { ...finding, group: "controle" }, now));
+});
+
+test("Alleen specifieke meldingen zonder dossier mogen in het taakarchief", () => {
+  const notice = {
+    fromEmail: '"NWWI" <noreply@mailing.nwwi.nl>',
+    subject: " Inlogverificatiecode ",
+    matchStatus: "unmatched",
+    archiveStatus: "review_needed",
+    error: null,
+    projectId: null,
+  };
+  assert.ok(isRoutineNotice(notice));
+  for (const change of [
+    { matchStatus: "ambiguous" },
+    { projectId: "P" },
+    { archiveStatus: "failed" },
+    { error: "fout" },
+    { fromEmail: "noreply@mailing.nwwi.nl.example" },
+    { subject: "Re: Inlogverificatiecode" },
+    { subject: "Opdrachtbevestiging" },
+  ]) {
+    assert.ok(!isRoutineNotice({ ...notice, ...change }));
+  }
 });
