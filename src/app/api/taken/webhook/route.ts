@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { checkIfEnabled } from "@/lib/taskReview";
+import { outcomes } from "@/lib/taskRules";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
@@ -11,7 +14,7 @@ export async function POST(request: NextRequest) {
     // Webhook secret verificatie
     const webhookSecret = request.headers.get("x-webhook-secret");
     if (
-      process.env.N8N_WEBHOOK_SECRET &&
+      !process.env.N8N_WEBHOOK_SECRET ||
       webhookSecret !== process.env.N8N_WEBHOOK_SECRET
     ) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -24,7 +27,7 @@ export async function POST(request: NextRequest) {
     if (!action || !["create", "update", "delete"].includes(action)) {
       return NextResponse.json(
         { error: "action is verplicht (create/update/delete)" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -37,7 +40,7 @@ export async function POST(request: NextRequest) {
       if (!user) {
         return NextResponse.json(
           { error: `Gebruiker niet gevonden: ${data.assigneeEmail}` },
-          { status: 400 }
+          { status: 400 },
         );
       }
       assigneeId = user.id;
@@ -61,7 +64,7 @@ export async function POST(request: NextRequest) {
       if (!data.title) {
         return NextResponse.json(
           { error: "title is verplicht bij create" },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -73,85 +76,92 @@ export async function POST(request: NextRequest) {
         if (!defaultUser) {
           return NextResponse.json(
             { error: "Geen standaard gebruiker gevonden" },
-            { status: 400 }
+            { status: 400 },
           );
         }
         assigneeId = defaultUser.id;
       }
 
-      // Upsert op basis van notionPageId als dat meegegeven is
-      if (data.notionPageId) {
-        const task = await prisma.task.upsert({
-          where: { id: "nonexistent" }, // Prisma vereist een unique field
-          update: {
-            title: data.title,
-            description: data.description || null,
-            status: data.status || undefined,
-            priority: data.priority || undefined,
-            dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
-            category: data.category || undefined,
-            assigneeId: assigneeId || undefined,
-            projectId: projectId || undefined,
-          },
+      // De matchroute beheert de controletaak, ook bij dubbel afgeleverde n8n-berichten.
+      if (
+        data.title.startsWith("Controleer taxatiemail:") &&
+        data.description?.startsWith(
+          "Taxatiemail kon niet automatisch worden gekoppeld.",
+        )
+      ) {
+        return NextResponse.json({
+          success: true,
+          action: "managed_by_archive",
+        });
+      }
+      const acceptance =
+        !!projectId &&
+        data.title.startsWith("Taxatie acceptatie:") &&
+        data.description?.startsWith("NWWI taxatieaanvraag ontvangen.");
+      const contactId =
+        Number(data.contactId) > 0 &&
+        Number.isSafeInteger(Number(data.contactId))
+          ? Number(data.contactId)
+          : null;
+      const taskKind = acceptance
+        ? "accept"
+        : typeof data.taskKind === "string" &&
+            Object.hasOwn(outcomes, data.taskKind)
+          ? data.taskKind
+          : null;
+      const subjectId =
+        typeof data.subjectId === "string" ? data.subjectId : null;
+      const hash = (value: unknown) =>
+        createHash("sha256").update(JSON.stringify(value)).digest("hex");
+      const sourceKey = acceptance
+        ? "accept:" + projectId
+        : data.notionPageId
+          ? "notion:" + hash(data.notionPageId)
+          : data.sourceKey
+            ? "event:" +
+              hash([data.sourceKey, projectId, contactId, taskKind, subjectId])
+            : "mail:" +
+              hash([
+                data.title,
+                data.description,
+                projectId,
+                contactId,
+                data.dueDate?.slice(0, 10),
+              ]);
+      const legacy =
+        acceptance || data.notionPageId
+          ? await prisma.task.findFirst({
+              where: acceptance
+                ? { projectId, title: { startsWith: "Taxatie acceptatie:" } }
+                : { notionPageId: data.notionPageId },
+            })
+          : null;
+      const task =
+        legacy ??
+        (await prisma.task.upsert({
+          where: { sourceKey },
+          update: {},
           create: {
+            sourceKey,
+            taskKind,
+            subjectId,
+            contactId,
             title: data.title,
             description: data.description || null,
-            status: data.status || "open",
             priority: data.priority || "normaal",
-            dueDate: data.dueDate ? new Date(data.dueDate) : null,
             category: data.category || null,
-            assigneeId: assigneeId,
-            creatorId: assigneeId, // Webhook taken: creator = assignee
+            dueDate: data.dueDate ? new Date(data.dueDate) : null,
+            assigneeId,
+            creatorId: assigneeId,
             projectId,
-            notionPageId: data.notionPageId,
+            notionPageId: data.notionPageId || null,
           },
-        });
-
-        return NextResponse.json({ success: true, task: { id: task.id }, action: "created" }, { status: 201 });
-      }
-
-      // Zoek bestaande taak op notionPageId voor upsert
-      let existingTask = null;
-      if (data.notionPageId) {
-        existingTask = await prisma.task.findFirst({
-          where: { notionPageId: data.notionPageId },
-        });
-      }
-
-      if (existingTask) {
-        // Update bestaande taak
-        const task = await prisma.task.update({
-          where: { id: existingTask.id },
-          data: {
-            title: data.title || undefined,
-            description: data.description !== undefined ? data.description : undefined,
-            status: data.status || undefined,
-            priority: data.priority || undefined,
-            dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
-            category: data.category || undefined,
-            assigneeId: assigneeId || undefined,
-            projectId: projectId !== null ? projectId : undefined,
-          },
-        });
-        return NextResponse.json({ success: true, task: { id: task.id }, action: "updated" });
-      }
-
-      const task = await prisma.task.create({
-        data: {
-          title: data.title,
-          description: data.description || null,
-          status: data.status || "open",
-          priority: data.priority || "normaal",
-          dueDate: data.dueDate ? new Date(data.dueDate) : null,
-          category: data.category || null,
-          assigneeId: assigneeId,
-          creatorId: assigneeId,
-          projectId,
-          notionPageId: data.notionPageId || null,
-        },
-      });
-
-      return NextResponse.json({ success: true, task: { id: task.id }, action: "created" }, { status: 201 });
+        }));
+      void checkIfEnabled(task.id);
+      return NextResponse.json(
+        { success: true, task: { id: task.id }, action: "registered" },
+        { status: 201 },
+      );
     }
 
     // UPDATE
@@ -169,66 +179,50 @@ export async function POST(request: NextRequest) {
       if (!task) {
         return NextResponse.json(
           { error: "Taak niet gevonden" },
-          { status: 404 }
+          { status: 404 },
         );
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const updateData: any = {};
-      if (data.title !== undefined) updateData.title = data.title;
-      if (data.description !== undefined) updateData.description = data.description;
-      if (data.priority !== undefined) updateData.priority = data.priority;
-      if (data.category !== undefined) updateData.category = data.category;
-      if (data.dueDate !== undefined) updateData.dueDate = data.dueDate ? new Date(data.dueDate) : null;
-      if (assigneeId) updateData.assigneeId = assigneeId;
-      if (projectId !== null) updateData.projectId = projectId;
-
-      if (data.status !== undefined) {
-        updateData.status = data.status;
-        if (data.status === "afgerond") {
-          updateData.completedAt = new Date();
-        } else {
-          updateData.completedAt = null;
-        }
-      }
-
-      const updated = await prisma.task.update({
-        where: { id: task.id },
-        data: updateData,
+      // Een taalmodel mag geen status, eigenaar of dossier zonder bewijs overschrijven.
+      if (
+        task.status === "afgerond" ||
+        task.manualAt ||
+        task.taskKind === "archive" ||
+        task.title.startsWith("Controleer taxatiemail:")
+      )
+        return NextResponse.json({ success: true, action: "preserved" });
+      const explanation = (
+        "Mailanalyse stelt voor: " +
+        [data.status, data.title, data.description, data.dueDate]
+          .filter(Boolean)
+          .join(" · ")
+      ).slice(0, 800);
+      const review = await prisma.task.updateMany({
+        where: { id: task.id, updatedAt: task.updatedAt },
+        data: {
+          reviewGroup: "controle",
+          explanation,
+          evidenceKey:
+            "mail:" + createHash("sha256").update(explanation).digest("hex"),
+        },
       });
-
-      return NextResponse.json({ success: true, task: { id: updated.id }, action: "updated" });
+      void checkIfEnabled(task.id);
+      return NextResponse.json({
+        success: !!review.count,
+        action: "review",
+        task: { id: task.id },
+      });
     }
 
-    // DELETE
-    if (action === "delete") {
-      let task = null;
-      if (data.id) {
-        task = await prisma.task.findUnique({ where: { id: data.id } });
-      } else if (data.notionPageId) {
-        task = await prisma.task.findFirst({
-          where: { notionPageId: data.notionPageId },
-        });
-      }
-
-      if (!task) {
-        return NextResponse.json(
-          { error: "Taak niet gevonden" },
-          { status: 404 }
-        );
-      }
-
-      await prisma.task.delete({ where: { id: task.id } });
-
-      return NextResponse.json({ success: true, action: "deleted" });
-    }
+    if (action === "delete")
+      return NextResponse.json(
+        { error: "Verwijder taken handmatig in het kantoorplatform." },
+        { status: 409 },
+      );
 
     return NextResponse.json({ error: "Ongeldige actie" }, { status: 400 });
   } catch (error) {
     console.error("Taken webhook fout:", error);
-    return NextResponse.json(
-      { error: "Interne serverfout" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Interne serverfout" }, { status: 500 });
   }
 }

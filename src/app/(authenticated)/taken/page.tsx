@@ -1,5 +1,6 @@
 "use client";
 
+import TaakOverzicht from "@/components/taken/TaakOverzicht";
 import { useEffect, useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import {
@@ -223,6 +224,10 @@ export default function TakenPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
+  const [tablePage,setTablePage]=useState(1);
+  const [tablePages,setTablePages]=useState(1);
+  const [revision,setRevision]=useState(0);
+  const filterString=new URLSearchParams({assigneeId:filterAssignee,category:filterCategory,projectId:filterProject}).toString();
   const fetchTasks = useCallback(async () => {
     setLoading(true);
 
@@ -233,6 +238,7 @@ export default function TakenPage() {
 
     // Open + bezig: gesorteerd op deadline oplopend
     const activeParams = new URLSearchParams(baseParams);
+    activeParams.set("group","werk");
     activeParams.set("status", "open,bezig,wacht_op_klant");
     activeParams.set("sortBy", "dueDate");
     activeParams.set("sortOrder", "asc");
@@ -249,7 +255,8 @@ export default function TakenPage() {
     const allParams = new URLSearchParams(baseParams);
     allParams.set("sortBy", "dueDate");
     allParams.set("sortOrder", "asc");
-    allParams.set("limit", "200");
+    allParams.set("limit", "100");
+    allParams.set("page",String(tablePage));
 
     try {
       const [activeRes, doneRes, allRes] = await Promise.all([
@@ -262,13 +269,22 @@ export default function TakenPage() {
         doneRes.json(),
         allRes.json(),
       ]);
-      setTasks([...(activeData.tasks || []), ...(doneData.tasks || [])]);
+      const active:Task[]=activeData.tasks||[];
+      for(let page=2;page<=activeData.pagination?.pages;page++){
+        activeParams.set("page",String(page));
+        const res=await fetch("/api/taken?"+activeParams);
+        if(!res.ok)throw Error("Taken niet beschikbaar");
+        active.push(...(await res.json()).tasks);
+      }
+      setTasks([...new Map([...active,...(doneData.tasks||[])].map(t=>[t.id,t])).values()]);
+      setRevision(n=>n+1);
+      setTablePages(allData.pagination?.pages||1);
       setAllTasks(allData.tasks || []);
     } catch {
       console.error("Fout bij ophalen taken");
     }
     setLoading(false);
-  }, [filterAssignee, filterCategory, filterProject]);
+  }, [filterAssignee, filterCategory, filterProject, tablePage]);
 
   const fetchUsers = useCallback(async () => {
     try {
@@ -286,6 +302,17 @@ export default function TakenPage() {
     fetchTasks();
     fetchUsers();
   }, [fetchTasks, fetchUsers]);
+
+  useEffect(()=>{
+    const url=new URL(location.href);
+    const id=url.searchParams.get("taak");
+    if(!id)return;
+    fetch("/api/taken?id="+encodeURIComponent(id)).then(r=>r.json()).then(data=>{
+      if(data.tasks?.[0])openEditModal(data.tasks[0]);
+      url.searchParams.delete("taak");
+      history.replaceState(null,"",url);
+    }).catch(()=>alert("Taak kon niet worden geopend."));
+  },[]);
 
   async function handleCreateTask(e: React.FormEvent) {
     e.preventDefault();
@@ -476,7 +503,7 @@ export default function TakenPage() {
         <FunnelIcon className="h-4 w-4 text-gray-400" />
         <select
           value={filterAssignee}
-          onChange={(e) => setFilterAssignee(e.target.value)}
+          onChange={(e) => {setTablePage(1); setFilterAssignee(e.target.value);}}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none"
         >
           <option value="">Alle personen</option>
@@ -487,7 +514,7 @@ export default function TakenPage() {
 
         <select
           value={filterCategory}
-          onChange={(e) => setFilterCategory(e.target.value)}
+          onChange={(e) => {setTablePage(1); setFilterCategory(e.target.value);}}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none"
         >
           <option value="">Alle categorieën</option>
@@ -498,14 +525,16 @@ export default function TakenPage() {
 
         <ProjectSelector
           value={filterProject}
-          onChange={setFilterProject}
+          onChange={v=>{setTablePage(1);setFilterProject(v);}}
           emptyLabel="Alle projecten"
         />
       </div>
 
+      <TaakOverzicht key={filterString} filters={filterString} revision={revision} onChange={fetchTasks}/>
+      {viewMode!=="kanban"&&tablePages>1&&<div className="my-4 flex justify-between text-sm"><button disabled={tablePage<=1} onClick={()=>setTablePage(v=>v-1)}>Vorige</button><span>Pagina {tablePage} van {tablePages}</span><button disabled={tablePage>=tablePages} onClick={()=>setTablePage(v=>v+1)}>Volgende</button></div>}
       {/* Kanban View */}
       {viewMode === "kanban" && (
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {statusGroups.map((group) => {
             const groupTasks = tasks.filter((t) => t.status === group.key);
             return (

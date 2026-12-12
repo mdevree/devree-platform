@@ -1,0 +1,138 @@
+import { prisma } from "./prisma";
+
+// Bewaar de ruwe historie. Alleen een aantoonbaar nieuwe aanleiding hoort in de werklijst.
+export async function activeOpportunityIds(now = new Date()) {
+  const fresh = new Date(+now - 86400000);
+  const recent = new Date(+now - 14 * 86400000);
+  const open = await prisma.actionOpportunity.findMany({
+    where: { status: "open" },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      sourceType: true,
+      sourceKey: true,
+      realworksSearcherId: true,
+      exchangeObjectId: true,
+      mauticContactId: true,
+      createdAt: true,
+    },
+  });
+  const people = open.flatMap((o) =>
+    o.mauticContactId ? [o.mauticContactId] : [],
+  );
+  const ids = open.flatMap((o) =>
+    o.exchangeObjectId ? [o.exchangeObjectId] : [],
+  );
+  const [searchers, results, active, mutations, agenda, wa, calls, drafts] =
+    await Promise.all([
+      prisma.realworksSearcher.findMany({
+        where: {
+          status: "LOPEND",
+          type: "BUYING",
+          lastSyncedAt: { gte: fresh },
+        },
+        select: { searcherId: true, mauticContactId: true },
+      }),
+      prisma.realworksSearchResult.findMany({
+        where: { exchangeObjectId: { in: ids } },
+        select: {
+          searcherId: true,
+          exchangeObjectId: true,
+          dateSent: true,
+          dateViewed: true,
+          lastSyncedAt: true,
+        },
+      }),
+      prisma.marketObjectSource.findMany({
+        where: {
+          source: "realworks",
+          sourceObjectId: { in: ids },
+          marketObject: { status: "active" },
+        },
+        select: { sourceObjectId: true },
+      }),
+      prisma.realworksObjectMutation.findMany({
+        where: { exchangeObjectId: { in: ids }, receivedAt: { gte: recent } },
+        select: {
+          exchangeObjectId: true,
+          mutationType: true,
+          receivedAt: true,
+        },
+        orderBy: { receivedAt: "desc" },
+      }),
+      prisma.agendaAfspraak.findMany({
+        where: {
+          mauticContactId: { in: people },
+          aginactive: false,
+          agstatus: "Definitief",
+          agbegin: { gte: fresh },
+        },
+        select: { mauticContactId: true },
+      }),
+      prisma.waConversation.findMany({
+        where: {
+          mauticContactId: { in: people },
+          lastMessageAt: { gte: fresh },
+        },
+        select: { mauticContactId: true },
+      }),
+      prisma.call.findMany({
+        where: { mauticContactId: { in: people }, timestamp: { gte: fresh } },
+        select: { mauticContactId: true },
+      }),
+      prisma.followUpDraft.findMany({
+        where: {
+          mauticContactId: { in: people },
+          OR: [
+            { sentAt: { gte: fresh } },
+            { status: { in: ["draft", "approved"] } },
+          ],
+        },
+        select: { mauticContactId: true },
+      }),
+    ]);
+  const skip = new Set(
+    [...agenda, ...wa, ...calls, ...drafts].map((x) => x.mauticContactId),
+  );
+  return open
+    .filter((o) => {
+      if (o.sourceType !== "realworks_object_match") return true;
+      const c = o.mauticContactId;
+      if (
+        !c ||
+        skip.has(c) ||
+        o.createdAt < recent ||
+        !searchers.some(
+          (s) =>
+            s.searcherId === o.realworksSearcherId && s.mauticContactId === c,
+        )
+      )
+        return false;
+      const r = results.find(
+        (s) =>
+          s.searcherId === o.realworksSearcherId &&
+          s.exchangeObjectId === o.exchangeObjectId,
+      );
+      const m = mutations.find(
+        (x) => x.exchangeObjectId === o.exchangeObjectId,
+      );
+      if (
+        !r ||
+        r.lastSyncedAt < fresh ||
+        !m ||
+        !active.some((x) => x.sourceObjectId === o.exchangeObjectId) ||
+        !o.sourceKey.endsWith(":" + m.mutationType)
+      )
+        return false;
+      if (!["new", "price_changed"].includes(m.mutationType)) return false;
+      if (
+        [r.dateSent, r.dateViewed].some(
+          (d) => d && (m.mutationType !== "price_changed" || d >= m.receivedAt),
+        )
+      )
+        return false;
+      skip.add(c);
+      return true;
+    })
+    .map((o) => o.id);
+}

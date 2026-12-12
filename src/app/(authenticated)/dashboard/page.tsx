@@ -1,3 +1,5 @@
+import TaakOverzicht from "@/components/taken/TaakOverzicht";
+import VoorstelIntrekken from "@/components/VoorstelIntrekken";
 import {
   ArrowTopRightOnSquareIcon,
   CalendarDaysIcon,
@@ -168,6 +170,7 @@ export default async function DashboardPage() {
         </div>
       </div>
 
+      <TaakOverzicht />
       <MarketingOverview />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -184,7 +187,7 @@ export default async function DashboardPage() {
             <div className="divide-y divide-gray-100">
               {proposalPreview.length === 0 && <p className="px-4 py-4 text-sm text-gray-500">Geen lopende voorstellen.</p>}
               {proposalPreview.map((proposal) => (
-                <Link key={proposal.id} href={proposal.href} className="block px-4 py-3 hover:bg-gray-50">
+                <div key={proposal.id}><Link href={proposal.href} className="block px-4 py-3 hover:bg-gray-50">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-gray-900">{proposal.projectName}</p>
@@ -203,6 +206,8 @@ export default async function DashboardPage() {
                     </span>
                   </div>
                 </Link>
+                {proposal.status==="OPEN" && <div className="px-4 pb-3"><VoorstelIntrekken projectId={proposal.projectId} proposalId={proposal.id} naam={proposal.projectName}/></div>}
+                </div>
               ))}
             </div>
           </section>

@@ -1,3 +1,7 @@
+import {ensureMailReview} from "@/lib/taskInbox";
+import {checkIfEnabled} from "@/lib/taskReview";
+import {acceptedAddress} from "@/lib/taskRules";
+import type {TaxatieMailPayload} from "@/lib/taxatieMail";
 import { NextRequest, NextResponse } from "next/server";
 import type { ProjectStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -31,22 +35,12 @@ async function ensureChecklistTask(projectId: string, signal: TaxatieChecklistSi
   ].join("\n");
 
   const existing = await prisma.task.findFirst({ where: { notionPageId, projectId } });
-  if (existing) {
-    return prisma.task.update({
-      where: { id: existing.id },
-      data: {
-        title,
-        description,
-        status,
-        priority: signal.action === "complete_task" ? existing.priority : "hoog",
-        category: "taxatie",
-        completedAt: status === "afgerond" ? new Date() : null,
-      },
-    });
-  }
-
-  return prisma.task.create({
-    data: {
+  if (existing) return existing;
+  const sourceKey=notionPageId;
+  return prisma.task.upsert({
+    where:{sourceKey},update:{},
+    create: {
+      sourceKey,
       title,
       description,
       status,
@@ -89,6 +83,7 @@ export async function POST(request: NextRequest) {
   }
 
   const archiveStatus = body.archiveStatus || (body.error ? "failed" : "archived");
+  if(archiveStatus==="archived" && (body.error||!(body.nextcloudPath||archive.nextcloudPath)||!archive.projectId||archive.matchStatus!=="matched")) return NextResponse.json({error:"Archiefbewijs ontbreekt"},{status:422});
   const updatedArchive = await prisma.taxatieMailArchive.update({
     where: { id: archive.id },
     data: {
@@ -103,14 +98,15 @@ export async function POST(request: NextRequest) {
 
   if (archiveStatus === "archived" && archive.projectId && archive.project?.projectStatus !== "GEANNULEERD") {
     const signals = (Array.isArray(archive.checklistSignals) ? archive.checklistSignals : []) as unknown as TaxatieChecklistSignal[];
+    const accepted=archive.project && archive.rawPayload && (archive.matchScore||0)>=85 && acceptedAddress(archive.rawPayload as TaxatieMailPayload,archive.project.woningAdres,archive.project.woningPostcode);
     for (const signal of signals) {
-      if (signal.confidence === "hoog") {
-        const task = await ensureChecklistTask(archive.projectId, signal, archive.id);
+      if (signal.key==="opdracht-ondertekend" && accepted) {
+        const task = await ensureChecklistTask(archive.projectId, {...signal,action:"complete_task",evidence:"Acceptatie bevestigd door NWWI voor dit adres."}, archive.id);
         if (task) tasks.push(task.id);
       }
     }
 
-    if (archive.suggestedStatus && archive.project && projectStatusRank(archive.suggestedStatus) > projectStatusRank(archive.project.projectStatus)) {
+    if (accepted && archive.suggestedStatus === "ACTIEF" && archive.project && projectStatusRank(archive.suggestedStatus) > projectStatusRank(archive.project.projectStatus)) {
       projectUpdated = await prisma.project.update({
         where: { id: archive.projectId, cancelledAt: null },
         data: {
@@ -122,28 +118,8 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  if (archiveStatus !== "archived") {
-    const assigneeId = await defaultUserId();
-    if (assigneeId) {
-      await prisma.task.create({
-        data: {
-          title: `Controleer taxatiemail: ${archive.subject || archive.messageId}`,
-          description: [
-            `Status: ${archiveStatus}`,
-            archive.error ? `Fout: ${archive.error}` : null,
-            archive.nextcloudPath ? `Pad: ${archive.nextcloudPath}` : null,
-          ].filter(Boolean).join("\n"),
-          priority: "hoog",
-          category: "taxatie",
-          assigneeId,
-          creatorId: assigneeId,
-          projectId: archive.projectId,
-          notionPageId: `taxatie-mail-review:${archive.id}`,
-        },
-      });
-    }
-  }
-
+  if (archiveStatus !== "archived") tasks.push((await ensureMailReview(updatedArchive)).id);
+  else void checkIfEnabled();
   return NextResponse.json({
     success: true,
     archive: cleanJson(updatedArchive),

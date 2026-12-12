@@ -1,5 +1,8 @@
+import {activeOpportunityIds} from "./activeOpportunities";
+import {isIndividueleBezichtiging} from "./systemDataQuality";
+import {beslisFollowUp,getBezichtigingFollowUpSettings,verzamelSignals} from "./bezichtigingFollowUp";
 import { ProjectStatus, ProjectType } from "@prisma/client";
-import { isBezichtigingType } from "@/lib/agendaEnrich";
+
 import { getBezichtigingFollowUpLastRun } from "@/lib/bezichtigingFollowUp";
 import { prisma } from "@/lib/prisma";
 
@@ -172,8 +175,9 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
   const today = startOfDay(now);
   const tomorrowEnd = addDays(today, 2);
   const since24h = hoursAgo(now, 24);
-  const viewingFollowUpFrom = hoursAgo(now, 72);
-  const viewingFollowUpTo = hoursAgo(now, 12);
+  const [available,settings]=await Promise.all([activeOpportunityIds(now),getBezichtigingFollowUpSettings()]);
+  const viewingFollowUpFrom = hoursAgo(now, settings.maxUrenNaBezichtiging);
+  const viewingFollowUpTo = hoursAgo(now, settings.minUrenNaBezichtiging);
 
   const [
     whatsappDrafts,
@@ -204,9 +208,13 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       },
     }),
     prisma.projectProposal.findMany({
-      where: { status: { in: ["OPEN", "ACCEPTED", "ERROR"] } },
+      where: {project:{cancelledAt:null},OR:[
+        {status:"OPEN",OR:[{expiresAt:null},{expiresAt:{gt:now}}]},
+        {status:"ERROR"},
+        {status:"ACCEPTED",project:{projectStatus:{notIn:["ACTIEF","AFGEROND","KOOPAKTE","OTD_ONDERTEKEND","GEPASSEERD","GEANNULEERD"]}}}
+      ]},
       orderBy: [{ updatedAt: "desc" }],
-      take: 30,
+
       include: {
         project: {
           select: {
@@ -249,15 +257,15 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       },
     }),
     prisma.task.findMany({
-      where: { status: { in: ["open", "bezig"] }, dueDate: { lte: tomorrowEnd } },
+      where: { status: { in: ["open", "bezig"] }, dueDate: { gte:today,lt: tomorrowEnd } },
       orderBy: [{ dueDate: "asc" }, { priority: "desc" }],
       take: 8,
       select: { id: true, title: true, priority: true, dueDate: true, projectId: true },
     }),
     prisma.actionOpportunity.findMany({
-      where: { status: "open" },
+      where: { status: "open",id:{in:available} },
       orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
-      take: 6,
+      take: 5,
       select: {
         id: true,
         priority: true,
@@ -293,7 +301,7 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       await prisma.followUpDraft.findMany({
         where: {
           agendaAfspraakId: { in: recentAgendaRaw.map((item) => item.id) },
-          purpose: "bezichtiging_followup",
+          purpose: {in:["bezichtiging_followup","bezichtiging_followup_persoonlijk"]},
         },
         select: { agendaAfspraakId: true },
       })
@@ -336,10 +344,10 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
       if (a.acceptedAt !== b.acceptedAt) return (b.acceptedAt || "").localeCompare(a.acceptedAt || "");
       return (b.lastViewedAt || b.createdAt).localeCompare(a.lastViewedAt || a.createdAt);
     })
-    .slice(0, 6);
+    ;
 
   const agenda = agendaRaw
-    .filter((item) => isBezichtigingType(item.agtype) || item.enrichmentStatus || !item.projectId || !item.mauticContactId)
+    .filter((item) => !(/bezichtigingsblok/i.test(item.agtype||"")) && (isIndividueleBezichtiging(item.agtype) || item.enrichmentStatus || !item.projectId || !item.mauticContactId))
     .map((item): DashboardAgendaItem => {
       const status = agendaStatus(item);
       return {
@@ -427,8 +435,10 @@ export async function getDashboardOverview(now = new Date()): Promise<DashboardO
     });
   }
 
-  for (const viewing of recentAgendaRaw.filter((item) => isBezichtigingType(item.agtype))) {
+  for (const viewing of recentAgendaRaw.filter((item) => isIndividueleBezichtiging(item.agtype) && item.agstatus==="Definitief")) {
     if (followUpDraftAfspraakIds.has(viewing.id)) continue;
+    const signals=await verzamelSignals(viewing);
+    if (!beslisFollowUp({...viewing,afspraakId:viewing.id,heeftRealworksRelatie:!!(viewing.agrcode||viewing.relationRelationid)},signals,now,settings).maakConcept)continue;
     actions.push({
       id: actionKey("viewing-followup", viewing.id),
       priority: 4,

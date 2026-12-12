@@ -1,3 +1,4 @@
+import {ensureMailReview} from "@/lib/taskInbox";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -47,6 +48,10 @@ export async function POST(request: NextRequest) {
   });
 
   const result = matchTaxatieMail(projects, payload);
+  const previous = await prisma.taxatieMailArchive.findUnique({where:{messageId_mailbox:{messageId:result.messageId,mailbox:result.mailbox}}});
+  if(previous?.archiveStatus==="archived" || previous?.reviewedAt) {
+    return NextResponse.json({success:true,archiveId:previous.id, ...result,status:"already_processed",selected:null,duplicate:true});
+  }
   const archive = await prisma.taxatieMailArchive.upsert({
     where: {
       messageId_mailbox: {
@@ -91,6 +96,7 @@ export async function POST(request: NextRequest) {
     },
   });
 
+  if(archive.archiveStatus==="review_needed") await ensureMailReview(archive);
   return NextResponse.json({
     success: true,
     archiveId: archive.id,

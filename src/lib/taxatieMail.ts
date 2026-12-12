@@ -173,8 +173,8 @@ function containsAny(text: string, words: string[]) {
   return words.some((word) => text.includes(word));
 }
 
-function signal(key: string, label: string, evidence: string, action: TaxatieChecklistAction = "complete_task"): TaxatieChecklistSignal {
-  return { key, label, action, confidence: "hoog", evidence };
+function signal(key: string, label: string, evidence: string, action: TaxatieChecklistAction = "review_task"): TaxatieChecklistSignal {
+  return { key, label, action, confidence: "middel", evidence };
 }
 
 export function classifyTaxatieMail(payload: TaxatieMailPayload): TaxatieMailClassification {

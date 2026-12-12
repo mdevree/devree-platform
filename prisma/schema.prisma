@@ -209,6 +209,8 @@ model ProjectEtalage {
 }
 
 model ProjectProposal {
+  revokedAt DateTime?
+  revokedBy String?
   legacyPubliciteit          Int?
   promotion                  Json?
   id                         String                 @id @default(cuid())
@@ -588,7 +590,31 @@ model AiAgentTask {
   @@map("ai_agent_tasks")
 }
 
+model TaskHistory {
+  id String @id @default(cuid())
+  taskId String
+  previousStatus String
+  nextStatus String
+  actor String
+  evidenceKey String?
+  explanation String @db.Text
+  createdAt DateTime @default(now())
+  @@index([taskId,createdAt])
+  @@index([actor,createdAt])
+  @@map("task_history")
+}
+
 model Task {
+  sourceKey String? @unique
+  contactId Int?
+  taskKind String?
+  subjectId String?
+  manualAt DateTime?
+  checkedAt DateTime?
+  reviewGroup String?
+  evidenceKey String?
+  explanation String? @db.Text
+  @@index([reviewGroup,status])
   pbxRequests    PbxRequest[]
   id             String      @id @default(cuid())
   title          String

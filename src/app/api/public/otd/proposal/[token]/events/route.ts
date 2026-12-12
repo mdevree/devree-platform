@@ -47,7 +47,7 @@ export async function POST(
     include: { project: true },
   });
 
-  if (!proposal || proposal.project.projectStatus === "GEANNULEERD") {
+  if (!proposal || proposal.status !== "OPEN" || (proposal.expiresAt && proposal.expiresAt<=new Date()) || proposal.project.projectStatus === "GEANNULEERD") {
     return NextResponse.json({ error: "Voorstel niet gevonden" }, { status: 404 });
   }
 
@@ -61,7 +61,9 @@ export async function POST(
   const countAsOpen = eventType === "page_open" && !existingSessionOpen;
   const isFirstView = countAsOpen && !proposal.viewedAt;
 
-  await prisma.$transaction(async (tx) => {
+  const tracked = await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM project_proposals WHERE id=${proposal.id} AND status='OPEN' AND (expiresAt IS NULL OR expiresAt>UTC_TIMESTAMP(3)) FOR UPDATE`;
+    if (!rows.length) return false;
     await tx.projectProposalEvent.create({
       data: {
         proposalId: proposal.id,
@@ -86,7 +88,9 @@ export async function POST(
         },
       });
     }
+    return true;
   });
+  if (!tracked) return NextResponse.json({error:"Voorstel gesloten"},{status:410});
 
   if (isFirstView) {
     await notifyOfficeProposalFirstViewed({

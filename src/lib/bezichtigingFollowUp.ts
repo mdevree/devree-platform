@@ -218,7 +218,7 @@ function mostRecent(...dates: (Date | undefined | null)[]) {
   return dates.reduce<Date | null>((latest, date) => date && (!latest || date > latest) ? date : latest, null);
 }
 
-async function verzamelSignals(afspraak: {
+export async function verzamelSignals(afspraak: {
   id: string;
   mauticContactId: number | null;
   contactTelefoon: string | null;

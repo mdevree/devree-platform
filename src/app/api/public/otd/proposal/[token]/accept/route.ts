@@ -313,8 +313,8 @@ export async function POST(
   }
 
   if (proposal.expiresAt && proposal.expiresAt < new Date()) {
-    await prisma.projectProposal.update({
-      where: { id: proposal.id },
+    await prisma.projectProposal.updateMany({
+      where: { id: proposal.id, status:"OPEN" },
       data: { status: "REVOKED", errorMessage: "Voorstel verlopen" },
     });
     return NextResponse.json({ error: "Voorstel is verlopen" }, { status: 410 });
@@ -369,7 +369,7 @@ export async function POST(
   // A simultaneous cancellation either revokes OPEN first, or sees this claim
   // and rolls back until the document and acceptance have been recorded.
   const claim = await prisma.projectProposal.updateMany({
-    where: { id: proposal.id, status: "OPEN" }, data: { status: "ACCEPTING" },
+    where: { id: proposal.id, status: "OPEN", OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}] }, data: { status: "ACCEPTING" },
   });
   if (!claim.count) return NextResponse.json({ error: "Voorstel is niet meer beschikbaar" }, { status: 409 });
 

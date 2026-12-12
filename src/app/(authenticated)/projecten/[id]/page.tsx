@@ -1,5 +1,6 @@
 "use client";
 
+import VoorstelIntrekken from "@/components/VoorstelIntrekken";
 import Link from "next/link";
 import { LijstVanZaken } from "@/components/projecten/LijstVanZaken";
 import ProjectSocial from "@/components/social/ProjectSocial";
@@ -275,6 +276,7 @@ interface ProjectContact {
 }
 
 interface ProjectProposal {
+  revokedAt?: string | null;
   id: string;
   publicUrl: string | null;
   status: string;
@@ -1188,7 +1190,7 @@ export default function ProjectDetailPage() {
       startdatum: project.startdatum ? project.startdatum.split("T")[0] : "",
       startReden: project.startReden || "",
     });
-    setProposalLink(project.projectStatus !== "GEANNULEERD" && latestProposal?.status === "OPEN" ? latestProposal.publicUrl || "" : "");
+    setProposalLink(project.projectStatus !== "GEANNULEERD" && latestProposal?.status === "OPEN" && (!latestProposal.expiresAt || Date.parse(latestProposal.expiresAt)>Date.now()) ? latestProposal.publicUrl || "" : "");
     setProposalLinkCopied(false);
   }, [project]);
 
@@ -3929,6 +3931,9 @@ export default function ProjectDetailPage() {
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <span className="font-semibold">{latestProposalStatusLabel}</span>
+                      {latestProposal?.revokedAt && <span className="ml-2">{formatDateTime(latestProposal.revokedAt)}</span>}
+                      {latestProposal?.status==="OPEN" && !latestProposal.acceptedAt && !latestProposal.documensoDocumentId && !latestProposal.documensoEnvelopeId && !latestProposal.documensoSigningUrl &&
+                        <span className="ml-3"><VoorstelIntrekken projectId={project.id} proposalId={latestProposal.id} naam={project.name} onDone={()=>{setProposalLink(""); void fetchProject();}} /></span>}
                       {latestProposal?.createdAt && (
                         <span className="ml-2 text-xs opacity-75">aangemaakt {formatDateFull(latestProposal.createdAt)}</span>
                       )}
@@ -3948,7 +3953,7 @@ export default function ProjectDetailPage() {
                       )}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
-                      {latestProposal?.publicUrl && (
+                      {latestProposal?.publicUrl && latestProposal.status==="OPEN" && !latestProposalExpired && (
                         <a
                           href={`${latestProposal.publicUrl}${latestProposal.publicUrl.includes("?") ? "&" : "?"}preview=1`}
                           target="_blank"

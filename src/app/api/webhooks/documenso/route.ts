@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
   const externalId = stringValue(payload.externalId, bodyRecord.externalId);
   const status = stringValue(payload.status, bodyRecord.status);
 
-  if (!event || (!SIGNED_EVENTS.has(event) && status !== "COMPLETED")) {
+  if (!event || !SIGNED_EVENTS.has(event) || (event !== "DOCUMENT_COMPLETED" && status !== "COMPLETED") || (status && status !== "COMPLETED")) {
     return NextResponse.json({
       success: true,
       ignored: true,
@@ -136,6 +136,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if(proposal && (proposal.status==="REVOKED" || (documentId && documentId!==proposal.documensoDocumentId) || (envelopeId && proposal.documensoEnvelopeId && envelopeId!==proposal.documensoEnvelopeId) || (externalId && projectIdFromExternalId(externalId) && projectIdFromExternalId(externalId)!==projectId)))return NextResponse.json({error:"Afwijkende documentkoppeling"},{status:409});
   const now = new Date();
   const updatedProject = shouldMarkSigned(project.projectStatus)
     ? await prisma.project.update({
@@ -156,6 +157,12 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if(proposal && documentId && proposal.documensoDocumentId===documentId){
+    const key="signed:"+proposal.id;
+    await prisma.appSetting.upsert({where:{key},update:{},create:{key,value:{projectId,documentId,at:now.toISOString()}}});
+    const {checkIfEnabled}=await import("@/lib/taskReview");
+    void checkIfEnabled();
+  }
   return NextResponse.json({
     success: true,
     event,

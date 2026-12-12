@@ -103,13 +103,15 @@ export async function POST(
   }
 
   if (proposal.expiresAt && proposal.expiresAt < new Date()) {
-    await prisma.projectProposal.update({
-      where: { id: proposal.id },
+    await prisma.projectProposal.updateMany({
+      where: { id: proposal.id, status:"OPEN" },
       data: { status: "REVOKED", errorMessage: "Voorstel verlopen" },
     });
     return NextResponse.json({ error: "Voorstel is verlopen" }, { status: 410 });
   }
 
+  const stillOpen = {id: proposal.id, status:"OPEN", OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}]};
+  const closed = () => NextResponse.json({error:"Voorstel gesloten"}, {status:409});
   let promotion;
   try {
     promotion = submittedPromotion(proposal.promotion, body);
@@ -122,10 +124,7 @@ export async function POST(
   if (proposal.project.type === "AANKOOP") {
     const remarks = cleanString(body.remarks);
 
-    await prisma.projectProposal.update({
-      where: { id: proposal.id },
-      data: { selectedRemarks: remarks },
-    });
+    if (!(await prisma.projectProposal.updateMany({where:stillOpen,data:{selectedRemarks:remarks}})).count) return closed();
 
     await notifyOfficeProposalRemarks({
       project: proposal.project,
@@ -160,8 +159,9 @@ export async function POST(
     : "ZELF_REGELEN";
   const quickscanNote = cleanString(body.quickscanNote);
 
-  await prisma.projectProposal.update({
-    where: { id: proposal.id },
+  const saved = await prisma.$transaction(async tx => {
+  const result = await tx.projectProposal.updateMany({
+    where: stillOpen,
     data: {
       ...(promotion ? { promotion } : {}),
       selectedVerkoopstart: verkoopstart,
@@ -176,11 +176,15 @@ export async function POST(
     },
   });
 
-  await prisma.project.update({
+  if (!result.count) return false;
+  await tx.project.update({
     where: { id: proposal.projectId, cancelledAt: null },
     data: { projectStatus: "OFFERTE_VERSTUURD" },
   });
 
+  return true;
+  });
+  if (!saved) return closed();
   await notifyOfficeProposalRemarks({
     project: proposal.project,
     body: promotion ? { ...body, promotiekosten: Object.fromEntries(promotionLines(promotion)) } : body,

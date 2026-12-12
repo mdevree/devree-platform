@@ -20,7 +20,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (b.dueDate !== undefined && !Number.isFinite(Date.parse(b.dueDate))) return new Response(null,{status:400});
     if (b.assigneeId && !await prisma.user.findFirst({where:{id:b.assigneeId,active:true}})) return new Response(null,{status:400});
     await prisma.task.update({ where: { id: row.taskId }, data: {
-      ...(b.status !== undefined ? { status:b.status, completedAt:b.status === "afgerond" ? (row.task?.completedAt ?? new Date()) : null } : {}),
+      ...(b.status !== undefined ? { manualAt:new Date(),reviewGroup:null,status:b.status, completedAt:b.status === "afgerond" ? (row.task?.completedAt ?? new Date()) : null } : {}),
       ...(b.dueDate ? { dueDate:new Date(b.dueDate) } : {}), ...(b.assigneeId ? {assigneeId:b.assigneeId} : {}),
     } });
   } else if (b.contactId !== undefined) {

@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
   const search = searchParams.get("search");
   const dueDateFrom = searchParams.get("dueDateFrom");
   const dueDateTo = searchParams.get("dueDateTo");
+  const group=searchParams.get("group");
   const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
   const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") || "50")));
   const sortBy = searchParams.get("sortBy") || "status";
@@ -43,6 +44,12 @@ export async function GET(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const where: any = {};
 
+  if(searchParams.get("id")) where.id=searchParams.get("id");
+  if(group==="werk") where.AND=[{OR:[{reviewGroup:null},{reviewGroup:{not:"mail"}}]}];
+  if(group==="mail") where.reviewGroup="mail";
+  // De bestaande n8n-oproep vraagt alleen de actieve lijst, zonder paginanummer.
+  const automation=request.headers.has("x-webhook-secret") && statusParam==="open,bezig" && !searchParams.has("limit") && !searchParams.has("page");
+  if(automation) where.AND=[{NOT:{title:{startsWith:"Controleer taxatiemail:"}}},{NOT:{title:{startsWith:"Taxatie acceptatie:"}}}];
   if (assigneeId) where.assigneeId = assigneeId;
 
   // Meerdere statussen: ?status=open,bezig
@@ -98,9 +105,9 @@ export async function GET(request: NextRequest) {
         creator: { select: { id: true, name: true } },
         project: { select: { id: true, name: true, status: true } },
       },
-      orderBy,
+      orderBy: [...orderBy,{id:"asc"}],
       skip: (page - 1) * limit,
-      take: limit,
+      take: automation?undefined:limit,
     }),
     prisma.task.count({ where }),
   ]);
@@ -109,9 +116,9 @@ export async function GET(request: NextRequest) {
     tasks,
     pagination: {
       page,
-      limit,
+      limit:automation?total:limit,
       total,
-      pages: Math.ceil(total / limit),
+      pages: automation?1:Math.ceil(total / limit),
     },
   });
 }
@@ -205,9 +212,12 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  const task = await prisma.task.update({
-    where: { id: data.id },
-    data: updateData,
+  const task = await prisma.$transaction(async tx=>{
+    const current=await tx.task.findUniqueOrThrow({where:{id:data.id}});
+    if(data.expected && data.expected!==current.updatedAt.toISOString())return null;
+    const updated=await tx.task.update({
+    where: { id: data.id,updatedAt:current.updatedAt },
+    data: {...updateData,manualAt:new Date(),reviewGroup:current.reviewGroup==="mail"?"mail":null,explanation:null},
     include: {
       assignee: { select: { id: true, name: true, role: true } },
       creator: { select: { id: true, name: true } },
@@ -215,6 +225,10 @@ export async function PATCH(request: NextRequest) {
     },
   });
 
+    if(current.status!==updated.status)await tx.taskHistory.create({data:{taskId:current.id,previousStatus:current.status,nextStatus:updated.status,actor:session.user.id,evidenceKey:current.evidenceKey,explanation:current.explanation||"Handmatig bijgewerkt"}});
+    return updated;
+  });
+  if(!task)return NextResponse.json({error:"Taak gewijzigd. Ververs de pagina."},{status:409});
   return NextResponse.json({ success: true, task });
 }
 
