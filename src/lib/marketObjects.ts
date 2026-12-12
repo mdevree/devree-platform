@@ -1,11 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { inMarketTransaction, verifiedDay, mutationDecision, parseMutationDate, sourceSelection, untouchedOpportunity } from "./marketMutationOrder";
 import type { ParsedRealworksMutation } from "@/lib/realworksMutations";
 
 const CLOSED_OBJECT_RETENTION_MONTHS = 6;
 const MAX_LISTING_TEXT_LENGTH = 30_000;
-
-type Db = Prisma.TransactionClient | typeof prisma;
 
 type RealworksMutationContext = {
   sourceMessageId: string;
@@ -105,25 +104,44 @@ function marketObjectFieldsFromMutation(mutation: ParsedRealworksMutation) {
 }
 
 export async function upsertMarketObjectFromRealworksMutation(
-  db: Db,
+  db: Prisma.TransactionClient,
   mutation: ParsedRealworksMutation,
   context: RealworksMutationContext
 ) {
   const now = context.receivedAt || new Date();
-  const eventDate =
-    (mutation.mutationDate ? new Date(mutation.mutationDate) : null) ||
-    context.sourceDate ||
-    now;
-  const closedAt = isClosingMutation(mutation.mutationType) ? eventDate : null;
+  const event = {
+    ...context,
+    mutationDate: parseMutationDate(mutation.mutationDate),
+    mutationType: mutation.mutationType,
+    exchangeObjectId: mutation.exchangeObjectId,
+  };
+  const day = verifiedDay(event, now);
   const fields = marketObjectFieldsFromMutation(mutation);
+  // Cleanup removes the unique raw-message keys as well as the projection.
+  const tombstone = await db.marketObjectTombstone.findFirst({
+    where: {
+      OR: [
+        ...(fields.canonicalKey ? [{ canonicalKey: fields.canonicalKey }] : []),
+        { exchangeObjectIds: { array_contains: [mutation.exchangeObjectId] } },
+      ],
+    },
+    orderBy: { closedAt: "desc" },
+    select: { closedAt: true },
+  });
+  if (tombstone && (!day || !tombstone.closedAt || new Date(day) <= tombstone.closedAt)) {
+    return "retained_closure";
+  }
+  if (!day) return "unverified";
+  const eventDate = new Date(day);
+  const closedAt = isClosingMutation(mutation.mutationType) ? eventDate : null;
   const sourcePayload = {
     sourceMessageId: context.sourceMessageId,
     sourceSubject: context.sourceSubject,
     sourceDate: context.sourceDate?.toISOString() ?? null,
     mutationType: mutation.mutationType,
     mutationLabel: mutation.mutationLabel,
+    mutationDay: day,
   };
-
   const existingSource = await db.marketObjectSource.findUnique({
     where: {
       source_sourceObjectId: {
@@ -131,31 +149,24 @@ export async function upsertMarketObjectFromRealworksMutation(
         sourceObjectId: mutation.exchangeObjectId,
       },
     },
+    select: { marketObjectId: true },
   });
-
-  let marketObjectId = existingSource?.marketObjectId ?? null;
-  if (!marketObjectId && fields.canonicalKey) {
-    const existingByAddress = await db.marketObject.findUnique({
-      where: { canonicalKey: fields.canonicalKey },
-      select: { id: true },
-    });
-    marketObjectId = existingByAddress?.id ?? null;
-  }
-
-  let canonicalKey = fields.canonicalKey;
-  if (marketObjectId && fields.canonicalKey) {
-    const existingByAddress = await db.marketObject.findUnique({
-      where: { canonicalKey: fields.canonicalKey },
-      select: { id: true },
-    });
-    if (existingByAddress && existingByAddress.id !== marketObjectId) {
-      canonicalKey = null;
-    }
-  }
+  const byAddress = fields.canonicalKey ? await db.marketObject.findUnique({
+    where: { canonicalKey: fields.canonicalKey },
+    select: { id: true },
+  }) : null;
+  if (existingSource && byAddress && byAddress.id !== existingSource.marketObjectId) return "address_conflict";
+  const marketObjectId = existingSource?.marketObjectId ?? byAddress?.id;
+  const existing = marketObjectId ? await db.marketObject.findUniqueOrThrow({
+    where: { id: marketObjectId },
+    include: { sources: sourceSelection },
+  }) : null;
+  const decision = mutationDecision(existing, event);
+  if (decision !== "apply") return decision;
+  if (!existing && tombstone && mutation.mutationType === "price_changed") return "retained_closure";
 
   const sharedData = definedFields({
     ...fields,
-    canonicalKey,
     status: marketStatusForMutation(mutation.mutationType),
     lastSeenAt: now,
     lastMutationAt: eventDate,
@@ -168,6 +179,7 @@ export async function upsertMarketObjectFromRealworksMutation(
         where: { id: marketObjectId },
         data: {
           ...sharedData,
+          ...(mutation.mutationType === "new" ? { transactionPrice: mutation.transactionPrice } : {}),
           ...(closedAt ? {} : { closedAt: null, deleteAfter: null }),
         },
       })
@@ -209,7 +221,21 @@ export async function upsertMarketObjectFromRealworksMutation(
     },
   });
 
-  return marketObject;
+  // Only an accepted closure or a change of listing retires outstanding work.
+  // Never complete manual, picked-up or dismissed opportunities.
+  const retired = (existing?.sources ?? []).flatMap(({ sourceObjectId }) =>
+    sourceObjectId && (closedAt || sourceObjectId !== mutation.exchangeObjectId) ? [sourceObjectId] : []
+  );
+  if (closedAt && !retired.includes(mutation.exchangeObjectId)) retired.push(mutation.exchangeObjectId);
+  if (retired.length) {
+    await db.actionOpportunity.updateMany({
+      where: { ...untouchedOpportunity, exchangeObjectId: { in: retired } },
+      data: { status: "done", completedAt: now, reason: closedAt
+        ? "Object is afgemeld of ingetrokken in Realworks."
+        : "Het adres heeft een nieuwe aanmelding onder een andere objectcode." },
+    });
+  }
+  return "apply";
 }
 
 function decodeHtml(value: string) {
@@ -282,18 +308,31 @@ export async function cleanupExpiredMarketObjects(limit = 250) {
       status: { in: ["removed", "withdrawn"] },
       deleteAfter: { lte: now },
     },
-    include: { sources: true },
+    select: { id: true, updatedAt: true, status: true, deleteAfter: true },
     orderBy: { deleteAfter: "asc" },
     take: Math.max(1, Math.min(limit, 1000)),
   });
 
   let deleted = 0;
-  for (const object of objects) {
-    const exchangeObjectIds = object.sources
-      .filter((source) => source.source === "realworks" && source.sourceObjectId)
-      .map((source) => source.sourceObjectId as string);
+  for (const candidate of objects) {
+    // Match the exact version again under the same isolation as ingestion.
+    // A concurrent relisting must survive even if selected by an older cleanup.
+    const removed = await inMarketTransaction(prisma, async (tx) => {
+      const object = await tx.marketObject.findFirst({
+        where: {
+          id: candidate.id,
+          updatedAt: candidate.updatedAt,
+          status: candidate.status,
+          closedAt: { not: null },
+          deleteAfter: { equals: candidate.deleteAfter, lte: now },
+        },
+        include: { sources: true },
+      });
+      if (!object) return false;
+      const exchangeObjectIds = object.sources
+        .filter((source) => source.source === "realworks" && source.sourceObjectId)
+        .map((source) => source.sourceObjectId as string);
 
-    await prisma.$transaction(async (tx) => {
       await tx.marketObjectTombstone.create({
         data: {
           marketObjectId: object.id,
@@ -316,8 +355,9 @@ export async function cleanupExpiredMarketObjects(limit = 250) {
         });
       }
       await tx.marketObject.delete({ where: { id: object.id } });
+      return true;
     });
-    deleted += 1;
+    if (removed) deleted += 1;
   }
 
   return { deleted };

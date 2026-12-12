@@ -1,3 +1,4 @@
+import { currentListing, inMarketTransaction, listingDayEligible } from "./marketMutationOrder";
 import {logChange} from "./office/audit";
 import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
@@ -60,7 +61,7 @@ async function prepare(job: Job, claim: string) {
       problem = String(error);
     }
   }
-  await prisma.$transaction(async (tx) => {
+  await inMarketTransaction(prisma, async (tx) => {
     const ownership = await tx.listingSearchJob.updateMany({
       where: { id: job.id, claim, stage: "match" },
       data: { stage: "done", claim: null },
@@ -76,19 +77,13 @@ async function prepare(job: Job, claim: string) {
     });
     if (
       !active ||
+      !listingDayEligible(mutation, active.activeFrom) ||
       active.activeFrom >
         (mutation.sourceDate ?? mutation.mutationDate ?? mutation.receivedAt) ||
       active.activeFrom > mutation.receivedAt
     )
       return;
-    const closed = await tx.realworksObjectMutation.findFirst({
-      where: {
-        exchangeObjectId: job.exchangeObjectId,
-        mutationType: { in: ["removed", "withdrawn"] },
-        receivedAt: { gte: mutation.receivedAt },
-      },
-    });
-    if (closed) return;
+    if (!await currentListing(tx, mutation)) return;
     const key = "listing:" + job.exchangeObjectId;
     const event = await tx.housingAlertEvent.upsert({
       where: { mailKey: key },
@@ -145,17 +140,17 @@ async function prepare(job: Job, claim: string) {
 type SendOfficeMail = (mail: nodemailer.SendMailOptions) => Promise<unknown>;
 
 async function notify(job: Job, sendMail: SendOfficeMail) {
-  if (!job.draftId || !liveAlerts()) return;
+  if (!job.draftId || !liveAlerts() || !listingDayEligible(job.mutation, job.rule.activeFrom)) return;
   const delivery = await prisma.housingAlertDelivery.findFirst({
     where: {
       draftId: job.draftId,
       state: "ready",
-      rule: { state: "active", activeFrom: { lte: job.mutation.receivedAt } },
+      rule: { state: "active", activeFrom: { equals: job.rule.activeFrom, lte: job.mutation.receivedAt } },
       draft: { status: { in: ["draft", "approved"] } },
     },
     include: { draft: true, event: true },
   });
-  if (!delivery?.draft) return;
+  if (!delivery?.draft || !await currentListing(prisma, job.mutation)) return;
   const url = new URL(
     "/zoekmelding/" + encodeURIComponent(job.draftId),
     process.env.PLATFORM_BASE_URL || "https://kantoor.devreemakelaardij.nl",

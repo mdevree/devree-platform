@@ -43,3 +43,17 @@ test("parseert Realworks mutatiemail objectregels", () => {
   assert.equal(mutation.livingArea, 131);
   assert.equal(mutation.bedrooms, 4);
 });
+
+test("gebruikt alleen de datum direct bij de prijswijziging", () => {
+  for (const [label, expected] of [
+    ["Prijswijziging per 01-12-2026", "2026-12-01T00:00:00.000Z"],
+    ["Prijswijziging", null],
+  ]) {
+    const [row] = parseRealworksMutationEmailHtml(`
+      <b>Prijswijzigingen</b><div style="page-break-inside:avoid">
+      <b>${label}</b><a href="https://move.nl/exchange-object/${encoded}/overzicht">object</a>
+      Overdracht 21-12-2026</div>`);
+    assert.equal(row.mutationType, "price_changed");
+    assert.equal(row.mutationDate, expected);
+  }
+});

@@ -93,7 +93,20 @@ test(
           moveUrl: "https://move.nl/example",
           receivedAt,
           sourceDate: receivedAt,
+          mutationDate: new Date("2026-11-26"),
           ...changes,
+        },
+      });
+      // Like ingestion, keep the first accepted message as the active source
+      // when a copy arrives under another message ID on the same day.
+      await prisma.marketObjectSource.upsert({
+        where: { source_sourceObjectId: { source: "realworks", sourceObjectId: row.exchangeObjectId } },
+        update: {},
+        create: {
+          source: "realworks",
+          sourceObjectId: row.exchangeObjectId,
+          rawPayload: { sourceMessageId: row.sourceMessageId, mutationType: row.mutationType },
+          marketObject: { create: { lastMutationAt: row.mutationDate } },
         },
       });
       await prisma.$transaction((tx) => queueListingMatches(tx, row));

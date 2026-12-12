@@ -149,7 +149,7 @@ export function parseRealworksMutationEmailHtml(html: string): ParsedRealworksMu
       inlineText(block.match(/<a[^>]+move\.nl\/exchange-object\/[^>]+>[\s\S]*?<b>([\s\S]*?)<\/b>/i)?.[1] ?? "") || null;
     const address = parseAddress(addressRaw);
     const mutationLabel =
-      rawText.match(/(Aangemeld per \d{2}-\d{2}-\d{4}|Verkocht \/ Verhuurd per \d{2}-\d{2}-\d{4}|Ingetrokken per \d{2}-\d{2}-\d{4}|Prijswijziging)/)?.[1] ??
+      rawText.match(/(Aangemeld per \d{2}-\d{2}-\d{4}|Verkocht \/ Verhuurd per \d{2}-\d{2}-\d{4}|Ingetrokken per \d{2}-\d{2}-\d{4}|Prijswijziging(?: per \d{2}-\d{2}-\d{4})?)/)?.[1] ??
       section;
     // The first bold cell contains the mutation date. The type is in the last
     // populated cell of the same header row, including for garages without a number.

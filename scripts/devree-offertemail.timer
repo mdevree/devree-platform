@@ -1,0 +1,10 @@
+[Unit]
+Description=Kantoorcontrole verkoopoffertes per half uur
+
+[Timer]
+OnCalendar=*-*-* *:12,42:00
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

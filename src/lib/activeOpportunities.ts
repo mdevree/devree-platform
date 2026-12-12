@@ -1,3 +1,4 @@
+import { isCurrentListing, mutationDay, sourceSelection } from "./marketMutationOrder";
 import {generalPause} from "./office/hold";
 import { prisma } from "./prisma";
 
@@ -50,13 +51,22 @@ export async function activeOpportunityIds(now = new Date()) {
           sourceObjectId: { in: ids },
           marketObject: { status: "active" },
         },
-        select: { sourceObjectId: true },
+        select: {
+          sourceObjectId: true,
+          marketObject: { select: {
+            status: true, closedAt: true, lastSeenAt: true, lastMutationAt: true,
+            sources: sourceSelection,
+          } },
+        },
       }),
       prisma.realworksObjectMutation.findMany({
         where: { exchangeObjectId: { in: ids }, receivedAt: { gte: recent } },
         select: {
           exchangeObjectId: true,
           mutationType: true,
+          mutationDate: true,
+          sourceDate: true,
+          sourceMessageId: true,
           receivedAt: true,
         },
         orderBy: { receivedAt: "desc" },
@@ -116,14 +126,14 @@ export async function activeOpportunityIds(now = new Date()) {
           s.searcherId === o.realworksSearcherId &&
           s.exchangeObjectId === o.exchangeObjectId,
       );
-      const m = mutations.find(
-        (x) => x.exchangeObjectId === o.exchangeObjectId,
-      );
+      const object = active.find((x) => x.sourceObjectId === o.exchangeObjectId)?.marketObject;
+      const m = mutations.find((x) => x.exchangeObjectId === o.exchangeObjectId &&
+        isCurrentListing(object ?? null, x));
       if (
         !r ||
         r.lastSyncedAt < fresh ||
         !m ||
-        !active.some((x) => x.sourceObjectId === o.exchangeObjectId) ||
+        (mutationDay(m) ?? "") < recent.toISOString().slice(0, 10) ||
         !o.sourceKey.endsWith(":" + m.mutationType)
       )
         return false;

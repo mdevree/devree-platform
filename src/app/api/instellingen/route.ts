@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { PROPOSAL_MAIL_KEY } from "@/lib/proposalMail";
 import { auth } from "@/lib/auth";
 
 /**
@@ -12,7 +13,7 @@ export async function GET() {
     return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
   }
 
-  const settings = await prisma.appSetting.findMany();
+  const settings = await prisma.appSetting.findMany({ where: { NOT: { key: PROPOSAL_MAIL_KEY } } });
 
   // Zet om naar key-value object
   const result: Record<string, unknown> = {};
@@ -52,6 +53,20 @@ export async function PATCH(request: NextRequest) {
 
   if (updates.length === 0) {
     return NextResponse.json({ error: "Geen instellingen meegegeven" }, { status: 400 });
+  }
+
+  // The Office mail snapshot is maintained only by the internal read-only scanner.
+  // Use database collation for the comparison, including case and trailing spaces.
+  const keys = updates.map(({ key }) => key);
+  if (keys.some(k => typeof k !== "string" || !k.trim())) {
+    return NextResponse.json({ error: "Ongeldige instelling" }, { status: 400 });
+  }
+  const reserved = await prisma.appSetting.findFirst({
+    where: { AND: [{ key: PROPOSAL_MAIL_KEY }, { key: { in: keys } }] },
+    select: { id: true },
+  });
+  if (reserved || keys.some(k => k.trim().toLowerCase() === PROPOSAL_MAIL_KEY)) {
+    return NextResponse.json({ error: "Gereserveerde instelling" }, { status: 400 });
   }
 
   await prisma.$transaction(

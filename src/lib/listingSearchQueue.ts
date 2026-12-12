@@ -1,3 +1,4 @@
+import { listingDayEligible } from "./marketMutationOrder";
 import type { Prisma, RealworksObjectMutation } from "@prisma/client";
 import { listingType } from "./listingSearch";
 
@@ -29,7 +30,7 @@ export async function queueListingMatches(
     (first._min.sourceDate ?? row.mutationDate ?? row.receivedAt).getTime(),
   );
   const data = rules
-    .filter((rule) => rule.activeFrom.getTime() <= firstReport)
+    .filter((rule) => rule.activeFrom.getTime() <= firstReport && listingDayEligible(row, rule.activeFrom))
     .map((rule) => ({
       ruleId: rule.id,
       mutationId: row.id,

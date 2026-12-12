@@ -1,3 +1,4 @@
+import { currentListing, inMarketTransaction, mutationDay, untouchedOpportunity } from "./marketMutationOrder";
 import { prisma } from "@/lib/prisma";
 import { activePreferences, preferenceContext, type PreferenceEvent } from "./whatsappPreferences";
 
@@ -59,47 +60,20 @@ export async function recalculateActionOpportunities(): Promise<RecalculateResul
   const preferenceByContact = new Map(preferenceRows.map(row=>[row.key, (row.value as unknown as {events?:PreferenceEvent[]}).events || []]));
   const recentMutations = await prisma.realworksObjectMutation.findMany({
     where: {
-      mutationType: { in: ["new", "price_changed", "removed", "withdrawn"] },
+      mutationType: { in: ["new", "price_changed"] },
       receivedAt: { gte: daysAgo(45) },
     },
     orderBy: { receivedAt: "desc" },
     take: 1000,
   });
 
-  const closingObjectIds = new Set(
-    recentMutations
-      .filter((m) => ["removed", "withdrawn"].includes(m.mutationType))
-      .map((m) => m.exchangeObjectId)
-  );
-
-  if (closingObjectIds.size) {
-    await prisma.actionOpportunity.updateMany({
-      where: {
-        status: "open",
-        exchangeObjectId: { in: Array.from(closingObjectIds) },
-      },
-      data: {
-        status: "done",
-        completedAt: new Date(),
-        reason: "Object is afgemeld of ingetrokken in Realworks.",
-      },
-    });
-  }
-
+  // Closing an opportunity happens atomically with an accepted closure.
+  // Never infer a closure from the presence of a historical mail.
   for (const mutation of recentMutations) {
-    if (!["new", "price_changed"].includes(mutation.mutationType)) continue;
-
-    const marketSource = await prisma.marketObjectSource.findUnique({
-      where: {
-        source_sourceObjectId: {
-          source: "realworks",
-          sourceObjectId: mutation.exchangeObjectId,
-        },
-      },
-      include: { marketObject: true },
-    });
-    const marketObject = marketSource?.marketObject ?? null;
-    if (marketObject && marketObject.status !== "active") {
+    const day = mutationDay(mutation);
+    const marketObject = day && day >= daysAgo(45).toISOString().slice(0, 10)
+      ? await currentListing(prisma, mutation) : null;
+    if (!marketObject) {
       result.skipped += 1;
       continue;
     }
@@ -141,7 +115,7 @@ export async function recalculateActionOpportunities(): Promise<RecalculateResul
 
       const objectAddress = match.objectAddress || marketObject?.addressRaw || mutation.addressRaw;
       const objectCity = match.objectCity || marketObject?.city || mutation.city;
-      const objectPrice = match.objectPrice || marketObject?.askingPrice || mutation.askingPrice;
+      const objectPrice = marketObject.askingPrice ?? mutation.askingPrice ?? match.objectPrice;
       const reason = reasonFor({
         mutationType: mutation.mutationType,
         matchingPercentage: match.matchingPercentage,
@@ -154,10 +128,11 @@ export async function recalculateActionOpportunities(): Promise<RecalculateResul
       }) + preferenceContext(activePreferences(preferenceByContact.get('wa_preferences:'+searcher.mauticContactId) || []));
       const title = `${searcher.clientName || "Zoeker"} - ${objectAddress || "passend object"}`;
 
-      const existing = await prisma.actionOpportunity.findUnique({ where: { sourceKey } });
-      await prisma.actionOpportunity.upsert({
-        where: { sourceKey },
-        update: {
+      const outcome = await inMarketTransaction(prisma, async (tx) => {
+        // The listing may have closed while we loaded searcher details.
+        if (!await currentListing(tx, mutation)) return "skipped" as const;
+        const existing = await tx.actionOpportunity.findUnique({ where: { sourceKey }, select: { id: true } });
+        const data = {
           priority: priorityFor(match),
           title,
           reason,
@@ -171,27 +146,19 @@ export async function recalculateActionOpportunities(): Promise<RecalculateResul
           objectAddress,
           objectCity,
           objectPrice,
-        },
-        create: {
-          sourceType: "realworks_object_match",
-          sourceKey,
-          priority: priorityFor(match),
-          title,
-          reason,
-          suggestedAction: "Controleer de woonwensen, recent contact, actieve dossiers en afspraken voordat je contact voorstelt.",
-          contactName: searcher.clientName,
-          contactEmail: searcher.clientEmail,
-          contactPhone: searcher.clientPhone,
-          mauticContactId: searcher.mauticContactId,
-          realworksSearcherId: searcher.searcherId,
-          exchangeObjectId: mutation.exchangeObjectId,
-          objectAddress,
-          objectCity,
-          objectPrice,
-        },
+        };
+        if (existing) {
+          const result = await tx.actionOpportunity.updateMany({
+            where: { id: existing.id, ...untouchedOpportunity }, data,
+          });
+          return result.count ? "updated" as const : "skipped" as const;
+        }
+        await tx.actionOpportunity.create({
+          data: { ...data, sourceType: "realworks_object_match", sourceKey },
+        });
+        return "created" as const;
       });
-      if (existing) result.updated += 1;
-      else result.created += 1;
+      result[outcome] += 1;
     }
   }
 

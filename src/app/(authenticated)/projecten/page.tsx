@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Offertecontrole from "@/components/projects/Offertecontrole";
 import { useEffect, useState, useCallback } from "react";
 import {
   PlusIcon,
@@ -317,6 +318,8 @@ export default function ProjectenPage() {
           Nieuw project
         </button>
       </div>
+
+      <Offertecontrole />
 
       {/* Type tabs */}
       <div className="mb-3 flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">

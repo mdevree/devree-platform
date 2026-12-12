@@ -1,0 +1,21 @@
+[Unit]
+Description=Controleer inkomende antwoorden op open verkoopoffertes
+After=network.target mariadb.service
+
+[Service]
+Type=oneshot
+User=DeVreeMakelaardij
+Group=DeVreeMakelaardij
+WorkingDirectory=/opt/devree-offertemail
+ExecStart=/usr/bin/php /opt/devree-offertemail/proposal-mail-scan.php --publish
+TimeoutStartSec=45
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+Nice=10

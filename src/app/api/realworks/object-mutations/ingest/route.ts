@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
 import { reconcileEnergyLabels } from "@/lib/energyLabels";
 import { parseRealworksMutationEmailHtml } from "@/lib/realworksMutations";
 import { recalculateActionOpportunities } from "@/lib/actionOpportunities";
-import { queueListingMatches } from "@/lib/listingSearchQueue";
-import { upsertMarketObjectFromRealworksMutation } from "@/lib/marketObjects";
-
-function jsonValue(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  return value === null || value === undefined
-    ? Prisma.JsonNull
-    : (value as Prisma.InputJsonValue);
-}
+import { ingestMutation } from "@/lib/marketMutationIngest";
+import { inMarketTransaction } from "@/lib/marketMutationOrder";
 
 export async function POST(request: NextRequest) {
   if (!(await isAuthorized(request))) {
@@ -43,105 +36,23 @@ export async function POST(request: NextRequest) {
 
   const mutations = parseRealworksMutationEmailHtml(html);
   let created = 0;
-  let updated = 0;
+  const updated = 0; // Immutable message keys. Count replays separately.
+  const decisions: Record<string, number> = {};
   const receivedAt = new Date();
 
   for (const mutation of mutations) {
-    const existing = await prisma.realworksObjectMutation.findUnique({
-      where: {
-        sourceMessageId_exchangeObjectId_mutationType: {
-          sourceMessageId,
-          exchangeObjectId: mutation.exchangeObjectId,
-          mutationType: mutation.mutationType,
-        },
-      },
+    const decision = await ingestMutation(prisma, mutation, {
+      sourceMessageId, sourceSubject, sourceDate, receivedAt,
     });
-
-    await prisma.$transaction(async (tx) => {
-      const row = await tx.realworksObjectMutation.upsert({
-        where: {
-          sourceMessageId_exchangeObjectId_mutationType: {
-            sourceMessageId,
-            exchangeObjectId: mutation.exchangeObjectId,
-            mutationType: mutation.mutationType,
-          },
-        },
-        update: {
-          sourceSubject,
-          sourceDate,
-          mutationLabel: mutation.mutationLabel,
-          mutationDate: mutation.mutationDate ? new Date(mutation.mutationDate) : null,
-          moveUrl: mutation.moveUrl,
-          addressRaw: mutation.addressRaw,
-          street: mutation.street,
-          houseNumber: mutation.houseNumber,
-          postcode: mutation.postcode,
-          city: mutation.city,
-          objectKind: mutation.objectKind,
-          objectSubType: mutation.objectSubType,
-          askingPrice: mutation.askingPrice,
-          transactionPrice: mutation.transactionPrice,
-          rooms: mutation.rooms,
-          bedrooms: mutation.bedrooms,
-          livingArea: mutation.livingArea,
-          plotArea: mutation.plotArea,
-          buildYear: mutation.buildYear,
-          brokerName: mutation.brokerName,
-          brokerEmail: mutation.brokerEmail,
-          imageUrl: mutation.imageUrl,
-          features: jsonValue(mutation.features),
-          rawText: mutation.rawText,
-          rawHtml: mutation.rawHtml,
-        },
-        create: {
-          sourceMessageId,
-          sourceSubject,
-          sourceDate,
-          receivedAt,
-          mutationType: mutation.mutationType,
-          mutationLabel: mutation.mutationLabel,
-          mutationDate: mutation.mutationDate ? new Date(mutation.mutationDate) : null,
-          exchangeObjectId: mutation.exchangeObjectId,
-          moveUrl: mutation.moveUrl,
-          addressRaw: mutation.addressRaw,
-          street: mutation.street,
-          houseNumber: mutation.houseNumber,
-          postcode: mutation.postcode,
-          city: mutation.city,
-          objectKind: mutation.objectKind,
-          objectSubType: mutation.objectSubType,
-          askingPrice: mutation.askingPrice,
-          transactionPrice: mutation.transactionPrice,
-          rooms: mutation.rooms,
-          bedrooms: mutation.bedrooms,
-          livingArea: mutation.livingArea,
-          plotArea: mutation.plotArea,
-          buildYear: mutation.buildYear,
-          brokerName: mutation.brokerName,
-          brokerEmail: mutation.brokerEmail,
-          imageUrl: mutation.imageUrl,
-          features: jsonValue(mutation.features),
-          rawText: mutation.rawText,
-          rawHtml: mutation.rawHtml,
-        },
-      });
-
-      await queueListingMatches(tx, row);
-      await upsertMarketObjectFromRealworksMutation(tx, mutation, {
-        sourceMessageId,
-        sourceSubject,
-        sourceDate,
-        receivedAt,
-      });
-    });
-
-    if (existing) updated += 1;
-    else created += 1;
+    decisions[decision] = (decisions[decision] || 0) + 1;
+    if (decision !== "replay" && decision !== "retained_closure") created++;
   }
 
-  const opportunities = await recalculateActionOpportunities();
+  const opportunities = decisions.apply
+    ? await recalculateActionOpportunities()
+    : { created: 0, updated: 0, skipped: 0 };
 
-  await prisma.realworksMutationIngestRun.upsert({
+  await inMarketTransaction(prisma, (tx) => tx.realworksMutationIngestRun.upsert({
     where: { sourceMessageId },
     update: {
       sourceSubject,
@@ -169,15 +80,16 @@ export async function POST(request: NextRequest) {
       opportunitiesUpdated: opportunities.updated,
       opportunitiesSkipped: opportunities.skipped,
     },
-  });
+  }));
 
-  await reconcileEnergyLabels().catch(() => console.error("Energielabelkoppeling wordt bij volgende import herhaald"));
+  if (created) await reconcileEnergyLabels().catch(() => console.error("Energielabelkoppeling wordt bij volgende import herhaald"));
 
   return NextResponse.json({
     success: true,
     parsed: mutations.length,
     created,
     updated,
+    decisions,
     opportunities,
   });
 }
