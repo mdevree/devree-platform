@@ -1,3 +1,4 @@
+import { heldAppointments } from "./hold";
 import type { FollowUpDraft } from "@prisma/client";
 import { prisma } from "../prisma";
 import { toWhatsAppJid } from "../phone";
@@ -34,13 +35,7 @@ export async function viewingSafeToRelease(d: FollowUpDraft) {
     readNextAppointment(a, a.agbegin),
     readViewingNotes(d.mauticContactId, a.id, a.agbegin),
     verzamelSignals({ ...a, contactTelefoon: d.recipientPhone }),
-    prisma.officeReview.findFirst({
-      where: {
-        appointmentId: a.id,
-        kind: { in: ["promise", "wait", "pause"] },
-      },
-      select: { id: true },
-    }),
+    heldAppointments(prisma, [d]),
   ]);
   if (
     !contact ||
@@ -49,7 +44,7 @@ export async function viewingSafeToRelease(d: FollowUpDraft) {
       (x) => x && toWhatsAppJid(x) === jid,
     ) ||
     next ||
-    handled ||
+    handled.size ||
     s.actieveAiCallJob
   )
     return false;

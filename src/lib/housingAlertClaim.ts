@@ -1,3 +1,4 @@
+import { logChange } from "./office/audit";
 import { prisma } from "./prisma";
 import { toWhatsAppJid } from "./phone";
 import { getContact } from "./mautic";
@@ -7,8 +8,14 @@ export function eligiblePilot(phone: string | null) {
   const pilot = process.env.HOUSING_ALERT_TEST_PHONE;
   return !!pilot && !!phone && toWhatsAppJid(pilot) === toWhatsAppJid(phone);
 }
-// Both the operator's send button and automatic delivery acquire this same claim.
-export async function claimHousingDraft(draftId: string, phone: string, search = false, expectedUpdatedAt?: Date) {
+// Only a manual action for this exact approved version may acquire the claim.
+export async function claimHousingDraft(
+  draftId: string,
+  phone: string,
+  search: boolean,
+  expectedUpdatedAt: Date,
+  actor: string,
+) {
   const match = await prisma.housingAlertDelivery.findUniqueOrThrow({
     where: { draftId },
     include: { rule: true },
@@ -28,15 +35,49 @@ export async function claimHousingDraft(draftId: string, phone: string, search =
     });
     throw new Error("Controleer het gewijzigde telefoonnummer");
   }
-  const claim = await prisma.housingAlertDelivery.updateMany({
-    where: {
-      id: match.id,
-      state: "ready",
-      rule: { state: "active", ...(search ? {kind: "listing", mode: "draft", activeFrom: {lte: match.createdAt}} : {}) },
-      draft: { status: { in: search ? ["approved"] : ["draft", "approved"] }, sentAt: null, updatedAt: expectedUpdatedAt },
-    },
-    data: { state: "sending", attemptedAt: new Date() },
+  await prisma.$transaction(async (tx) => {
+    const claim = await tx.housingAlertDelivery.updateMany({
+      where: {
+        id: match.id,
+        state: "ready",
+        rule: {
+          state: "active",
+          ...(search
+            ? {
+                kind: "listing",
+                mode: "draft",
+                activeFrom: { lte: match.createdAt },
+              }
+            : {}),
+        },
+        draft: {
+          status: "approved",
+          sentAt: null,
+          updatedAt: expectedUpdatedAt,
+        },
+      },
+      data: { state: "sending", attemptedAt: new Date() },
+    });
+    if (!claim.count)
+      throw new Error("Deze woningmelding is al verwerkt of gepauzeerd");
+    const next = await tx.followUpDraft.update({
+      where: {
+        id: draftId,
+        status: "approved",
+        updatedAt: expectedUpdatedAt,
+        sentAt: null,
+      },
+      data: { status: "sending" },
+    });
+    await logChange(
+      tx,
+      "concept",
+      draftId,
+      actor,
+      "verzendverzoek",
+      { ...next, status: "approved" },
+      next,
+      match.id,
+    );
   });
-  if (!claim.count)
-    throw new Error("Deze woningmelding is al verwerkt of gepauzeerd");
 }

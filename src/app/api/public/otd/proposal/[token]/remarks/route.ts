@@ -1,3 +1,4 @@
+import {registerQuestion} from "@/lib/office/questions";
 import { submittedPromotion, promotionLines } from "@/lib/promotion";
 import { NextRequest, NextResponse } from "next/server";
 import { Verkoopstart } from "@prisma/client";
@@ -124,7 +125,12 @@ export async function POST(
   if (proposal.project.type === "AANKOOP") {
     const remarks = cleanString(body.remarks);
 
-    if (!(await prisma.projectProposal.updateMany({where:stillOpen,data:{selectedRemarks:remarks}})).count) return closed();
+    const stored=await prisma.$transaction(async tx=>{
+      if(!(await tx.projectProposal.updateMany({where:stillOpen,data:{selectedRemarks:remarks}})).count)return false;
+      await registerQuestion(tx,proposal,remarks);
+      return true;
+    });
+    if(!stored)return closed();
 
     await notifyOfficeProposalRemarks({
       project: proposal.project,
@@ -177,6 +183,7 @@ export async function POST(
   });
 
   if (!result.count) return false;
+  await registerQuestion(tx,proposal,remarks);
   await tx.project.update({
     where: { id: proposal.projectId, cancelledAt: null },
     data: { projectStatus: "OFFERTE_VERSTUURD" },

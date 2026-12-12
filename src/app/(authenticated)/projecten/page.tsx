@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, useCallback } from "react";
 import {
   PlusIcon,
@@ -305,7 +306,7 @@ export default function ProjectenPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Projecten</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Beheer projectdossiers en opdrachten
+            Beheer projectdossiers en opdrachten · <Link className="text-primary underline" href="/opvolging/herkomst">Herkomst verkoop</Link>
           </p>
         </div>
         <button

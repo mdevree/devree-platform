@@ -10,7 +10,7 @@ export default function Header() {
   const { data: session } = useSession();
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white px-6 print:hidden">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white pl-24 pr-3 md:px-6 print:hidden">
       <div />
 
       {/* Gebruiker info */}
@@ -19,10 +19,10 @@ export default function Header() {
           <>
             <div className="flex items-center gap-2 text-sm">
               <UserCircleIcon className="h-5 w-5 text-gray-400" />
-              <span className="font-medium text-gray-700">
+              <span className="max-w-28 truncate font-medium text-gray-700 md:max-w-none">
                 {session.user.name}
               </span>
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              <span className="hidden sm:inline rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
                 {session.user.role}
               </span>
             </div>

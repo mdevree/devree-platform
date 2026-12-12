@@ -1,3 +1,5 @@
+import {logChange} from "@/lib/office/audit";
+import {auth} from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { isAuthorized } from "@/lib/apiAuth";
@@ -109,7 +111,7 @@ export async function POST(req: NextRequest) {
     !Number.isSafeInteger(b.contactId) ||
     b.contactId < 1 ||
     !isKind(b.kind) ||
-    !["auto", "draft"].includes(b.mode) ||
+    b.mode !== "draft" ||
     typeof b.template !== "string" ||
     !b.template.trim() ||
     b.template.length > 2000
@@ -209,7 +211,7 @@ export async function POST(req: NextRequest) {
         marketObjectId: object?.id,
         initialPrice: object?.askingPrice,
         kind: b.kind,
-        mode: b.mode,
+        mode: "draft",
         template: b.template.trim(),
         note: String(b.note || "")
           .trim()
@@ -275,13 +277,14 @@ export async function PATCH(req: NextRequest) {
         409,
       );
     const m = messages[0];
+    const actor=(await auth())?.user?.id||"webhook";
     await prisma.$transaction(async (tx) => {
       const claim = await tx.housingAlertDelivery.updateMany({
         where: { id: row.id, state: { in: ["sending", "uncertain"] } },
         data: { state: "sent" },
       });
       if (!claim.count) return;
-      await tx.followUpDraft.update({
+      const sent=await tx.followUpDraft.update({
         where: { id: row.draft!.id },
         data: {
           status: "sent",
@@ -291,6 +294,7 @@ export async function PATCH(req: NextRequest) {
           deliveryError: null,
         },
       });
+      await logChange(tx,"concept",sent.id,actor,"verzending geverifieerd",row.draft,sent,row.ruleId);
       if (row.rule.kind === "sold")
         await tx.housingAlertRule.update({
           where: { id: row.ruleId },
@@ -300,6 +304,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
   if (b.action === "handled") {
+    const actor=(await auth())?.user?.id||"webhook";
     const ok = await prisma.$transaction(async (tx) => {
       const row = await tx.housingAlertDelivery.findUnique({
         where: { id: b.id },
@@ -314,11 +319,14 @@ export async function PATCH(req: NextRequest) {
         data: { state: "handled" },
       });
       if (!r.count) return false;
-      if (row.draftId)
-        await tx.followUpDraft.updateMany({
+      if (row.draftId){
+        const before=await tx.followUpDraft.findUniqueOrThrow({where:{id:row.draftId}});
+        const after=await tx.followUpDraft.update({
           where: { id: row.draftId, sentAt: null },
           data: { status: "rejected", reviewedBy: "Al zelf doorgegeven" },
         });
+        await logChange(tx,"concept",after.id,actor,"zelf afgehandeld",before,after,row.ruleId);
+      }
       if (row.rule.kind === "sold")
         await tx.housingAlertRule.update({
           where: { id: row.ruleId },

@@ -1,3 +1,4 @@
+import {heldAppointments} from "@/lib/office/hold";
 import {logChange} from "@/lib/office/audit";
 import {visiblePurposes} from "@/lib/office/draft";
 import type { WaReplyDraft } from "@prisma/client";
@@ -93,7 +94,8 @@ export async function GET(req: NextRequest) {
       orderBy: { updatedAt: "desc" }, take: limit + 1,
     }),
   ]);
-  const drafts = [...replies.map((draft) => replyView(draft)), ...followups.map(followupView)]
+  const held=await heldAppointments(prisma,followups);
+  const drafts = [...replies.map((draft) => replyView(draft)), ...followups.filter(d=>!d.purpose.startsWith("bezichtiging_followup")||!d.agendaAfspraakId||!held.has(d.agendaAfspraakId)||["uncertain","sending"].includes(d.status)).map(followupView)]
     .filter(({ state }) => state !== "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return response({
     drafts: drafts.slice(0, limit).map((draft) => ({ ...draft, body: null })),
@@ -131,10 +133,10 @@ async function write(req: NextRequest, send: boolean) {
       return response({ error: "Dit concept is inmiddels gewijzigd of verwerkt. Vernieuw het gesprek." }, 409);
     }
     if (send && !original.recipientPhone) return response({ error: "Dit concept heeft geen ontvanger." }, 409);
-    const updated = await prisma.$transaction(async tx=>{const next=await tx.followUpDraft.update({
+    const updated = await prisma.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM follow_up_drafts WHERE id=${original.id} FOR UPDATE`;const next=await tx.followUpDraft.update({
       where: {
         id: original.id, channel: "whatsapp", status: original.status, sentAt: null, updatedAt: original.updatedAt,
-        ...(original.housingDelivery ? { housingDelivery: { state: "ready", rule: { mode: "draft", state: "active" } } } : {}),
+        ...(original.housingDelivery ? { housingDelivery: { state: "ready", rule: { mode: {in:["draft","auto"]}, state: "active" } } } : {}),
       },
       include: officeFollowupInclude,
       data: { body, ...(send ? { status: "approved", reviewedBy: actor.email, reviewedAt: new Date() } : {status:"draft",reviewedBy:null,reviewedAt:null}), updatedAt:new Date(Math.max(Date.now(),+original.updatedAt+1)) },

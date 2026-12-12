@@ -1,3 +1,4 @@
+import {logChange} from "./office/audit";
 import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import type { Prisma } from "@prisma/client";
@@ -118,6 +119,7 @@ async function prepare(job: Job, claim: string) {
             },
           })
         : null;
+    if(draft)await logChange(tx,"concept",draft.id,"system","zoekmelding klaargezet",null,draft,rule.id);
     await tx.housingAlertDelivery.create({
       data: {
         eventId: event.id,

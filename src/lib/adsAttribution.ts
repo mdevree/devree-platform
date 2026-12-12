@@ -172,8 +172,6 @@ export async function buildOfflineConversionExport(options: {
   conversionValue?: string;
   markExported?: boolean;
 }) {
-  const conversionName = options.conversionName || "Telefonisch verkoopgesprek";
-  const conversionValue = options.conversionValue || "300";
   const batchId = `ads-${new Date().toISOString()}`;
 
   const touchpoints = await prisma.adsTouchpoint.findMany({
@@ -219,8 +217,6 @@ export async function buildOfflineConversionExport(options: {
     "mautic_contact",
     "project_linked",
   ]];
-  const exportedTouchpointIds: string[] = [];
-
   for (const tp of touchpoints) {
     const match = calls.find((call) => {
       if (usedCalls.has(call.id)) return false;
@@ -248,21 +244,12 @@ export async function buildOfflineConversionExport(options: {
     }
 
     usedCalls.add(match.id);
-    exportedTouchpointIds.push(tp.id);
+    // Timestamps alone cannot identify the caller or prove the purpose of the call.
     const minutes = Math.round((match.timestamp.getTime() - tp.occurredAt.getTime()) / 60000);
-    exportRows.push([
-      clickId(tp),
-      conversionName,
-      formatAdsDate(match.timestamp),
-      conversionValue,
-      "EUR",
-      tp.consentMarketing === "granted" ? "Granted" : "Denied",
-      tp.consentMarketing === "granted" ? "Granted" : "Denied",
-    ]);
     reviewRows.push([
-      "hard_clickid_phoneclick_call",
-      "yes",
-      "Click-id, telefoonklik en afgerond inkomend gesprek binnen 30 minuten",
+      "unconfirmed_phone_click",
+      "no",
+      "Alleen tijdsoverlap. Beller, herkomst en gespreksdoel zijn niet aangetoond.",
       tp.id,
       formatAdsDate(tp.occurredAt),
       formatAdsDate(match.timestamp),
@@ -274,13 +261,6 @@ export async function buildOfflineConversionExport(options: {
       match.mauticContactId ? "yes" : "no",
       match.projectId ? "yes" : "no",
     ]);
-  }
-
-  if (options.markExported && exportedTouchpointIds.length) {
-    await prisma.adsTouchpoint.updateMany({
-      where: { id: { in: exportedTouchpointIds } },
-      data: { exportedAt: new Date(), exportBatchId: batchId },
-    });
   }
 
   return {

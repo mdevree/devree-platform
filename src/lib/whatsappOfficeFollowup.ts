@@ -16,7 +16,7 @@ export const officeFollowupOpenWhere: Prisma.FollowUpDraftWhereInput = {
   status: { in: [...openStatuses, "sending", "uncertain"] },
   OR: [
     { housingDelivery: null },
-    { housingDelivery: { is: { rule: { mode: "draft" } } } },
+    { housingDelivery: { is: { rule: { mode: { in: ["draft","auto"] } } } } },
   ],
 };
 
@@ -27,7 +27,7 @@ export function canAccessOfficeFollowup(purpose: string, email: string) {
 export function canEditOfficeFollowup(draft: OfficeFollowup) {
   return draft.channel === "whatsapp" && !draft.sentAt && openStatuses.includes(draft.status) &&
     (!draft.housingDelivery || (draft.housingDelivery.state === "ready" &&
-      draft.housingDelivery.rule.mode === "draft" && draft.housingDelivery.rule.state === "active"));
+      ["draft","auto"].includes(draft.housingDelivery.rule.mode) && draft.housingDelivery.rule.state === "active"));
 }
 
 export function officeFollowupSummary(draft: OfficeFollowup) {

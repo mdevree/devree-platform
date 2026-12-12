@@ -1,5 +1,6 @@
 "use client";
 
+import {useState} from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
@@ -31,6 +32,7 @@ import {
 
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: HomeIcon },
+  { name: "Opvolging",href:"/opvolging",icon:ClipboardDocumentListIcon },
   { name: "Kansen", href: "/kansen", icon: FireIcon },
   { name: "Telefonie", href: "/telefonie", icon: PhoneIcon },
   { name: "Digitale medewerker", href: "/digitale-medewerker", icon: SparklesIcon },
@@ -64,12 +66,16 @@ const externalLinks = [
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const [menu,setMenu]=useState(false);
 
   return (
-    <aside className="fixed left-0 top-0 z-40 flex h-screen w-64 flex-col border-r border-gray-200 bg-white print:hidden">
+    <>
+    <button className="fixed left-3 top-3 z-40 rounded-lg border bg-white px-3 py-2 text-sm md:hidden print:hidden" aria-expanded={menu} onClick={()=>setMenu(true)}>Menu</button>
+    {menu&&<button aria-label="Sluit menu" onClick={()=>setMenu(false)} className="fixed inset-0 z-40 bg-slate-950/30 md:hidden"/>}
+    <aside onKeyDown={e=>{if(e.key==="Escape")setMenu(false)}} className={`fixed left-0 top-0 z-40 ${menu?"flex":"hidden"} md:flex h-dvh w-64 flex-col border-r border-gray-200 bg-white print:hidden`}>
       {/* Logo */}
       <div className="flex h-16 items-center border-b border-gray-200 px-4">
-        <Link href="/dashboard" className="flex items-center">
+        <Link href="/dashboard" onClick={()=>setMenu(false)} className="flex items-center">
           <Image
             src="https://www.devreemakelaardij.nl/wp-content/uploads/2026/01/LOGO-1.png"
             alt="De Vree Makelaardij"
@@ -83,7 +89,7 @@ export default function Sidebar() {
       </div>
 
       {/* Navigatie */}
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-4">
+      <nav onClick={()=>setMenu(false)} className="flex flex-1 flex-col gap-1 overflow-y-auto p-4">
         <p className="mb-2 px-3 text-xs font-medium uppercase tracking-wider text-gray-400">
           Menu
         </p>
@@ -141,6 +147,6 @@ export default function Sidebar() {
           ))}
         </div>
       </nav>
-    </aside>
+    </aside></>
   );
 }

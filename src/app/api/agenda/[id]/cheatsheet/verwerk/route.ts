@@ -1,9 +1,23 @@
+import { logChange } from "@/lib/office/audit";
+import { geldigeInvoer } from "@/lib/bezichtigingsverslag";
 import { NextRequest, NextResponse } from "next/server";
 import { withProfileLock } from "@/lib/contactProfileLock";
 import type { Verslag } from "@/lib/bezichtigingsverslag";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
-import { updateContact, addMauticNote, addContactPoints } from "@/lib/mautic";
+import { createHash } from "node:crypto";
+import { deliverMobileNote } from "@/lib/mobileCalls";
+import {
+  whatsappMobileActor,
+  sameWhatsAppMobileOrigin,
+} from "@/lib/whatsappMobileAccess";
+import {
+  updateContact,
+  createMobileMauticNote,
+  findMobileMauticNote,
+  verifyMobileMauticNote,
+  addContactPoints,
+} from "@/lib/mautic";
 
 /**
  * POST /api/agenda/[id]/cheatsheet/verwerk
@@ -27,12 +41,18 @@ import { updateContact, addMauticNote, addContactPoints } from "@/lib/mautic";
  */
 export async function POST(
   req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   if (!(await isAuthorized(req))) {
     return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
   }
 
+  const webhook =
+    !!process.env.N8N_WEBHOOK_SECRET &&
+    req.headers.get("x-webhook-secret") === process.env.N8N_WEBHOOK_SECRET;
+  const actor = webhook ? "pdf" : (await whatsappMobileActor())?.id;
+  if (!actor || (!webhook && !sameWhatsAppMobileOrigin(req)))
+    return NextResponse.json({ error: "Log opnieuw in." }, { status: 403 });
   const { id } = await params;
   const body = await req.json().catch(() => null);
   if (!body) {
@@ -41,13 +61,21 @@ export async function POST(
 
   const key = "bezichtigingsverslag:" + id;
   return withProfileLock(key, async () => {
-    const digitaal = await prisma.appSetting.findUnique({where:{key}});
+    const digitaal = await prisma.appSetting.findUnique({ where: { key } });
     const status = (digitaal?.value as Verslag | undefined)?.status;
-    if (status === "verwerkt") return NextResponse.json({ok:true,status:"al_verwerkt"});
-    if (status === "verwerken") return NextResponse.json({error:"Digitaal verslag wordt verwerkt."},{status:409});
+    if (status === "verwerkt")
+      return NextResponse.json({ ok: true, status: "al_verwerkt" });
+    if (status === "verwerken")
+      return NextResponse.json(
+        { error: "Digitaal verslag wordt verwerkt." },
+        { status: 409 },
+      );
     const afspraak = await prisma.agendaAfspraak.findUnique({ where: { id } });
     if (!afspraak) {
-      return NextResponse.json({ error: "Afspraak niet gevonden" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Afspraak niet gevonden" },
+        { status: 404 },
+      );
     }
 
     const mauticContactId: number | null =
@@ -55,7 +83,7 @@ export async function POST(
     if (!mauticContactId) {
       return NextResponse.json(
         { error: "Geen Mautic-contact gekoppeld aan deze afspraak" },
-        { status: 422 }
+        { status: 422 },
       );
     }
 
@@ -70,6 +98,30 @@ export async function POST(
     }
 
     const bevestigd = body.bevestigd === true;
+    if (afspraak.mauticContactId !== mauticContactId)
+      return NextResponse.json(
+        { error: "Controleer eerst de contactkoppeling." },
+        { status: 409 },
+      );
+    const invoer = {
+      notities: body.bezichtigingNotities ?? "",
+      vervolgactie: body.vervolgactie ?? "",
+      interesse: String(body.bezichtigingInteresse ?? ""),
+      verkoopstatus: body.verkoopgesprekStatus ?? "",
+    };
+    if (!geldigeInvoer(invoer))
+      return NextResponse.json(
+        { error: "Controleer de herkende waarden." },
+        { status: 422 },
+      );
+    if (digitaal)
+      return NextResponse.json(
+        {
+          error:
+            "Er is al een digitaal verslag. Controleer dit bij de afspraak.",
+        },
+        { status: 409 },
+      );
 
     // Bouw een leesbare samenvatting van de herkende aantekeningen.
     const regels: string[] = [];
@@ -83,18 +135,101 @@ export async function POST(
 
     const samenvatting = regels.join("\n");
 
-    // Altijd een notitie loggen (concept of definitief) zodat niets verloren gaat.
-    await addMauticNote(
-      mauticContactId,
-      `${bevestigd ? "Bezichtiging-aantekeningen" : "Concept bezichtiging-aantekeningen (OCR, te bevestigen)"}:\n${samenvatting}`,
-      afspraak.agbegin
-    );
+    const digest = createHash("sha256")
+      .update(JSON.stringify([id, mauticContactId, invoer, bevestigd]))
+      .digest("hex");
+    const marker = "[BezichtigingPDF:" + digest + "]";
+    const receipt = "pdf_poging:" + digest;
+    const when = (afspraak.agbegin || new Date()).toISOString();
+    const title = bevestigd
+      ? "Bezichtiging-aantekeningen"
+      : "Concept bezichtiging-aantekeningen (OCR, te bevestigen)";
+    const html =
+      "<p>" +
+      [title, samenvatting, marker]
+        .join("\n")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/\n/g, "<br>") +
+      "</p>";
+    const previous = (
+      await prisma.appSetting.findUnique({ where: { key: receipt } })
+    )?.value as { poging?: number; notitieId?: number } | undefined;
+    let notitieId: number;
+    try {
+      notitieId = await deliverMobileNote(
+        {
+          find: async () =>
+            previous?.notitieId ||
+            (await findMobileMauticNote(mauticContactId, marker)),
+          create: () =>
+            createMobileMauticNote(mauticContactId, html, when, "general"),
+          verify: (n) =>
+            verifyMobileMauticNote(n, mauticContactId, marker, html),
+          beforeCreate: async () => {
+            const v = {
+              poging: Date.now(),
+              invoer,
+              contactId: mauticContactId,
+              status: "verwerken",
+            };
+            await prisma.$transaction(async (tx) => {
+              await tx.appSetting.upsert({
+                where: { key: receipt },
+                create: { key: receipt, value: v },
+                update: { value: v },
+              });
+              await logChange(
+                tx,
+                "verslag",
+                id,
+                actor,
+                "PDF-notitie gestart",
+                previous || null,
+                v,
+                receipt,
+              );
+            });
+          },
+        },
+        previous?.poging,
+      );
+      if (!previous?.notitieId)
+        await prisma.$transaction(async (tx) => {
+          const v = {
+            notitieId,
+            status: bevestigd ? "notitie bevestigd" : "concept",
+          };
+          await tx.appSetting.upsert({
+            where: { key: receipt },
+            create: { key: receipt, value: v },
+            update: { value: v },
+          });
+          await logChange(
+            tx,
+            "verslag",
+            id,
+            actor,
+            "PDF-notitie gecontroleerd",
+            null,
+            v,
+            receipt,
+          );
+        });
+    } catch {
+      return NextResponse.json(
+        { error: "PDF-notitie nog niet bevestigd. Controleer de verwerking." },
+        { status: 503 },
+      );
+    }
 
     if (!bevestigd) {
       return NextResponse.json({
         ok: true,
         status: "concept",
-        bericht: "Als notitie opgeslagen; velden niet gewijzigd tot bevestiging.",
+        bericht:
+          "Als notitie opgeslagen; velden niet gewijzigd tot bevestiging.",
       });
     }
 
@@ -108,13 +243,46 @@ export async function POST(
       velden.verkoopgesprek_status = body.verkoopgesprekStatus;
 
     if (Object.keys(velden).length > 0) {
-      await updateContact(mauticContactId, velden);
+      if (
+        !(await updateContact(
+          mauticContactId,
+          velden,
+          AbortSignal.timeout(15000),
+        ))
+      )
+        return NextResponse.json(
+          { error: "Contactvelden nog niet bevestigd." },
+          { status: 503 },
+        );
     }
 
     // Markeer de bezichtiging als verwerkt zodat de UI de cyclus sluit.
-    await prisma.agendaAfspraak.update({
-      where: { id },
-      data: { cheatsheetStatus: "verwerkt" },
+    await prisma.$transaction(async (tx) => {
+      await tx.agendaAfspraak.update({
+        where: { id, mauticContactId },
+        data: { cheatsheetStatus: "verwerkt" },
+      });
+      const v: Verslag = {
+        pdf: true,
+        notitieId,
+        versie: 1,
+        tijdstip: (afspraak.agbegin || new Date()).toISOString(),
+        status: "concept",
+        invoer,
+        contactId: mauticContactId,
+        projectId: afspraak.projectId,
+      };
+      await tx.appSetting.create({ data: { key, value: v } });
+      await logChange(
+        tx,
+        "verslag",
+        id,
+        actor,
+        "PDF verwerkt, vervolg wacht op medewerker",
+        null,
+        v,
+        key,
+      );
     });
 
     // Een afgeronde bezichtiging met hoge interesse is een sterk koopsignaal.

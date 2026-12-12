@@ -1,3 +1,4 @@
+import type {Step,Topic} from "./office/notes";
 export const verkoopstatussen = {
   gepland: "Gepland", gehad: "Gehad", followup_verstuurd: "Opvolging verstuurd", offerte_geaccepteerd: "Offerte geaccepteerd",
 };
@@ -11,6 +12,11 @@ export type Verslag = {
   tijdstip: string;
   poging?: number;
   notitieId?: number;
+  acties?: Step[];
+  feedback?: Topic[];
+  actor?:string;
+  pdf?:boolean;
+  projectId?:string|null;
 };
 export function geldigeInvoer(value: unknown): value is Invoer {
   if (!value || typeof value !== "object") return false;

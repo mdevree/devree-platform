@@ -59,13 +59,14 @@ export async function GET(req: NextRequest) {
           group === "lists"
             ? [{ createdAt: "desc" }, { id: "desc" }]
             : group === "overdue"
-              ? [{ dueDate: "desc" }, { id: "desc" }]
+              ? [{ dueDate: "asc" }, { id: "desc" }]
               : [{ updatedAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * 15,
         take: 15,
         select: {
           id: true,
           title: true,
+          taskKind: true,
           reviewGroup: true,
           createdAt: true,
           status: true,

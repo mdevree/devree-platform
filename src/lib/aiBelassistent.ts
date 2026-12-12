@@ -633,7 +633,8 @@ export async function createDraftsFromCallResult(resultId: string) {
     const purpose = String(link.purpose || link.type || "faq");
     if (isGenericAanbodUrl(url) && purpose !== "aanbod") continue;
     drafts.push(
-      await prisma.followUpDraft.create({
+      await prisma.$transaction(async tx=>{
+      const draft=await tx.followUpDraft.create({
         data: {
           channel: "whatsapp",
           purpose,
@@ -649,6 +650,9 @@ export async function createDraftsFromCallResult(resultId: string) {
           status: "draft",
           createdBy: "ai",
         },
+      });
+      await logChange(tx,"concept",draft.id,"system","belconcept klaargezet",null,draft,job.id);
+      return draft;
       })
     );
   }
@@ -672,8 +676,8 @@ export async function sendFollowUpDraft(
   if (draft.channel !== "whatsapp") throw new Error("Alleen WhatsApp verzenden is nu ondersteund");
   if (!draft.recipientPhone) throw new Error("Geen telefoonnummer op concept");
 
+  if(!expectedUpdatedAt||!mayRelease(draft,approvedBySession,expectedUpdatedAt))throw new FollowUpDraftConflict("Een medewerker moet deze versie eerst goedkeuren.");
   if(isViewing(draft.purpose)){
-    if(!mayRelease(draft,approvedBySession,expectedUpdatedAt)) throw new FollowUpDraftConflict("Keur de actuele versie eerst goed.");
     const {viewingSafeToRelease}=await import("./office/checkViewing");
     if(!await viewingSafeToRelease(draft).catch(()=>false))throw new FollowUpDraftConflict("Afspraak, ontvanger of contacthistorie gewijzigd of niet verifieerbaar. Controleer de afspraak.");
   }
@@ -683,7 +687,7 @@ export async function sendFollowUpDraft(
     throw new Error("Melvin moet het concept eerst goedkeuren");
   const housing = search || draft.purpose === "woningmelding";
   if (housing) {
-    await claimHousingDraft(draft.id, draft.recipientPhone, search, draft.updatedAt);
+    await claimHousingDraft(draft.id, draft.recipientPhone, search, draft.updatedAt,actor);
   } else {
     const claim = await prisma.$transaction(async tx=>{const row=await tx.followUpDraft.updateMany({
       where: { id, status: draft.status, updatedAt: draft.updatedAt, sentAt: null },
@@ -729,9 +733,10 @@ export async function sendFollowUpDraft(
         deliveryError: null,
       },
     });
+    const sentLog=prisma.officeChange.create({data:{domain:"concept",recordId:id,actor,source:draft.agendaAfspraakId,action:"verzonden",changes:{status:{van:"sending",naar:"sent"},sentAt:{van:null,naar:sentAt.toISOString()},waMessageId:{van:null,naar:message.id}}}});
     if (housing) {
       const [updated] = await prisma.$transaction([
-        updateDraft,
+        updateDraft,sentLog,
         prisma.housingAlertDelivery.update({where:{draftId:id},data:{state:"sent",body:draft.body}}),
         prisma.housingAlertRule.updateMany({where:{kind:"sold",deliveries:{some:{draftId:id}}},data:{state:"completed"}}),
       ]);
@@ -739,7 +744,7 @@ export async function sendFollowUpDraft(
     }
     if (draft.purpose === "afspraak_link" && draft.agendaAfspraakId) {
       const [updatedDraft] = await prisma.$transaction([
-        updateDraft,
+        updateDraft,sentLog,
         prisma.appointmentConfirmation.updateMany({
           where: { agendaAfspraakId: draft.agendaAfspraakId },
           data: {
@@ -754,7 +759,7 @@ export async function sendFollowUpDraft(
       ]);
       return updatedDraft;
     }
-    const [sent]=await prisma.$transaction([updateDraft,prisma.officeChange.create({data:{domain:"concept",recordId:id,actor,source:draft.agendaAfspraakId,action:"verzonden",changes:{status:{van:"sending",naar:"sent"},sentAt:{van:null,naar:sentAt.toISOString()},waMessageId:{van:null,naar:message.id}}}})]);
+    const [sent]=await prisma.$transaction([updateDraft,sentLog]);
     return sent;
   } catch (error) {
     const detail =
@@ -767,6 +772,7 @@ export async function sendFollowUpDraft(
       const [updated] = await prisma.$transaction([
         prisma.followUpDraft.update({where:{id},data:{status:"uncertain",deliveryError:detail}}),
         prisma.housingAlertDelivery.update({where:{draftId:id},data:{state:"uncertain"}}),
+        prisma.officeChange.create({data:{domain:"concept",recordId:id,actor,action:"verzending onzeker",changes:{status:{van:"sending",naar:"uncertain"}}}}),
       ]);
       return updated;
     }

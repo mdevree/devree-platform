@@ -1,3 +1,4 @@
+import {generalPause} from "./office/hold";
 import { prisma } from "./prisma";
 
 // Bewaar de ruwe historie. Alleen een aantoonbaar nieuwe aanleiding hoort in de werklijst.
@@ -94,6 +95,8 @@ export async function activeOpportunityIds(now = new Date()) {
   const skip = new Set(
     [...agenda, ...wa, ...calls, ...drafts].map((x) => x.mauticContactId),
   );
+  const holds=await prisma.officeReview.findMany({where:{contactId:{in:people},state:"rust",kind:"pause"},select:{contactId:true,title:true}});
+  for(const h of holds)if(h.contactId&&generalPause(h.title))skip.add(h.contactId);
   return open
     .filter((o) => {
       if (o.sourceType !== "realworks_object_match") return true;

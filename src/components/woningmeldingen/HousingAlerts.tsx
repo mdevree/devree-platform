@@ -88,7 +88,6 @@ function RuleForm({ contact, saved }: { contact: Contact; saved: () => void }) {
     [chosen, setChosen] = useState(""),
     [houses, setHouses] = useState<House[]>([]);
   const [kind, setKind] = useState<AlertKind>("sold"),
-    [mode, setMode] = useState("draft"),
     [template, setTemplate] = useState(templates.sold),
     [note, setNote] = useState("");
   const [searchType, setSearchType] = useState("garage");
@@ -142,7 +141,7 @@ function RuleForm({ contact, saved }: { contact: Contact; saved: () => void }) {
             address,
             city,
             kind,
-            mode: search ? "draft" : mode,
+            mode: "draft",
             searchType,
             area,
             radiusMeters: Math.round(Number(km) * 1000),
@@ -271,17 +270,7 @@ function RuleForm({ contact, saved }: { contact: Contact; saved: () => void }) {
           versturen.
         </p>
       ) : (
-        <label className="block">
-          Actie
-          <select
-            className={field}
-            value={mode}
-            onChange={(e) => setMode(e.target.value)}
-          >
-            <option value="draft">WhatsApp-concept klaarzetten</option>
-            <option value="auto">Automatisch versturen</option>
-          </select>
-        </label>
+        <p>Er komt een WhatsApp-concept klaar. Een medewerker controleert en verstuurt het zelf.</p>
       )}
       <label className="block">
         Bericht
@@ -404,7 +393,7 @@ export default function HousingAlerts({ contact }: { contact?: Contact }) {
               </strong>
               <p>
                 {r.recipientName} · {alertLabels[r.kind]} ·{" "}
-                {r.mode === "auto" ? "Automatisch versturen" : "Concept"} ·{" "}
+                Concept ·{" "}
                 {states[r.state]}
               </p>
               {r.note && <p>{r.note}</p>}

@@ -14,6 +14,7 @@ const labels = {
 type Row = {
   id: string;
   title: string;
+  taskKind?: string | null;
   status: string;
   updatedAt: string;
   createdAt: string;
@@ -233,6 +234,7 @@ export default function TaakOverzicht({
             >
               <div className="min-w-0 flex-1 break-words">
                 <div className="font-medium">{r.title}</div>
+                {r.taskKind?.startsWith("office_")&&<Link className="text-sm text-primary underline" href={"/opvolging?taak="+r.id}>Opvolging en concept</Link>}
                 <div className="text-xs text-gray-500">
                   {stored && (
                     <>

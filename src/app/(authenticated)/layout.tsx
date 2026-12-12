@@ -19,9 +19,9 @@ export default async function AuthenticatedLayout({
   return (
     <div className="flex min-h-screen">
       <Sidebar />
-      <div className="ml-64 flex flex-1 flex-col print:ml-0">
+      <div className="min-w-0 md:ml-64 flex flex-1 flex-col print:ml-0">
         <Header />
-        <main className="flex-1 p-6">{children}</main>
+        <main className="flex-1 p-3 md:p-6">{children}</main>
       </div>
       <CallNotification />
       <FeedbackButton />

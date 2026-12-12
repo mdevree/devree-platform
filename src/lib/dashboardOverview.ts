@@ -1,3 +1,4 @@
+import {heldAppointments} from "./office/hold";
 import {isIndividueleBezichtiging} from "./systemDataQuality";
 import {activeOpportunityIds} from "./activeOpportunities";
 import {visiblePurposes, proposalNeedsAttention} from "./office/draft";
@@ -135,7 +136,7 @@ function dedupeAndSortActions(actions: DashboardAction[]) {
       seen.add(action.id);
       return true;
     })
-    .sort((a, b) => a.priority - b.priority || (b.createdAt || "").localeCompare(a.createdAt || ""))
+    .sort((a, b) => a.priority - b.priority || (a.priority === 0 ? (a.createdAt || "").localeCompare(b.createdAt || "") : (b.createdAt || "").localeCompare(a.createdAt || "")))
     .slice(0, 10);
 }
 
@@ -191,7 +192,7 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
         recipientName: true,
         recipientPhone: true,
         projectId: true,
-        agendaAfspraakId: true,
+        agendaAfspraakId: true,mauticContactId:true,
         createdAt: true,
       },
     }),
@@ -327,8 +328,21 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
     .slice(0, 5);
 
   const actions: DashboardAction[] = [];
+  const work=await prisma.officeReview.findMany({where:{kind:{notIn:["feedback","origin"]},state:{in:["open","goedgekeurd","controle"]}}});
+  const tasks=await prisma.task.findMany({where:{id:{in:work.flatMap(w=>w.taskId?[w.taskId]:[])}},select:{id:true,dueDate:true,status:true,assignee:{select:{name:true}}}});
+  for(const item of work){
+    const t=tasks.find(t=>t.id===item.taskId);
+    if(item.taskId&&(!t||!["open","bezig"].includes(t.status)))continue;
+    if(t?.dueDate&&t.dueDate>=midnight(now,1)&&item.state!=="controle")continue;
+    const late=t?.dueDate&&t.dueDate<now;
+    actions.push({id:"work-"+item.id,priority:late?0:item.state==="controle"?1:3,tone:late?"red":"amber",label:late?"Te laat":item.kind==="seller"?"Verkopersupdate":"Opvolging",title:item.title,
+      meta:[t?.assignee.name,t?.dueDate?.toLocaleString("nl-NL",{timeZone:"Europe/Amsterdam",dateStyle:"short",timeStyle:"short"}),item.state].filter(Boolean).join(" · "),
+      href:"/opvolging?id="+encodeURIComponent(item.id),cta:"Openen",createdAt:(t?.dueDate||item.updatedAt).toISOString()});
+  }
 
+  const held=await heldAppointments(prisma,whatsappDrafts);
   for (const draft of whatsappDrafts) {
+    if(draft.purpose.startsWith("bezichtiging_followup")&&draft.agendaAfspraakId&&held.has(draft.agendaAfspraakId)&&draft.status!=="uncertain")continue;
     const project = draft.projectId ? draftProjectMap.get(draft.projectId) : null;
     actions.push({
       id: actionKey("draft", draft.id),
@@ -395,7 +409,7 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
       label: "Taak",
       title: task.title,
       meta: task.dueDate ? `deadline ${relativeLabel(task.dueDate, now)}` : "open taak",
-      href: task.projectId ? `/projecten/${task.projectId}` : "/taken",
+      href: "/taken?taak="+task.id,
       cta: "Openen",
       createdAt: task.dueDate?.toISOString(),
     });
@@ -440,7 +454,7 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
     generatedAt: now.toISOString(),
     stats: {
       actions: sortedActions.length,
-      whatsappConcepts: whatsappDrafts.length,
+      whatsappConcepts: actions.filter(a=>whatsappDrafts.some(d=>a.id===actionKey("draft",d.id))).length,
       openProposals: proposals.filter((proposal) => proposal.status === "OPEN").length,
       acceptedProposals: proposals.filter((proposal) => proposal.needsOfficeAction).length,
       agendaIssues,

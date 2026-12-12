@@ -1,3 +1,5 @@
+import {logChange} from "@/lib/office/audit";
+import {syncManualTask,Stale} from "@/lib/office/work";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
@@ -149,7 +151,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const task = await prisma.task.create({
+  const task = await prisma.$transaction(async tx=>{const created=await tx.task.create({
     data: {
       title: data.title,
       description: data.description || null,
@@ -168,6 +170,8 @@ export async function POST(request: NextRequest) {
     },
   });
 
+  await logChange(tx,"taak",created.id,session.user.id,"aangemaakt",null,created);
+  return created;});
   return NextResponse.json({ success: true, task }, { status: 201 });
 }
 
@@ -213,6 +217,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   const task = await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM tasks WHERE id=${data.id} FOR UPDATE`;
     const current=await tx.task.findUniqueOrThrow({where:{id:data.id}});
     if(data.expected && data.expected!==current.updatedAt.toISOString())return null;
     if(data.status==="gearchiveerd" && (current.timerStartedAt || current.status==="afgerond" || await tx.pbxRequest.count({where:{taskId:current.id}}))) return null;
@@ -231,9 +236,10 @@ export async function PATCH(request: NextRequest) {
     },
   });
 
+    await syncManualTask(tx,current,updated,session.user.id);
     if(current.status!==updated.status)await tx.taskHistory.create({data:{taskId:current.id,previousStatus:current.status,nextStatus:updated.status,actor:session.user.id,evidenceKey:current.evidenceKey,explanation:archive?"Handmatig gearchiveerd zonder afronding.":stored?"Handmatig bijgewerkt vanuit "+(current.status==="gebundeld"?current.reviewGroup:"het archief"):current.explanation||"Handmatig bijgewerkt"}});
     return updated;
-  });
+  }).catch(e=>{if(e instanceof Stale||e.code==="P2025")return null;throw e;});
   if(!task)return NextResponse.json({error:"Taak gewijzigd. Ververs de pagina."},{status:409});
   return NextResponse.json({ success: true, task });
 }
@@ -257,7 +263,14 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
-  await prisma.task.delete({ where: { id } });
+  const deleted=await prisma.$transaction(async tx=>{
+    const row=await tx.task.findUniqueOrThrow({where:{id}});
+    if(row.taskKind?.startsWith("office_"))return false;
+    await tx.task.delete({where:{id,updatedAt:row.updatedAt}});
+    await logChange(tx,"taak",id,session.user.id,"verwijderd",row,null);
+    return true;
+  });
+  if(!deleted)return NextResponse.json({error:"Archiveer deze gekoppelde taak om de historie te behouden."},{status:409});
 
   return NextResponse.json({ success: true });
 }

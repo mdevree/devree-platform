@@ -1,3 +1,5 @@
+import {logChange} from "@/lib/office/audit";
+import {heldAppointments} from "@/lib/office/hold";
 import {auth} from "@/lib/auth";
 import {visiblePurposes} from "@/lib/office/draft";
 import { NextRequest, NextResponse } from "next/server";
@@ -158,7 +160,8 @@ export async function GET(req: NextRequest) {
         })
       : [];
 
-  const draftsWithActivity = drafts.map((draft) => {
+  const held=await heldAppointments(prisma,drafts);
+  const draftsWithActivity = drafts.filter(d=>!d.purpose.startsWith("bezichtiging_followup")||!d.agendaAfspraakId||!held.has(d.agendaAfspraakId)||["uncertain","sending"].includes(d.status)).map((draft) => {
     const matchedEvents = events.filter((event) => eventMatchesDraft(event, draft));
     return {
       ...draft,
@@ -188,7 +191,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "channel en body zijn verplicht" }, { status: 400 });
   }
 
-  const draft = await prisma.followUpDraft.create({
+  const actor=(await auth())?.user?.id||"webhook";
+  const draft = await prisma.$transaction(async tx=>{
+  const item=await tx.followUpDraft.create({
     data: {
       channel: body.channel,
       purpose: body.purpose || "manual",
@@ -206,5 +211,8 @@ export async function POST(req: NextRequest) {
     },
   });
 
+  await logChange(tx,"concept",item.id,actor,"aangemaakt",null,item,item.projectId);
+  return item;
+  });
   return NextResponse.json(draft, { status: 201 });
 }

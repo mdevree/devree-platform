@@ -2494,6 +2494,7 @@ export default function ProjectDetailPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold text-gray-900">{project.name}</h1>
+                {project.type==="VERKOOP"&&<div className="flex gap-3 text-sm text-primary underline"><Link href={"/opvolging/herkomst?project="+project.id}>Herkomst</Link><Link href={"/opvolging?project="+project.id}>Opvolging en verkopersupdates</Link></div>}
                 <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${PROJECT_TYPE_COLORS[project.type || "VERKOOP"] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
                   {PROJECT_TYPE_LABELS[project.type || "VERKOOP"] || project.type}
                 </span>

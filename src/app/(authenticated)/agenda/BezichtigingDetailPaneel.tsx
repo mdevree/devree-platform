@@ -27,6 +27,7 @@ interface ContextResponse {
     begin: string | null;
     eind: string | null;
     type: string | null;
+    status?: string | null;
     omschrijving: string | null;
     locatie: string | null;
     memo: string | null;
@@ -457,7 +458,7 @@ export default function BezichtigingDetailPaneel({
               <h4 className="mt-3 text-sm font-medium">Vragenlijst</h4>
               {ctx?.vragenlijst?.highlights.length ? <ul className="list-disc pl-5">{ctx.vragenlijst.highlights.map(item=><li key={item.number}>{item.title}{item.details.length ? " · " + item.details.join(" · ") : ""}</li>)}</ul> : <p className="text-sm text-gray-600">{ctx?.vragenlijst ? "Geen bijzonderheden gevonden." : "Nog niet beschikbaar."}</p>}
             </section>
-            {a && <Bezichtigingsverslag key={afspraakId} id={afspraakId} contactId={a.mauticContactId} naam={k?.naam || a.contactNaam}/>}
+            {a && <Bezichtigingsverslag key={afspraakId} id={afspraakId} begin={a.begin} type={a.type} contactId={a.mauticContactId} naam={k?.naam || a.contactNaam}/>}
             {/* Acties */}
             <div className="flex flex-wrap gap-2">
               <button

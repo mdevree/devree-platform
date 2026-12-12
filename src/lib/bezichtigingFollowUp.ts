@@ -1,3 +1,4 @@
+import {heldAppointments} from "./office/hold";
 import {logChange} from "./office/audit";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -61,6 +62,7 @@ export async function getBezichtigingFollowUpSettings(): Promise<BezichtigingFol
 }
 
 export type SkipReason =
+  | "afspraak_met_eigen_vervolg"
   | "geen_bezichtiging"
   | "geannuleerd"
   | "buiten_venster"
@@ -360,6 +362,10 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
   let enriched = 0;
   for (let index = 0; index < bezichtigingen.length; index += 1) {
     let afspraak = bezichtigingen[index];
+    if((await heldAppointments(prisma,[{agendaAfspraakId:afspraak.id,mauticContactId:afspraak.mauticContactId}])).size){
+      result.skipped.push({afspraakId:afspraak.id,systemid:afspraak.systemid,reason:"afspraak_met_eigen_vervolg"});
+      continue;
+    }
     if (!afspraak.mauticContactId && afspraak.enrichmentStatus === "needs_review") {
       result.skipped.push({afspraakId:afspraak.id, systemid:afspraak.systemid, reason:"contactidentiteit_beoordelen"});
       continue;

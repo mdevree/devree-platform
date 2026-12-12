@@ -1,3 +1,4 @@
+import {logChange} from "./office/audit";
 import type { Task, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import {
@@ -127,6 +128,7 @@ export async function persistFinding(t: Task, f: Finding, now: Date) {
       },
     });
     if (!row.count) return false;
+    await logChange(tx,"taak",t.id,"system","broncontrole",t,await tx.task.findUniqueOrThrow({where:{id:t.id}}),f.key);
     if (changed)
       await tx.taskHistory.create({
         data: {

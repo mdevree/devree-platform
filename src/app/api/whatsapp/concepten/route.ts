@@ -1,3 +1,4 @@
+import {logChange} from "@/lib/office/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { getContact } from "@/lib/mautic";
 import { prisma } from "@/lib/prisma";
@@ -53,8 +54,8 @@ export async function POST(req: NextRequest) {
         recipientPhone, mauticContactId, waConversationId: conversationId ?? null,
         createdBy: actor.name, links: { authorUserId: actor.id },
       },
-      select: { id: true },
     });
+    await logChange(tx,"concept",draft.id,actor.id,"aangemaakt",null,draft);
     return { id: draft.id, created: true };
   });
   const id = "followup-" + result.id;

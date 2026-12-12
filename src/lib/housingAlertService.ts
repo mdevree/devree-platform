@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { toWhatsAppJid } from "./phone";
-import { sendFollowUpDraft } from "./aiBelassistent";
+import {logChange} from "./office/audit";
 import { liveAlerts, eligiblePilot } from "./housingAlertClaim";
 import { addressKey, parseAlert, renderAlert } from "./housingAlerts";
 
@@ -235,6 +235,7 @@ export async function receiveHousingMail(mail: Mail) {
                   createdBy: "woningmeldingen",
                 },
               });
+          if(draft)await logChange(tx,"concept",draft.id,"system","woningmelding klaargezet",null,draft,rule.id);
           await tx.housingAlertDelivery.create({
             data: {
               eventId: event.id,
@@ -263,11 +264,7 @@ export async function receiveHousingMail(mail: Mail) {
         throw e;
     }
   }
-  const pending = await prisma.housingAlertDelivery.findMany({
-    where: { eventId, state: "ready", rule: { mode: "auto", state: "active" } },
-  });
-  for (const row of pending)
-    if (row.draftId) await sendFollowUpDraft(row.draftId, "Woningmeldingen");
+  // Legacy auto rules now prepare a reviewable draft. Only a signed-in colleague can release it.
   return prisma.housingAlertEvent.findUniqueOrThrow({
     where: { id: eventId },
     include: { deliveries: { select: { state: true } } },

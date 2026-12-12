@@ -6,6 +6,8 @@ export async function register() {
     startListingSearchWorker();
     const {startReview}=await import("./lib/taskReview");
     startReview();
+    const {startOfficeCheck}=await import("./lib/office/worker");
+    startOfficeCheck();
   }
   if (process.env.WHATSAPP_REPLY_OFFICE_ENABLED === "1" || process.env.WHATSAPP_REPLY_PERSONAL_ENABLED === "1") {
     const { startWhatsAppReplyWorker } = await import("./lib/whatsappReplyWorker");
