@@ -3,7 +3,7 @@ import {heldAppointments} from "@/lib/office/hold";
 import {auth} from "@/lib/auth";
 import {visiblePurposes} from "@/lib/office/draft";
 import { NextRequest, NextResponse } from "next/server";
-import { isAuthorized } from "@/lib/apiAuth";
+import { apiActor,isAuthorized } from "@/lib/apiAuth";
 import { TEAM_PURPOSE } from "@/lib/whatsappTeamDraft";
 import { prisma } from "@/lib/prisma";
 
@@ -179,7 +179,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await isAuthorized(req))) {
+  const actor=await apiActor(req);
+  if (!actor) {
     return NextResponse.json({ error: "Niet geautoriseerd" }, { status: 401 });
   }
 
@@ -191,7 +192,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "channel en body zijn verplicht" }, { status: 400 });
   }
 
-  const actor=(await auth())?.user?.id||"webhook";
   const draft = await prisma.$transaction(async tx=>{
   const item=await tx.followUpDraft.create({
     data: {

@@ -21,3 +21,10 @@ export async function isAuthorized(request: NextRequest): Promise<boolean> {
   const session = await auth();
   return !!session;
 }
+
+// Webhooks do not have a browser session. Keep their audit identity distinct.
+export async function apiActor(req:NextRequest):Promise<string|null>{
+  const secret=req.headers.get("x-webhook-secret");
+  if (process.env.N8N_WEBHOOK_SECRET && secret===process.env.N8N_WEBHOOK_SECRET)return "webhook";
+  return (await auth())?.user?.id||null;
+}

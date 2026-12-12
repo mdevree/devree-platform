@@ -1,8 +1,7 @@
 import {logChange} from "@/lib/office/audit";
-import {auth} from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import { isAuthorized } from "@/lib/apiAuth";
+import { apiActor,isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
 import { toWhatsAppJid } from "@/lib/phone";
 import { getContact } from "@/lib/mautic";
@@ -230,7 +229,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  if (!(await isAuthorized(req))) return denied();
+  const actor=await apiActor(req);
+  if(!actor)return denied();
   const b = await req.json().catch(() => null);
   if (!b || typeof b.id !== "string") return error("Ongeldige actie");
   if (b.action === "pause" || b.action === "resume") {
@@ -277,7 +277,6 @@ export async function PATCH(req: NextRequest) {
         409,
       );
     const m = messages[0];
-    const actor=(await auth())?.user?.id||"webhook";
     await prisma.$transaction(async (tx) => {
       const claim = await tx.housingAlertDelivery.updateMany({
         where: { id: row.id, state: { in: ["sending", "uncertain"] } },
@@ -304,7 +303,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
   if (b.action === "handled") {
-    const actor=(await auth())?.user?.id||"webhook";
     const ok = await prisma.$transaction(async (tx) => {
       const row = await tx.housingAlertDelivery.findUnique({
         where: { id: b.id },
