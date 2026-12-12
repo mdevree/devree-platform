@@ -25,6 +25,8 @@ export const STATUS_FLOW: Record<string, string[]> = {
     "LEAD",
     "GESPREK_GEPLAND",
     "OFFERTE_VERSTUURD",
+    "MONDELING_AKKOORD",
+    "OTD_VERSTUURD",
     "OTD_ONDERTEKEND",
     "ACTIEF",
     "KOOPAKTE",
@@ -51,10 +53,23 @@ export const STATUS_FLOW: Record<string, string[]> = {
   ],
 };
 
+// Mondeling akkoord is een losse registratie. Het is geen verplichte stap
+// en zegt niets over het daadwerkelijk doorlopen van eerdere stappen.
+export function projectProgressStages(type: string, currentStatus: string) {
+  if (currentStatus === "MONDELING_AKKOORD") return [];
+  return (STATUS_FLOW[type] || STATUS_FLOW.VERKOOP).filter((s) => s !== "MONDELING_AKKOORD" &&
+    (type !== "VERKOOP" || s !== "OTD_VERSTUURD" || currentStatus === s));
+}
+
+export function canRecordVerbalAgreement(type: string, status: string | null) {
+  return type === "VERKOOP" && (status === null || ["LEAD", "GESPREK_GEPLAND", "OFFERTE_VERSTUURD"].includes(status));
+}
+
 export const STATUS_LABELS: Record<string, string> = {
   LEAD: "Lead",
   GESPREK_GEPLAND: "Gesprek gepland",
   OFFERTE_VERSTUURD: "Offerte verstuurd",
+  MONDELING_AKKOORD: "Mondeling akkoord – wacht op klant",
   OTD_VERSTUURD: "OTD verstuurd",
   OTD_ONDERTEKEND: "Opdracht getekend",
   ACTIEF: "Actief",
@@ -71,6 +86,7 @@ export const STATUS_COLORS: Record<string, string> = {
   LEAD: "bg-gray-100 text-gray-600",
   GESPREK_GEPLAND: "bg-yellow-100 text-yellow-700",
   OFFERTE_VERSTUURD: "bg-orange-100 text-orange-700",
+  MONDELING_AKKOORD: "bg-amber-100 text-amber-900",
   OTD_VERSTUURD: "bg-blue-100 text-blue-700",
   OTD_ONDERTEKEND: "bg-blue-200 text-blue-800",
   ACTIEF: "bg-indigo-100 text-indigo-700",
@@ -93,6 +109,7 @@ export const OTD_STATUSES = [
 export const ACTIVE_STATUSES = [
   "GESPREK_GEPLAND",
   "OFFERTE_VERSTUURD",
+  "MONDELING_AKKOORD",
   "OTD_VERSTUURD",
   "OTD_ONDERTEKEND",
   "ACTIEF",
@@ -122,6 +139,8 @@ export const PIPELINE_STAGES_VERKOOP: string[] = [
   "LEAD",
   "GESPREK_GEPLAND",
   "OFFERTE_VERSTUURD",
+  "MONDELING_AKKOORD",
+  "OTD_VERSTUURD",
   "OTD_ONDERTEKEND",
   "ACTIEF",
   "KOOPAKTE",

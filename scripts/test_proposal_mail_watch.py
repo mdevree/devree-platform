@@ -226,6 +226,115 @@ class WatchTests(unittest.TestCase):
         with patch.object(w,"MAX_MESSAGE",1):
             self.assertFalse(self.scan())
 
+    def waiting(self, **overrides):
+        item = dict(projectId="test-project",verbalAgreementAt=self.item["createdAt"],
+                    emails=[CUSTOMER],uniqueEmails=[CUSTOMER],
+                    tokenHashes=[],address=self.item["address"])
+        return {**item,**overrides}
+
+    def replies(self, waiting=None, offers=None):
+        data = {"items": offers or [], "waiting": waiting or [self.waiting()]}
+        return w.scan(data,[self.root],NOW)["waitingSignals"]
+
+    def test_waiting_separate_even_without_a_proposal(self):
+        positive = "Wij willen graag starten met de verkoop."
+        self.put(mail(positive))
+        expected = [{"projectId":"test-project","receivedAt":"2026-12-12T04:00:00Z","kind":"reply"}]
+        self.assertEqual(self.replies(),expected)
+        self.put(mail("De documenten staan in de bijlage.",subject="Re: Teststraat 12 B"))
+        self.assertEqual(self.replies([self.waiting(uniqueEmails=[])]),expected)
+        self.put(mail("Graag starten op 14 januari 2027.",subject="Re: Teststraat 12 B"))
+        self.assertEqual(self.replies([self.waiting(uniqueEmails=[])]),expected)
+        self.put(mail("Wanneer kunnen we de fotograaf inplannen?",subject="Vervolg\t"))
+        self.assertFalse(self.replies([self.waiting(uniqueEmails=[])]))
+        self.put(mail("Teststraat 12b\nWanneer komt de fotograaf?",subject="Vervolg"))
+        self.assertEqual(self.replies([self.waiting(uniqueEmails=[])]),expected)
+        self.put(mail(positive,subject="Vervolg"))
+        self.assertFalse(self.replies([self.waiting(uniqueEmails=[])]))
+        self.assertFalse(self.replies([self.waiting(),self.waiting(projectId="another")]))
+        self.assertFalse(self.replies(offers=[self.item]))
+        self.assertEqual(self.replies(),expected)
+
+    def test_waiting_date_and_latest_only(self):
+        self.put(mail("Graag starten."))
+        for dt in (SENT,SENT+timedelta(seconds=1)):
+            self.assertFalse(self.replies([self.waiting(verbalAgreementAt=dt.isoformat())]))
+        newer=SENT+timedelta(hours=1)
+        self.put(mail("We willen starten.", date=newer),path="cur/extra:2,S",at=newer)
+        self.assertEqual(self.replies(),[{"projectId":"test-project","kind":"reply",
+                           "receivedAt":"2026-12-12T05:00:00Z"}])
+        with self.assertRaises((ValueError,TypeError,AttributeError)):
+            self.replies([self.waiting(verbalAgreementAt=None)])
+        m=mail("Wij willen starten.")
+        m["Received"]="by mx.example.invalid; "+format_datetime(NOW-timedelta(days=2))
+        self.put(m)
+        (self.root/"cur/extra:2,S").unlink()
+        self.assertFalse(self.replies())
+
+    def test_waiting_bare_text_needs_explicit_intent(self):
+        for text in ("Wij willen nu graag starten.", "We kunnen beginnen!",
+                     "Jullie mogen starten met de verkoop.", "Wat zijn de volgende stappen?",
+                     "We zijn klaar voor de verkoop.", "Wij willen voorlopig niet verkopen."):
+            with self.subTest(text=text):
+                self.put(mail(text,subject="Vervolg"))
+                self.assertEqual(self.replies()[0]["kind"],"reply")
+        for text in ("OK", "Bedankt voor de reactie!", "Bel me morgen.", "Ja, akkoord!",
+                     "Beste makelaar, bedankt!", "We gaan starten met een cursus.",
+                     "Zie de bijlage.", "Dank!\n> Wij willen nu starten.",
+                     "Mijn aankoopmakelaar zegt dat ik kan starten.",
+                     "We willen graag starten met de verkoop van Laan 13.",
+                     "We willen starten.\n> "+LINK, "We willen starten.\n> https://test.invalid/voorstel/a"):
+            with self.subTest(text=text):
+                self.put(mail(text,subject="Vervolg"))
+                self.assertFalse(self.replies())
+
+    def test_waiting_excludes_misdirected_auto_and_forwarded_email(self):
+        start="We willen starten met de verkoop."
+        for m in (mail(start,subject="FW: "+SUBJECT),mail(start,subject="Automatisch antwoord: "+SUBJECT),
+                  mail(start,subject="Re: Verkoop Teststraat 12C"),
+                  mail(start,subject="Re: Verkoop Tweedeweg 8"),
+                  mail(start,subject="Re: Bezichtiging Teststraat 12 B"),
+                  mail(start+" Dit is een vergissing."), mail("Verkeerd adres. "+start),
+                  mail("Ik ben afwezig. "+start), mail("> "+start),
+                  mail("<blockquote>"+start+"</blockquote>",html=True),
+                  mail("Dank!\nVan: ander\n"+start), mail("Bedankt voor uw bericht.")):
+            self.put(m)
+            self.assertFalse(self.replies())
+        m=mail(start)
+        m["Auto-Submitted"]="auto-replied"
+        self.put(m)
+        self.assertFalse(self.replies())
+
+    def test_waiting_link_context_and_sender_verification(self):
+        items=[self.waiting(tokenHashes=["a"*64,self.item["tokenHash"]],uniqueEmails=[])]
+        quote="\n> "+LINK
+        start="Wij zijn akkoord met de opdracht."
+        other="other@example.invalid"
+        self.put(mail(start+quote,subject="Re: vervolg"))
+        self.assertEqual(self.replies(items)[0]["kind"],"reply")
+        self.put(mail(start+quote,sender=other))
+        self.assertEqual(self.replies(items)[0]["kind"],"verify_sender")
+        for m in (mail(start+quote,sender=other,subject="Re: vervolg"),
+                  mail(start+quote,sender=other,subject=SUBJECT[4:]),
+                  mail(start+quote,sender="info@devreemakelaardij.nl"),
+                  mail(start+quote,subject="Re: Teststraat 12C"),
+                  mail(start+quote.replace(TOKEN,"A"*43)),
+                  mail(start,sender=other),mail(start+quote+quote.replace(TOKEN,"A"*43))):
+            self.put(m)
+            self.assertFalse(self.replies(items))
+
+    def test_waiting_and_offers_independent(self):
+        self.put(mail())
+        other="other@example.invalid"
+        self.put(mail("Wij willen starten met de verkoop.",subject="Re: Markt 8",sender=other),
+                 path="cur/start:2,S")
+        data={"items":[self.item],"waiting":[self.waiting(address="Markt 8",emails=[other])]}
+        out=w.scan(data,[self.root],NOW)
+        self.assertEqual([x["kind"] for x in out["signals"]],["other_broker"])
+        self.assertEqual([x["kind"] for x in out["waitingSignals"]],["reply"])
+        self.assertNotIn(CUSTOMER,json.dumps(out))
+        self.assertNotIn(other,json.dumps(out))
+
     def test_fail_closed(self):
         self.put(mail())
         with patch.object(w,"MAX_FILES",0):

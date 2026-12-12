@@ -3,7 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProposalWatch, ProposalWatchItem } from "@/lib/proposalWatch";
-import { Offerteoverzicht } from "./Offertecontrole";
+import { Offerteoverzicht, VerwachteOpdrachten } from "./Offertecontrole";
 
 const now = "2026-07-14T11:00:00Z";
 const mailSignal = { kind: "other_broker", receivedAt: now } as const;
@@ -117,4 +117,16 @@ test("bewijs onderscheidt mutatiedag, bron en ontvangst zonder actieve inhoud", 
   });
   assert.match(html, /Prijswijziging · Appartement · &lt;test&gt;/);
   assert.match(html, /Object 123 · mutatiedatum onbekend · bron .*10:30 · ontvangen .*13:00/);
+});
+
+test("verwachte opdracht blijft apart, met bronwaarschuwing en dossierlink", () => {
+  const html = renderToStaticMarkup(createElement(VerwachteOpdrachten, { data: {
+    checkedAt: now, fresh: true, sourceAt: now, count: 1,
+    items: [{ projectId: "p", address: "Test 3", verbalAgreementAt: now, warnings: [], signals: [] }]
+  }}));
+  assert.match(html, /Verwachte verkoopopdrachten \(1\)/);
+  assert.match(html, /Geen automatische offerteherinnering/);
+  assert.match(html, /E-mailcontrole onvolledig/);
+  assert.match(html, /projecten\/p\?tab=dossier/);
+  assert.doesNotMatch(html, /Offerte aangemaakt/);
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExpectedSales } from "@/lib/expectedSales";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowPathIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
@@ -152,11 +153,58 @@ export function Offerteoverzicht({ data }: { data: ProposalWatch }) {
   );
 }
 
+type Overview = ProposalWatch & { expected?: ExpectedSales | null };
+
+export function VerwachteOpdrachten({ data }: { data: ExpectedSales }) {
+  const recent = data.mailCheckedAt && Date.parse(data.checkedAt) - Date.parse(data.mailCheckedAt) <= 7200000;
+  if (!data.items.length) return null;
+  return (
+    <section aria-label="Verwachte verkoopopdrachten" className="mb-5 rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm text-gray-700">
+      <h2 className="font-semibold text-teal-900">Verwachte verkoopopdrachten ({data.count})</h2>
+      <p className="mt-1 text-xs">Mondeling akkoord – wacht op klant. Geen automatische offerteherinnering. Beoordeel elk signaal voor de verkoop start.</p>
+      <ul className="my-2 divide-y divide-gray-100">
+        {data.items.map(item => (
+          <li key={item.projectId} className="py-2">
+            <Link href={"/projecten/" + item.projectId + "?tab=dossier"} className="font-semibold text-primary hover:underline">{item.address}</Link>
+            <span className="ml-2 text-xs">Vastgelegd op {date(item.verbalAgreementAt, true)}</span>
+            {item.warnings.map(text => <p key={text} className="mt-1 text-amber-900">{text}</p>)}
+            {item.signals.length ? (
+              <ul className="mt-1 space-y-1">
+                {item.signals.map((s, i) => <li key={i} className="rounded bg-amber-50 px-2 py-1 text-amber-950">
+                  {date(s.at, s.kind !== "market")} · {s.summary}
+                  {s.evidence?.map((row, j) => <p key={j} className="text-xs">{row.label}</p>)}
+                </li>)}
+              </ul>
+            ) : <p className="mt-1">Geen nieuw signaal in de gecontroleerde bronnen.</p>}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-gray-600">
+        <span className={recent ? "" : "text-amber-900"}>{recent ? "E-mail gecontroleerd" : "E-mailcontrole onvolledig of verouderd"} · {date(data.mailCheckedAt ?? null, true)}</span>
+        {" · "}<span className={data.fresh ? "" : "text-amber-900"}>{data.fresh ? "Marktgegevens" : "Marktgegevens niet actueel"} · {date(data.sourceAt)}</span>
+      </p>
+    </section>
+  );
+}
+
 export default function Offertecontrole() {
-  const [data, setData] = useState<ProposalWatch | null>(null);
+  const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [unauthorized, setUnauthorized] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => {
+      setLoading(true);
+      setAttempt(n => n + 1);
+    };
+    window.addEventListener("project-stage-change", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("project-stage-change", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -170,7 +218,7 @@ export default function Offertecontrole() {
           if (!controller.signal.aborted) setUnauthorized(response.status === 401);
           throw new Error();
         }
-        const result: ProposalWatch = await response.json();
+        const result: Overview = await response.json();
         if (
           typeof result.fresh !== "boolean" ||
           !Number.isFinite(Date.parse(result.checkedAt)) ||
@@ -200,6 +248,7 @@ export default function Offertecontrole() {
   }, [attempt]);
 
   return (
+    <>
     <section
       aria-label="Controle verkoopoffertes"
       aria-busy={loading}
@@ -230,5 +279,9 @@ export default function Offertecontrole() {
         {loading || data ? "Verversen" : "Opnieuw"}
       </button>
     </section>
+    {data && (data.expected
+      ? <VerwachteOpdrachten data={data.expected} />
+      : <p role="status" className="mb-5 text-sm text-amber-900">Verwachte opdrachten konden niet worden gecontroleerd.</p>)}
+    </>
   );
 }

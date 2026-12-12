@@ -184,8 +184,8 @@ export async function POST(
 
   if (!result.count) return false;
   await registerQuestion(tx,proposal,remarks);
-  await tx.project.update({
-    where: { id: proposal.projectId, cancelledAt: null },
+  await tx.project.updateMany({
+    where: { id: proposal.projectId, cancelledAt: null, OR: [{ projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } }] },
     data: { projectStatus: "OFFERTE_VERSTUURD" },
   });
 

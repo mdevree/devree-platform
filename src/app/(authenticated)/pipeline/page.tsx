@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   MagnifyingGlassIcon,
@@ -20,6 +20,7 @@ import {
   PIPELINE_STAGES_AANKOOP,
   PIPELINE_STAGES_TAXATIE,
   getStatusLabel,
+  canRecordVerbalAgreement,
 } from "@/lib/projectTypes";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -79,7 +80,7 @@ function ProjectCard({
           </p>
         )}
       </button>
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
         <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium border ${statusColor}`}>
           {getStatusLabel(project.projectStatus || "", project.type)}
         </span>
@@ -97,6 +98,8 @@ export default function PipelinePage() {
   const router = useRouter();
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const latestRequest = useRef(0);
   const [search, setSearch] = useState("");
   const [activeType, setActiveType] = useState<ActiveType>("VERKOOP");
   const [selectedProject, setSelectedProject] = useState<PipelineProject | null>(null);
@@ -112,26 +115,28 @@ export default function PipelinePage() {
   const [statusMessage, setStatusMessage] = useState("");
 
   const fetchProjects = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setLoadError(false);
     setLoading(true);
     try {
       const params = new URLSearchParams({ type: activeType });
       if (search.trim()) params.set("search", search.trim());
       const res = await fetch(`/api/projecten/pipeline?${params}`);
+      if (!res.ok) throw new Error();
       const data = await res.json();
-      setProjects(data.projects || []);
+      if (request !== latestRequest.current) return;
+      if (!Array.isArray(data.projects)) throw new Error();
+      setProjects(data.projects);
     } catch {
-      console.error("Fout bij ophalen pipeline");
+      if (request !== latestRequest.current) return;
+      setLoadError(true);
     }
     setLoading(false);
   }, [activeType, search]);
 
   useEffect(() => {
-    // Data-fetch synchroniseert met de externe API en reset de selectie bij
-    // een nieuwe filtercombinatie; setState is hier bewust.
-    /* eslint-disable react-hooks/set-state-in-effect */
     fetchProjects();
     setSelectedProject(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
   }, [fetchProjects]);
 
   const stages = STAGES[activeType];
@@ -154,17 +159,16 @@ export default function PipelinePage() {
       const res = await fetch(`/api/projecten/${project.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectStatus: newStatus }),
+        body: JSON.stringify({ projectStatus: newStatus, updatedAt: project.updatedAt }),
       });
       const data = await res.json();
-      if (data.success || data.project) {
+      if (res.ok && data.project?.projectStatus === newStatus && data.project.updatedAt) {
         setStatusMessage("Status bijgewerkt");
-        const updated = { ...project, projectStatus: newStatus };
+        const updated = { ...project, projectStatus: newStatus, updatedAt: data.project.updatedAt };
         setProjects((prev) => prev.map((p) => (p.id === project.id ? updated : p)));
-        setSelectedProject(updated);
-        setTimeout(() => setStatusMessage(""), 2000);
+        setSelectedProject((current) => current?.id === project.id ? updated : current);
       } else {
-        setStatusMessage("Fout bij bijwerken");
+        setStatusMessage(data.error || "Statuswijziging niet bevestigd. Vernieuw de pipeline.");
       }
     } catch {
       setStatusMessage("Netwerkfout");
@@ -204,16 +208,29 @@ export default function PipelinePage() {
   }
 
   const totalByStage = stages.reduce((sum, s) => sum + (byStage[s]?.length || 0), 0);
+  const expected = byStage.MONDELING_AKKOORD?.length || 0;
+
+  function openProject(project: PipelineProject) {
+    setStatusMessage("");
+    setSelectedProject(project);
+  }
 
   return (
     <div>
       {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Pipeline</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {totalByStage} actieve projecten
-          </p>
+          {!loading && !loadError && (
+            <p className="mt-1 text-sm text-gray-600">
+              {totalByStage} actieve projecten
+              {activeType === "VERKOOP" && (
+                <span className="font-medium text-amber-900">
+                  {" "}· waarvan {expected} verwachte {expected === 1 ? "opdracht" : "opdrachten"} (nog niet getekend)
+                </span>
+              )}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -266,6 +283,8 @@ export default function PipelinePage() {
       {/* Kanban */}
       {loading ? (
         <div className="py-12 text-center text-sm text-gray-400">Pipeline laden...</div>
+      ) : loadError ? (
+        <p role="alert" className="py-12 text-center">Pipeline ophalen is niet gelukt. Kies Vernieuwen.</p>
       ) : (
         <div className="overflow-x-auto pb-4">
           <div className="flex gap-3" style={{ minWidth: `${stages.length * 220}px` }}>
@@ -284,7 +303,7 @@ export default function PipelinePage() {
               return (
                 <div key={stage} className={`w-52 flex-shrink-0 rounded-xl border p-3 ${bgClass}`}>
                   <div className="mb-3 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-gray-700 truncate">
+                    <h3 className="text-xs font-semibold text-gray-700">
                       {getStatusLabel(stage, activeType)}
                     </h3>
                     <span className="ml-1 inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-white text-xs font-medium text-gray-600 shadow-sm">
@@ -299,7 +318,7 @@ export default function PipelinePage() {
                       <ProjectCard
                         key={project.id}
                         project={project}
-                        onOpenPanel={setSelectedProject}
+                        onOpenPanel={openProject}
                       />
                     ))}
                   </div>
@@ -321,7 +340,7 @@ export default function PipelinePage() {
                     <ProjectCard
                       key={project.id}
                       project={project}
-                      onOpenPanel={setSelectedProject}
+                      onOpenPanel={openProject}
                     />
                   ))}
                 </div>
@@ -389,6 +408,11 @@ export default function PipelinePage() {
               {/* Status wijzigen */}
               <div>
                 <p className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">Status wijzigen</p>
+                {activeType === "VERKOOP" && (
+                  <p className="mb-2 text-xs text-amber-900">
+                    Mondeling akkoord telt als verwachte opdracht. Kies Pre-verkoop pas na ondertekening.
+                  </p>
+                )}
                 <div className="space-y-1.5">
                   {stages.map((stage) => {
                     const isActive = selectedProject.projectStatus === stage;
@@ -396,7 +420,8 @@ export default function PipelinePage() {
                       <button
                         key={stage}
                         onClick={() => !isActive && handleUpdateStatus(selectedProject, stage)}
-                        disabled={statusUpdating || isActive}
+                        disabled={statusUpdating || isActive || (stage === "MONDELING_AKKOORD" &&
+                          !canRecordVerbalAgreement(selectedProject.type, selectedProject.projectStatus))}
                         className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                           isActive
                             ? "bg-primary text-white"
@@ -404,6 +429,7 @@ export default function PipelinePage() {
                         }`}
                       >
                         {getStatusLabel(stage, activeType)}
+                        {activeType === "VERKOOP" && stage === "OTD_ONDERTEKEND" && " · Opdracht getekend"}
                         {isActive && (
                           <span className="ml-2 h-2 w-2 rounded-full bg-white/70" />
                         )}
@@ -411,7 +437,7 @@ export default function PipelinePage() {
                     );
                   })}
                   {statusMessage && (
-                    <p className={`text-xs ${statusMessage.includes("Fout") || statusMessage.includes("fout") ? "text-red-600" : "text-green-600"}`}>
+                    <p role="status" className={`text-xs ${statusMessage === "Status bijgewerkt" ? "text-green-600" : "text-red-600"}`}>
                       {statusMessage}
                     </p>
                   )}

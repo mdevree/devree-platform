@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Offertecontrole from "@/components/projects/Offertecontrole";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -76,6 +76,7 @@ const typeTabs = [
 const statusTabs = [
   { key: "", label: "Alle" },
   { key: "lead", label: "Lead", statusGroup: "lead" },
+  { key: "verwacht", label: "Verwacht", statusGroup: "expected" },
   { key: "actief", label: "Actief", statusGroup: "active" },
   { key: "afgerond", label: "Afgerond/Geannuleerd", statusGroup: "terminal" },
 ];
@@ -117,6 +118,8 @@ export default function ProjectenPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const latestRequest = useRef(0);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("actief");
@@ -130,6 +133,7 @@ export default function ProjectenPage() {
   // Nieuw project modal
   const [showNew, setShowNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [showWoningSection, setShowWoningSection] = useState(false);
   const [showCommercieelSection, setShowCommercieelSection] = useState(false);
   const [newProject, setNewProject] = useState({
@@ -182,6 +186,8 @@ export default function ProjectenPage() {
   }, [defaults]);
 
   const fetchProjects = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setLoadError(false);
     setLoading(true);
     const params = new URLSearchParams();
     params.set("page", page.toString());
@@ -196,8 +202,11 @@ export default function ProjectenPage() {
 
     try {
       const response = await fetch(`/api/projecten?${params}`);
+      if (!response.ok) throw new Error();
       const data = await response.json();
-      const loaded: Project[] = data.projects || [];
+      if (request !== latestRequest.current) return;
+      if (!Array.isArray(data.projects)) throw new Error();
+      const loaded: Project[] = data.projects;
       setProjects(loaded);
       setPagination(data.pagination || null);
 
@@ -221,18 +230,19 @@ export default function ProjectenPage() {
         });
       });
     } catch {
-      console.error("Fout bij ophalen projecten");
+      if (request !== latestRequest.current) return;
+      setLoadError(true);
+      setPagination(null);
     }
     setLoading(false);
   }, [page, search, typeFilter, statusFilter]);
 
   useEffect(() => {
-    // Data-fetch synchroniseert met de externe API; setLoading hierin is bewust.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchProjects();
   }, [fetchProjects]);
 
   function resetNewProject() {
+    setSaveError("");
     setNewProject({
       name: "",
       description: "",
@@ -265,6 +275,7 @@ export default function ProjectenPage() {
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
+    setSaveError("");
 
     try {
       const payload = {
@@ -290,15 +301,22 @@ export default function ProjectenPage() {
       if (response.ok) {
         setShowNew(false);
         resetNewProject();
+        window.dispatchEvent(new Event("project-stage-change"));
         fetchProjects();
+      } else {
+        const data = await response.json();
+        setSaveError(data.error || "Project aanmaken is niet gelukt.");
       }
     } catch {
-      console.error("Fout bij aanmaken project");
+      setSaveError("Opslaan kon niet worden bevestigd. Controleer het projectoverzicht.");
     }
     setSaving(false);
   }
 
   const availableStatuses = STATUS_FLOW[newProject.type] || STATUS_FLOW.VERKOOP;
+  const visibleTabs = statusTabs.filter((tab) =>
+    tab.statusGroup !== "expected" || !typeFilter || typeFilter === "VERKOOP"
+  );
 
   return (
     <div>
@@ -322,12 +340,13 @@ export default function ProjectenPage() {
       <Offertecontrole />
 
       {/* Type tabs */}
-      <div className="mb-3 flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
+      <div className="mb-3 flex flex-wrap items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
         {typeTabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => {
               setTypeFilter(tab.key);
+              if (statusFilter === "verwacht" && tab.key && tab.key !== "VERKOOP") setStatusFilter("actief");
               setPage(1);
             }}
             className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
@@ -349,8 +368,8 @@ export default function ProjectenPage() {
       </div>
 
       {/* Status tabs */}
-      <div className="mb-4 flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
-        {statusTabs.map((tab) => (
+      <div className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
+        {visibleTabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => {
@@ -388,6 +407,10 @@ export default function ProjectenPage() {
       {/* Project kaarten grid */}
       {loading ? (
         <div className="py-12 text-center text-gray-500">Laden...</div>
+      ) : loadError ? (
+        <p role="alert" className="py-12 text-center">
+          Projecten ophalen is niet gelukt. <button className="text-primary underline" onClick={fetchProjects}>Opnieuw proberen</button>
+        </p>
       ) : projects.length === 0 ? (
         <div className="py-12 text-center">
           <FolderIcon className="mx-auto h-12 w-12 text-gray-300" />
@@ -441,7 +464,7 @@ export default function ProjectenPage() {
                         </p>
                       )}
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
+                    <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-1 text-right">
                       {/* Type badge */}
                       <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${PROJECT_TYPE_COLORS[effectiveType] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
                         {PROJECT_TYPE_LABELS[effectiveType] || effectiveType}
@@ -630,6 +653,9 @@ export default function ProjectenPage() {
                       <option key={s} value={s}>{STATUS_LABELS[s] || s}</option>
                     ))}
                   </select>
+                  {newProject.projectStatus === "MONDELING_AKKOORD" && (
+                    <p className="mt-1 text-xs text-amber-900">Telt als verwachte verkoopopdracht. De opdracht is nog niet getekend.</p>
+                  )}
                 </div>
 
                 {/* Verkoopstart — alleen bij VERKOOP */}
@@ -893,6 +919,7 @@ export default function ProjectenPage() {
               </div>
 
               <div className="flex justify-end gap-3 border-t border-gray-100 px-6 py-4">
+                {saveError && <p role="alert" className="mr-auto text-sm text-red-700">{saveError}</p>}
                 <button
                   type="button"
                   onClick={() => { setShowNew(false); resetNewProject(); }}

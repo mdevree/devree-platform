@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 export type Db = Prisma.TransactionClient;
 type Domain =
+  | "project"
   | "verslag"
   | "taak"
   | "concept"
@@ -9,6 +10,7 @@ type Domain =
   | "instelling"
   | "meting";
 const fields: Record<Domain, string[]> = {
+  project: ["projectStatus", "verbalAgreementAt"],
   verslag: [
     "invoer",
     "versie",

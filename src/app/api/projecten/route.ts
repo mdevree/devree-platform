@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { logChange } from "@/lib/office/audit";
 import { auth } from "@/lib/auth";
+import { saveProjectFields, stageError } from "@/lib/verbalAgreement";
 import { isAuthorized } from "@/lib/apiAuth";
 import { ACTIVE_STATUSES, TERMINAL_STATUSES } from "@/lib/projectTypes";
 
@@ -14,7 +16,7 @@ function nonEmptyString(value: unknown) {
  * Query params:
  * - type: VERKOOP | AANKOOP | TAXATIE
  * - status: exacte ProjectStatus enum waarde
- * - statusGroup: lead | active | terminal
+ * - statusGroup: lead | expected | active | terminal
  * - search: zoekterm
  * - page, limit: paginatie
  */
@@ -40,6 +42,10 @@ export async function GET(request: NextRequest) {
 
   if (statusGroup === "lead") {
     where.projectStatus = "LEAD";
+  } else if (statusGroup === "expected") {
+    where.projectStatus = "MONDELING_AKKOORD";
+    where.cancelledAt = null;
+    if (!type) where.type = "VERKOOP";
   } else if (statusGroup === "active") {
     where.projectStatus = { in: ACTIVE_STATUSES };
   } else if (statusGroup === "terminal") {
@@ -50,6 +56,9 @@ export async function GET(request: NextRequest) {
       where.projectStatus = status;
     } else {
       where.status = status;
+      if (status === "lead") where.AND = [{ OR: [
+        { projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } },
+      ] }];
     }
   }
 
@@ -110,53 +119,63 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const project = await prisma.project.create({
-    data: {
-      name: data.name,
-      description: data.description || null,
-      // Nieuw type-systeem
-      type: data.type || "VERKOOP",
-      projectStatus: data.projectStatus || "LEAD",
-      // Legacy status (backward-compat voor bestaande code)
-      status: data.status || "lead",
-      // Verkoopstart
-      verkoopstart: data.verkoopstart || null,
-      startdatum: data.startdatum ? new Date(data.startdatum) : null,
-      startReden: data.startReden || null,
-      // Legacy velden
-      address: data.address || null,
-      notionPageId: data.notionPageId || null,
-      mauticContactId: data.mauticContactId || null,
-      realworksId: data.realworksId || null,
-      contactName: data.contactName || null,
-      contactPhone: data.contactPhone || null,
-      contactEmail: data.contactEmail || null,
-      // Woning
-      woningAdres: data.woningAdres || null,
-      woningPostcode: data.woningPostcode || null,
-      woningPlaats: data.woningPlaats || null,
-      kadGemeente: data.kadGemeente || null,
-      kadSectie: data.kadSectie || null,
-      kadNummer: data.kadNummer || null,
-      kadGrootte: data.kadGrootte || null,
-      woningOppervlakte: data.woningOppervlakte || null,
-      // Commercieel
-      vraagprijs: data.vraagprijs ? parseInt(data.vraagprijs) : null,
-      courtagePercentage: data.courtagePercentage ? parseFloat(data.courtagePercentage) : null,
-      aanvaarding: data.aanvaarding || null,
-      verkoopmethode: data.verkoopmethode || null,
-      bijzondereAfspraken: data.bijzondereAfspraken || null,
-      // Kosten
-      kostenPubliciteit: data.kostenPubliciteit ?? null,
-      kostenEnergielabel: data.kostenEnergielabel ?? null,
-      kostenJuridisch: data.kostenJuridisch ?? null,
-      kostenBouwkundig: data.kostenBouwkundig ?? null,
-      kostenIntrekking: data.kostenIntrekking ?? null,
-      kostenBedenktijd: data.kostenBedenktijd ?? null,
-    },
-    include: {
-      _count: { select: { tasks: true, calls: true } },
-    },
+  const waiting = data.projectStatus === "MONDELING_AKKOORD";
+  if (waiting && (data.type || "VERKOOP") !== "VERKOOP") {
+    return NextResponse.json({ error: "Mondeling akkoord kan alleen bij verkoop." }, { status: 400 });
+  }
+  const project = await prisma.$transaction(async tx => {
+    const created = await tx.project.create({
+      data: {
+        name: data.name,
+        description: data.description || null,
+        // Nieuw type-systeem
+        type: data.type || "VERKOOP",
+        projectStatus: data.projectStatus || "LEAD",
+        verbalAgreementAt: waiting ? new Date() : null,
+        // Legacy status (backward-compat voor bestaande code)
+        status: data.status || "lead",
+        // Verkoopstart
+        verkoopstart: data.verkoopstart || null,
+        startdatum: data.startdatum ? new Date(data.startdatum) : null,
+        startReden: data.startReden || null,
+        // Legacy velden
+        address: data.address || null,
+        notionPageId: data.notionPageId || null,
+        mauticContactId: data.mauticContactId || null,
+        realworksId: data.realworksId || null,
+        contactName: data.contactName || null,
+        contactPhone: data.contactPhone || null,
+        contactEmail: data.contactEmail || null,
+        // Woning
+        woningAdres: data.woningAdres || null,
+        woningPostcode: data.woningPostcode || null,
+        woningPlaats: data.woningPlaats || null,
+        kadGemeente: data.kadGemeente || null,
+        kadSectie: data.kadSectie || null,
+        kadNummer: data.kadNummer || null,
+        kadGrootte: data.kadGrootte || null,
+        woningOppervlakte: data.woningOppervlakte || null,
+        // Commercieel
+        vraagprijs: data.vraagprijs ? parseInt(data.vraagprijs) : null,
+        courtagePercentage: data.courtagePercentage ? parseFloat(data.courtagePercentage) : null,
+        aanvaarding: data.aanvaarding || null,
+        verkoopmethode: data.verkoopmethode || null,
+        bijzondereAfspraken: data.bijzondereAfspraken || null,
+        // Kosten
+        kostenPubliciteit: data.kostenPubliciteit ?? null,
+        kostenEnergielabel: data.kostenEnergielabel ?? null,
+        kostenJuridisch: data.kostenJuridisch ?? null,
+        kostenBouwkundig: data.kostenBouwkundig ?? null,
+        kostenIntrekking: data.kostenIntrekking ?? null,
+        kostenBedenktijd: data.kostenBedenktijd ?? null,
+      },
+      include: {
+        _count: { select: { tasks: true, calls: true } },
+      },
+    });
+    if (waiting) await logChange(tx, "project", created.id, session.user?.id ?? "kantoor",
+      "Mondeling akkoord geregistreerd", null, created);
+    return created;
   });
 
   return NextResponse.json({ success: true, project }, { status: 201 });
@@ -236,26 +255,16 @@ export async function PATCH(request: NextRequest) {
   if (data.aankoopKostenNietDoorzetten !== undefined) updateData.aankoopKostenNietDoorzetten = data.aankoopKostenNietDoorzetten !== "" && data.aankoopKostenNietDoorzetten != null ? parseInt(data.aankoopKostenNietDoorzetten) : null;
   if (data.aankoopWerkgebied !== undefined) updateData.aankoopWerkgebied = nonEmptyString(data.aankoopWerkgebied);
 
-  // Bij een typewissel mag een openstaande voorstellink nooit van formulier
-  // wisselen; kantoor maakt daarna bewust een nieuwe link aan.
-  if (updateData.type !== undefined) {
-    const current = await prisma.project.findUnique({ where: { id: data.id }, select: { type: true } });
-    if (current && current.type !== updateData.type) {
-      await prisma.projectProposal.updateMany({
-        where: { projectId: data.id, status: "OPEN" },
-        data: { status: "REVOKED", errorMessage: "Projecttype gewijzigd" },
-      });
-    }
+  let project;
+  try {
+    const actor = session.user?.id ?? null;
+    project = await prisma.$transaction(tx =>
+      saveProjectFields(tx, data.id, updateData, data.updatedAt, actor));
+  } catch (error) {
+    const message = stageError(error);
+    if (message) return NextResponse.json({ error: message }, { status: 409 });
+    throw error;
   }
-
-  const project = await prisma.project.update({
-    where: { id: data.id, ...((data.projectStatus !== undefined || data.status !== undefined) ? { cancelledAt: null } : {}) },
-    data: updateData,
-    include: {
-      _count: { select: { tasks: true, calls: true } },
-      contacts: true,
-    },
-  });
 
   // Backward-compat: als mauticContactId meegegeven, ook upserten in project_contacts
   if (data.mauticContactId) {

@@ -1,7 +1,8 @@
 import { calculatePromotion, RATES } from "@/lib/promotion";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { isAuthorized } from "@/lib/apiAuth";
+import { saveProjectFields, stageError } from "@/lib/verbalAgreement";
+import { apiActor, isAuthorized } from "@/lib/apiAuth";
 
 function nonEmptyString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -135,22 +136,16 @@ export async function PATCH(
   if (data.aankoopWerkgebied !== undefined) updateData.aankoopWerkgebied = nonEmptyString(data.aankoopWerkgebied);
   if (data.hypotheekAdviseurId !== undefined) updateData.hypotheekAdviseurId = data.hypotheekAdviseurId || null;
 
-  // Bij een typewissel mag een openstaande voorstellink nooit van formulier
-  // wisselen; kantoor maakt daarna bewust een nieuwe link aan.
-  if (updateData.type !== undefined) {
-    const current = await prisma.project.findUnique({ where: { id }, select: { type: true } });
-    if (current && current.type !== updateData.type) {
-      await prisma.projectProposal.updateMany({
-        where: { projectId: id, status: "OPEN" },
-        data: { status: "REVOKED", errorMessage: "Projecttype gewijzigd" },
-      });
-    }
+  let project;
+  try {
+    const actor = await apiActor(request);
+    project = await prisma.$transaction(tx =>
+      saveProjectFields(tx, id, updateData, data.updatedAt, actor));
+  } catch (error) {
+    const message = stageError(error);
+    if (message) return NextResponse.json({ error: message }, { status: 409 });
+    throw error;
   }
-
-  const project = await prisma.project.update({
-    where: { id, ...((data.projectStatus !== undefined || data.status !== undefined) ? { cancelledAt: null } : {}) },
-    data: updateData,
-  });
 
   return NextResponse.json({ success: true, project });
 }

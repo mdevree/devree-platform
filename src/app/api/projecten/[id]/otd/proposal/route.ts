@@ -26,15 +26,16 @@ export async function POST(
   }
 
   const existing = await prisma.project.findUnique({ where: { id }, select: { type: true, projectStatus: true } });
-  if (existing?.projectStatus === "GEANNULEERD") return NextResponse.json({ error: "Dit project is geannuleerd." }, { status: 409 });
+  if (!existing) return NextResponse.json({ error: "Project niet gevonden" }, { status: 404 });
+  if (existing.projectStatus === "GEANNULEERD") return NextResponse.json({ error: "Dit project is geannuleerd." }, { status: 409 });
   if (existing?.type === "AANKOOP") {
     return NextResponse.json({ error: "Niet beschikbaar voor aankoopprojecten" }, { status: 400 });
   }
 
   const project = await prisma.project.update({
-    where: { id, cancelledAt: null },
+    where: { id, cancelledAt: null, projectStatus: existing.projectStatus },
     data: {
-      projectStatus: "OFFERTE_VERSTUURD",
+      projectStatus: existing.projectStatus === "MONDELING_AKKOORD" ? undefined : "OFFERTE_VERSTUURD",
       verkoopstart,
       startdatum: verkoopstart === "DIRECT" || !data.startdatum ? null : new Date(data.startdatum),
       startReden: verkoopstart === "DIRECT" ? null : cleanString(data.startReden),
@@ -45,7 +46,7 @@ export async function POST(
     success: true,
     project,
     proposal: {
-      status: "OFFERTE_VERSTUURD",
+      status: project.projectStatus,
       verkoopstart: project.verkoopstart,
       startdatum: project.startdatum,
       startReden: project.startReden,

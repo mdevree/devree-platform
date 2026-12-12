@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachMail } from "./proposalMail";
+import { attachMail, attachExpectedMail } from "./proposalMail";
 import type { ProposalWatch } from "./proposalWatch";
 
 const watch: ProposalWatch = {
@@ -28,4 +28,20 @@ test("Geen signaal bij foutieve tijd, oude link, ongeldige invoer of afwijkend t
   for(const entry of [null, {}, "niet leesbaar", {...snapshot, checkedAt:"2030-01-01"}]) {
     assert.equal(attachMail(watch,entry).mailCheckedAt, undefined);
   }
+});
+
+test("nieuwe wachtperiode neemt geen oude of ongecontroleerde e-mail over", () => {
+  const waiting = { ...watch, count: 1, items: [{ projectId: "p", address: "Test 3",
+    verbalAgreementAt: "2026-12-09T12:30:00Z", signals: [], warnings: [] }] };
+  const msg = { projectId: "p", kind: "reply", receivedAt: signal.receivedAt, body: "privé" };
+  const raw = { checkedAt: watch.checkedAt, waitingIds: ["p"], waitingSignals: [msg] };
+  const result = attachExpectedMail(waiting, raw);
+  assert.equal(result.items[0].signals[0].kind, "mail");
+  assert.doesNotMatch(JSON.stringify(result), /privé/);
+  for (const patch of [{ projectId: "anders" }, { kind: "accept" }, { receivedAt: "2026-12-09T12:30:00Z" },
+    { receivedAt: "2026-12-11T00:00:00Z" }]) {
+    assert.equal(attachExpectedMail(waiting, { ...raw, waitingSignals: [{ ...msg, ...patch }] }).items[0].signals.length, 0);
+  }
+  assert.equal(attachExpectedMail(waiting, { ...raw, waitingIds: [] }).mailCheckedAt, null);
+  assert.equal(attachExpectedMail(waiting, { ...raw, checkedAt: "2026-12-09T12:00:00Z" }).mailCheckedAt, null);
 });

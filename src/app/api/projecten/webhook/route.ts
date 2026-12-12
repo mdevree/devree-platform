@@ -21,11 +21,26 @@ export async function POST(request: NextRequest) {
     const payload = await request.json();
     const data = payload.body || payload;
 
+    if (data.projectStatus === "MONDELING_AKKOORD") {
+      return NextResponse.json({ error: "Leg mondeling akkoord vast in het dossier." }, { status: 409 });
+    }
     if (!data.name && !data.notionPageId) {
       return NextResponse.json(
         { error: "name of notionPageId is verplicht" },
         { status: 400 }
       );
+    }
+
+    if (data.notionPageId) {
+      const existing = await prisma.project.findUnique({
+        where: { notionPageId: data.notionPageId }, select: { id: true, projectStatus: true },
+      });
+      if (existing?.projectStatus === "MONDELING_AKKOORD") {
+        return NextResponse.json({ success: true, project: existing, skipped: "Wacht op klant" });
+      }
+      if (existing?.projectStatus === "GEANNULEERD") {
+        return NextResponse.json({ success: true, project: existing, skipped: "Project geannuleerd" });
+      }
     }
 
     const mauticContactId = data.mauticContactId ? parseInt(data.mauticContactId) : null;
@@ -93,14 +108,8 @@ export async function POST(request: NextRequest) {
 
     if (data.notionPageId) {
       // Upsert op basis van notionPageId (bestaande Notion sync flow)
-      const existing = await prisma.project.findUnique({
-        where: { notionPageId: data.notionPageId }, select: { id: true, projectStatus: true },
-      });
-      if (existing?.projectStatus === "GEANNULEERD") {
-        return NextResponse.json({ success: true, project: existing, skipped: "Project geannuleerd" });
-      }
       project = await prisma.project.upsert({
-        where: { notionPageId: data.notionPageId, cancelledAt: null },
+        where: { notionPageId: data.notionPageId, cancelledAt: null, OR: [{ projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } }] },
         update: projectData,
         create: {
           ...projectData,

@@ -198,7 +198,7 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
     }),
     prisma.projectProposal.findMany({
       where: {project:{cancelledAt:null},OR:[
-        {status:"OPEN",OR:[{expiresAt:null},{expiresAt:{gt:now}}]},
+        {status:"OPEN",project:{OR: [{ projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } }]},OR:[{expiresAt:null},{expiresAt:{gt:now}}]},
         {status:"ERROR"},
         {status:"ACCEPTED",project:{projectStatus:{notIn:["ACTIEF","AFGEROND","KOOPAKTE","OTD_ONDERTEKEND","GEPASSEERD","GEANNULEERD"]}}}
       ]},

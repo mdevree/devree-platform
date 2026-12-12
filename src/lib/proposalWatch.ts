@@ -422,7 +422,9 @@ export function proposalHolds(p: Project, signed: Set<string>) {
   return holds;
 }
 
-async function eventsFor(tx: Prisma.TransactionClient, projects: Project[]) {
+export { isOwn as ownBroker, key as marketAddressKey, mutationKey as mutationAddressKey };
+
+export async function eventsFor(tx: Prisma.TransactionClient, projects: Address[]) {
   const pcs = [
     ...new Set(
       projects

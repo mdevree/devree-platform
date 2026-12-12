@@ -379,7 +379,6 @@ export async function POST(
         where: { id: proposal.projectId },
         data: {
           ...(promotion ? { promotion } : { promotion: Prisma.DbNull, kostenPubliciteit: proposal.legacyPubliciteit ?? proposal.project.kostenPubliciteit }),
-          projectStatus: "OFFERTE_VERSTUURD",
           verkoopstart,
           startdatum,
           startReden,

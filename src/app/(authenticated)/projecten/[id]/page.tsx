@@ -50,6 +50,8 @@ import {
   PROJECT_TYPE_LABELS,
   PROJECT_TYPE_COLORS,
   STATUS_FLOW,
+  projectProgressStages,
+  canRecordVerbalAgreement,
   STATUS_LABELS,
   STATUS_COLORS,
   VERKOOPMETHODE_LABELS,
@@ -318,6 +320,7 @@ interface Project {
   type: string;
   status: string; // legacy
   projectStatus: string | null; // nieuw
+  verbalAgreementAt?: string | null;
   cancelledAt: string | null;
   cancellationReason: string | null;
   verkoopstart: string | null;
@@ -886,9 +889,9 @@ function getProjectStatusColor(project: Project): string {
 }
 
 function StatusProgressBar({ project }: { project: Project }) {
-  const flow = STATUS_FLOW[project.type || "VERKOOP"] || STATUS_FLOW.VERKOOP;
   const currentStatus = project.projectStatus;
   if (!currentStatus) return null;
+  const flow = projectProgressStages(project.type, currentStatus);
   const currentIndex = flow.indexOf(currentStatus);
   if (currentIndex === -1) return null;
 
@@ -985,6 +988,7 @@ export default function ProjectDetailPage() {
   // Edit project modal
   const [showEdit, setShowEdit] = useState(false);
   const [editData, setEditData] = useState({
+    updatedAt: "",
     name: "", description: "", status: "", address: "",
     contactName: "", contactPhone: "", contactEmail: "",
     realworksId: "",
@@ -1000,6 +1004,7 @@ export default function ProjectDetailPage() {
     aankoopKostenNietDoorzetten: "", aankoopWerkgebied: "",
   });
   const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
   const [showEditWoning, setShowEditWoning] = useState(false);
   const [showEditCommercieel, setShowEditCommercieel] = useState(false);
 
@@ -1428,6 +1433,7 @@ export default function ProjectDetailPage() {
   function openEdit() {
     if (!project) return;
     setEditData({
+      updatedAt: project.updatedAt,
       name: project.name, description: project.description || "",
       status: project.status, address: project.address || "",
       contactName: project.contactName || "", contactPhone: project.contactPhone || "",
@@ -1464,6 +1470,7 @@ export default function ProjectDetailPage() {
       aankoopKostenNietDoorzetten: project.aankoopKostenNietDoorzetten != null ? String(project.aankoopKostenNietDoorzetten) : "",
       aankoopWerkgebied: project.aankoopWerkgebied || "",
     });
+    setEditError("");
     setShowEdit(true);
   }
 
@@ -1563,6 +1570,7 @@ export default function ProjectDetailPage() {
   async function handleEditSave(e: React.FormEvent) {
     e.preventDefault();
     setEditSaving(true);
+    setEditError("");
     try {
       const intOrNull = (v: string) => v ? parseInt(v) : null;
       const response = await fetch("/api/projecten", {
@@ -1598,8 +1606,13 @@ export default function ProjectDetailPage() {
         setWoning(null);
         setWoningError(null);
         fetchProject();
+      } else {
+        const data = await response.json();
+        setEditError(data.error || "Project bijwerken is niet gelukt.");
       }
-    } catch { console.error("Fout bij bijwerken project"); }
+    } catch {
+      setEditError("Opslaan kon niet worden bevestigd. Controleer het dossier.");
+    }
     setEditSaving(false);
   }
 
@@ -2502,6 +2515,12 @@ export default function ProjectDetailPage() {
                   {getProjectStatusLabel(project)}
                 </span>
               </div>
+              {project.projectStatus === "MONDELING_AKKOORD" && (
+                <p className="mt-1 text-sm text-amber-900">
+                  Verwachte verkoopopdracht. De opdracht is nog niet getekend.
+                  {project.verbalAgreementAt && ` Mondeling akkoord geregistreerd op ${formatDateFull(project.verbalAgreementAt)}.`}
+                </p>
+              )}
               {(project.woningAdres || project.address) && (
                 <p className="mt-1 flex items-center gap-1 text-sm text-gray-500">
                   <MapPinIcon className="h-4 w-4" />
@@ -4761,7 +4780,7 @@ export default function ProjectDetailPage() {
                   <textarea value={editData.description} onChange={(e) => setEditData((d) => ({ ...d, description: e.target.value }))} rows={2}
                     className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none" />
                 </div>
-                <div className="mb-3 grid grid-cols-2 gap-3">
+                <div className="mb-3 grid gap-3">
                   <div>
                     <label className="mb-1 block text-sm font-medium text-gray-700">Type</label>
                     <div className="flex gap-2">
@@ -4769,8 +4788,12 @@ export default function ProjectDetailPage() {
                         <button
                           key={t}
                           type="button"
-                          onClick={() => setEditData((d) => ({ ...d, type: t }))}
-                          className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                          disabled={project.projectStatus === "MONDELING_AKKOORD" && t !== project.type}
+                          onClick={() => setEditData((d) => ({
+                            ...d, type: t,
+                            projectStatus: t !== "VERKOOP" && d.projectStatus === "MONDELING_AKKOORD" ? "" : d.projectStatus,
+                          }))}
+                          className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                             editData.type === t
                               ? PROJECT_TYPE_COLORS[t] + " ring-2 ring-offset-1 ring-primary/30"
                               : "border-gray-200 text-gray-600 hover:bg-gray-50"
@@ -4783,13 +4806,20 @@ export default function ProjectDetailPage() {
                   </div>
                   <div>
                     <label className="mb-1 block text-sm font-medium text-gray-700">Status</label>
-                    <select disabled={cancelled} value={editData.projectStatus} onChange={(e) => setEditData((d) => ({ ...d, projectStatus: e.target.value }))}
+                    <select required disabled={cancelled} value={editData.projectStatus} onChange={(e) => setEditData((d) => ({ ...d, projectStatus: e.target.value }))}
                       className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none">
                       {cancelled && <option value="GEANNULEERD">Geannuleerd</option>}
+                      {!editData.projectStatus && <option value="">Kies een status</option>}
                       {(STATUS_FLOW[editData.type] || STATUS_FLOW.VERKOOP).map((s) => (
-                        <option key={s} value={s}>{STATUS_LABELS[s] || s}</option>
+                        <option key={s} value={s} disabled={s === "MONDELING_AKKOORD" &&
+                          project.projectStatus !== s && !canRecordVerbalAgreement(project.type, project.projectStatus)}>
+                          {STATUS_LABELS[s] || s}
+                        </option>
                       ))}
                     </select>
+                    {editData.projectStatus === "MONDELING_AKKOORD" && (
+                      <p className="mt-1 text-xs text-amber-900">Telt als verwachte verkoopopdracht. De opdracht is nog niet getekend.</p>
+                    )}
                   </div>
                 </div>
                 {editData.type === "VERKOOP" && (
@@ -5028,6 +5058,7 @@ export default function ProjectDetailPage() {
               </div>
 
               <div className="sticky bottom-0 flex justify-end gap-3 border-t border-gray-100 bg-white pt-4">
+                {editError && <p role="alert" className="mr-auto text-sm text-red-700">{editError}</p>}
                 <button type="button" onClick={() => setShowEdit(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">
                   Annuleren
                 </button>

@@ -29,6 +29,7 @@ enum ProjectStatus {
   AFGEROND
   GEANNULEERD
   RAPPORT_CONCEPT
+  MONDELING_AKKOORD
 }
 
 enum Verkoopstart {
@@ -119,6 +120,7 @@ model Project {
 
   cancelledAt        DateTime?
   cancellationReason String?
+  verbalAgreementAt  DateTime? // Registratie van wachten op het startsignaal, geen ondertekening
 
   // Verkoopstart (alleen relevant bij type=VERKOOP)
   verkoopstart Verkoopstart?

@@ -35,9 +35,9 @@ export async function POST(
 
   await prisma.$transaction([
     prisma.project.update({
-      where: { id, cancelledAt: null },
+      where: { id, cancelledAt: null, projectStatus: project.projectStatus },
       // Aankoop kent geen offertefase; de statusflow gaat direct naar OTD_VERSTUURD.
-      data: { projectStatus: project.type === "AANKOOP" ? "OTD_VERSTUURD" : "OFFERTE_VERSTUURD" },
+      data: { projectStatus: project.projectStatus === "MONDELING_AKKOORD" ? "MONDELING_AKKOORD" : project.type === "AANKOOP" ? "OTD_VERSTUURD" : "OFFERTE_VERSTUURD" },
     }),
     prisma.projectProposal.updateMany({
       where: { projectId: id, status: "OPEN" },
