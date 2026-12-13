@@ -1,4 +1,5 @@
 import {registerQuestion} from "@/lib/office/questions";
+import { outsideProtectedSale } from "@/lib/office/draft";
 import { submittedPromotion, promotionLines } from "@/lib/promotion";
 import { NextRequest, NextResponse } from "next/server";
 import { Verkoopstart } from "@prisma/client";
@@ -185,7 +186,13 @@ export async function POST(
   if (!result.count) return false;
   await registerQuestion(tx,proposal,remarks);
   await tx.project.updateMany({
-    where: { id: proposal.projectId, cancelledAt: null, OR: [{ projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } }] },
+    where: {
+      id: proposal.projectId, type: proposal.project.type, cancelledAt: null,
+      AND: [
+        outsideProtectedSale,
+        { OR: [{ projectStatus: null }, { projectStatus: { notIn: ["MONDELING_AKKOORD", "GEANNULEERD"] } }] },
+      ],
+    },
     data: { projectStatus: "OFFERTE_VERSTUURD" },
   });
 

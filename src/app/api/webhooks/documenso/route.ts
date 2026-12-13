@@ -8,6 +8,8 @@ const TERMINAL_OR_LATER_STATUSES = new Set<ProjectStatus>([
   "ACTIEF",
   "LIVE_FUNDA",
   "ONDER_BOD",
+  "VERKOCHT_OV",
+  "VERKOCHT",
   "KOOPAKTE",
   "GEPASSEERD",
   "AFGEROND",
@@ -138,13 +140,21 @@ export async function POST(request: NextRequest) {
 
   if(proposal && (proposal.status==="REVOKED" || (documentId && documentId!==proposal.documensoDocumentId) || (envelopeId && proposal.documensoEnvelopeId && envelopeId!==proposal.documensoEnvelopeId) || (externalId && projectIdFromExternalId(externalId) && projectIdFromExternalId(externalId)!==projectId)))return NextResponse.json({error:"Afwijkende documentkoppeling"},{status:409});
   const now = new Date();
-  const updatedProject = shouldMarkSigned(project.projectStatus)
-    ? await prisma.project.update({
-      where: { id: project.id, cancelledAt: null },
+  if (shouldMarkSigned(project.projectStatus)) {
+    // Een levering of verkoop kan tussen het lezen van de koppeling en
+    // verwerking van een vertraagd documentevent zijn geregistreerd.
+    await prisma.project.updateMany({
+      where: {
+        id: project.id, cancelledAt: null,
+        OR: [{ projectStatus: null }, { projectStatus: { notIn: [...TERMINAL_OR_LATER_STATUSES] } }],
+      },
       data: { projectStatus: "OTD_ONDERTEKEND" },
-      select: { id: true, projectStatus: true },
-    })
-    : { id: project.id, projectStatus: project.projectStatus };
+    });
+  }
+  const updatedProject = await prisma.project.findUniqueOrThrow({
+    where: { id: project.id },
+    select: { projectStatus: true },
+  });
 
   if (proposal) {
     await prisma.projectProposal.update({

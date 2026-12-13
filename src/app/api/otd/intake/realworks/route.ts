@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { logChange } from "@/lib/office/audit";
+import { assessSaleIntake, intakeReadOnly, transportBlocked } from "@/lib/saleIntake";
 import { isAuthorized } from "@/lib/apiAuth";
 import { searchContactByRealworksCode } from "@/lib/mautic";
 import {
@@ -47,40 +49,46 @@ export async function POST(request: NextRequest) {
   async function saveProject(tx: Prisma.TransactionClient) {
     // Eén adres kan meerdere verkoopopdrachten hebben. Rond alleen het
     // dossier met dezelfde Realworks-objectidentiteit af.
-    let existing = objectKeys.length ? await tx.project.findFirst({
-      where: { type: "VERKOOP", OR: objectKeys }, orderBy: { updatedAt: "desc" },
-    }) : null;
-
-    if (!existing && disposition === "regular") {
-      existing = await tx.project.findFirst({
+    const identifiers = [
+      ...objectKeys,
+      ...(realworksProjectSystemId ? [{ realworksProjectSystemId }] : []),
+    ];
+    let candidates = identifiers.length ? await tx.project.findMany({
+      where: { type: "VERKOOP", OR: identifiers }, take: 2,
+    }) : [];
+    if (!candidates.length && disposition === "regular" && address) {
+      candidates = await tx.project.findMany({
         where: {
           type: "VERKOOP",
-          OR: [
-            ...(realworksProjectSystemId ? [{ realworksProjectSystemId }] : []),
-            ...(address ? [{ woningAdres: address }] : []),
-          ],
+          woningAdres: address,
           // Een volgende opdracht op hetzelfde adres krijgt een eigen dossier.
-          AND: [{ OR: [{ projectStatus: null }, { projectStatus: { notIn: ["AFGEROND", "GEANNULEERD"] } }] }],
+          OR: [{ projectStatus: null }, { projectStatus: { notIn: ["AFGEROND", "GEANNULEERD"] } }],
         },
-        orderBy: { updatedAt: "desc" },
+        take: 2,
       });
     }
-    if (!existing) {
-      if (disposition === "cancelled") return { ignoredReason: "Object geannuleerd in Realworks" };
-      if (disposition === "sold") return { ignoredReason: "Verkocht zonder verstreken transportdatum" };
-      if (disposition === "completed" && !objectKeys.length) return { ignoredReason: "Verkocht object zonder Realworks-objectsleutel" };
-    }
-
-    const completed = disposition === "completed" && existing?.projectStatus !== "GEANNULEERD" && existing?.status !== "geannuleerd" && !existing?.cancelledAt;
-    const statusFields = completed ? { projectStatus: "AFGEROND" as const, status: "afgerond" } : {};
+    const decision = assessSaleIntake(candidates, otd, fields, disposition);
+    if (decision.ignoredReason) return { ignoredReason: decision.ignoredReason };
+    const existing = candidates[0];
     if (existing) {
+      const completed = decision.completed && !await transportBlocked(tx, existing.id, fields.lissttrans, new Date());
+      const statusFields = completed ? { projectStatus: "AFGEROND" as const, status: "afgerond" } : {};
       const project = await tx.project.update({
-        where: { id: existing.id },
-        data: { ...cleanedUpdateData, projectStatus: undefined, status: undefined, ...statusFields },
+        where: { id: existing.id, updatedAt: existing.updatedAt },
+        data: {
+          ...cleanedUpdateData,
+          // Een gedeeltelijke save mag een bekende SE-code nooit vervangen door het systeemnummer.
+          ...(existing.realworksId && !objectCode ? { realworksId: undefined } : {}),
+          projectStatus: undefined, status: undefined, ...statusFields,
+        },
       });
+      if (completed) {
+        await logChange(tx, "project", existing.id, "system:verkoopstatus", "Verstreken transportdatum",
+          existing, project, "realworks:lissttrans:" + stringValue(fields.lissttrans));
+      }
       return { project, created: false };
     }
-    const project = await tx.project.create({ data: { ...updateData, ...statusFields } });
+    const project = await tx.project.create({ data: updateData });
     return { project, created: true };
   }
 
@@ -100,28 +108,39 @@ export async function POST(request: NextRequest) {
   const { project, created } = result;
 
   let linkedMauticContact = null;
-  if (otd.realworksRelationCode) {
+  if (otd.realworksRelationCode && !intakeReadOnly(project)) {
     linkedMauticContact = await searchContactByRealworksCode(otd.realworksRelationCode).catch(() => null);
     if (linkedMauticContact) {
-      await prisma.projectContact.upsert({
-        where: {
-          projectId_mauticContactId: {
-            projectId: project.id,
-            mauticContactId: linkedMauticContact.id,
+      const contactId = linkedMauticContact.id;
+      // De fase kan tijdens het opzoeken van de relatie zijn gewijzigd.
+      const linked = await prisma.$transaction(async (tx) => {
+        const current = await tx.project.findUnique({
+          where: { id: project.id, updatedAt: project.updatedAt },
+          select: { projectStatus: true, status: true, cancelledAt: true },
+        });
+        if (!current || intakeReadOnly(current)) return false;
+        await tx.projectContact.upsert({
+          where: {
+            projectId_mauticContactId: {
+              projectId: project.id,
+              mauticContactId: contactId,
+            },
           },
-        },
-        update: {
-          role: "opdrachtgever",
-          label: otd.realworksRelationName ?? null,
-        },
-        create: {
-          projectId: project.id,
-          mauticContactId: linkedMauticContact.id,
-          role: "opdrachtgever",
-          label: otd.realworksRelationName ?? null,
-          addedBy: "realworks-browserext",
-        },
-      });
+          update: {
+            role: "opdrachtgever",
+            label: otd.realworksRelationName ?? null,
+          },
+          create: {
+            projectId: project.id,
+            mauticContactId: contactId,
+            role: "opdrachtgever",
+            label: otd.realworksRelationName ?? null,
+            addedBy: "realworks-browserext",
+          },
+        });
+        return true;
+      }, { isolationLevel: "Serializable" });
+      if (!linked) linkedMauticContact = null;
     }
   }
 

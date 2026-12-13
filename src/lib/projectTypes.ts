@@ -19,6 +19,9 @@ export const PROJECT_TYPE_DOT_COLORS: Record<string, string> = {
   TAXATIE: "bg-purple-500",
 };
 
+// De volgorde in de keuzelijst en pipeline bewijst geen doorlopen stappen.
+const VERKOOPFASEN = ["ONDER_BOD", "KOOPAKTE", "VERKOCHT_OV", "VERKOCHT"];
+
 // Statusflows per projecttype (in volgorde)
 export const STATUS_FLOW: Record<string, string[]> = {
   VERKOOP: [
@@ -29,7 +32,7 @@ export const STATUS_FLOW: Record<string, string[]> = {
     "OTD_VERSTUURD",
     "OTD_ONDERTEKEND",
     "ACTIEF",
-    "KOOPAKTE",
+    ...VERKOOPFASEN,
     "GEPASSEERD",
     "AFGEROND",
   ],
@@ -57,8 +60,15 @@ export const STATUS_FLOW: Record<string, string[]> = {
 // en zegt niets over het daadwerkelijk doorlopen van eerdere stappen.
 export function projectProgressStages(type: string, currentStatus: string) {
   if (currentStatus === "MONDELING_AKKOORD") return [];
-  return (STATUS_FLOW[type] || STATUS_FLOW.VERKOOP).filter((s) => s !== "MONDELING_AKKOORD" &&
-    (type !== "VERKOOP" || s !== "OTD_VERSTUURD" || currentStatus === s));
+  const flow = STATUS_FLOW[type] || STATUS_FLOW.VERKOOP;
+  if (type !== "VERKOOP") return flow;
+  // De detailpagina vinkt alles vóór de huidige fase af. Toon bij een
+  // verkoopmutatie daarom geen eerdere fasen zonder eigen registratie.
+  if (VERKOOPFASEN.includes(currentStatus)) return [currentStatus, "GEPASSEERD", "AFGEROND"];
+  return flow.filter((s) =>
+    s !== "MONDELING_AKKOORD" && !VERKOOPFASEN.includes(s) &&
+    (s !== "OTD_VERSTUURD" || currentStatus === s)
+  );
 }
 
 export function canRecordVerbalAgreement(type: string, status: string | null) {
@@ -76,6 +86,8 @@ export const STATUS_LABELS: Record<string, string> = {
   LIVE_FUNDA: "Live op Funda",
   ONDER_BOD: "Onder bod",
   KOOPAKTE: "Koopakte",
+  VERKOCHT_OV: "Verkocht onder voorbehoud",
+  VERKOCHT: "Verkocht",
   GEPASSEERD: "Gepasseerd",
   AFGEROND: "Afgerond",
   GEANNULEERD: "Geannuleerd",
@@ -93,6 +105,8 @@ export const STATUS_COLORS: Record<string, string> = {
   LIVE_FUNDA: "bg-violet-100 text-violet-700",
   ONDER_BOD: "bg-amber-100 text-amber-700",
   KOOPAKTE: "bg-lime-100 text-lime-700",
+  VERKOCHT_OV: "bg-purple-100 text-purple-800",
+  VERKOCHT: "bg-green-100 text-green-800",
   GEPASSEERD: "bg-green-200 text-green-800",
   AFGEROND: "bg-green-100 text-green-700",
   GEANNULEERD: "bg-red-100 text-red-600",
@@ -113,7 +127,7 @@ export const ACTIVE_STATUSES = [
   "OTD_VERSTUURD",
   "OTD_ONDERTEKEND",
   "ACTIEF",
-  "KOOPAKTE",
+  ...VERKOOPFASEN,
   "GEPASSEERD",
   "RAPPORT_CONCEPT",
 ];
@@ -135,17 +149,9 @@ export const VERKOOPSTART_LABELS: Record<string, string> = {
 };
 
 // Pipeline kolommen per type — labels komen uit STATUS_LABELS
-export const PIPELINE_STAGES_VERKOOP: string[] = [
-  "LEAD",
-  "GESPREK_GEPLAND",
-  "OFFERTE_VERSTUURD",
-  "MONDELING_AKKOORD",
-  "OTD_VERSTUURD",
-  "OTD_ONDERTEKEND",
-  "ACTIEF",
-  "KOOPAKTE",
-  "GEPASSEERD",
-];
+export const PIPELINE_STAGES_VERKOOP = STATUS_FLOW.VERKOOP.filter(
+  (status) => !TERMINAL_STATUSES.includes(status)
+);
 
 // Per-type label overrides voor statussen die per type anders heten
 export const STATUS_LABELS_BY_TYPE: Record<string, Record<string, string>> = {

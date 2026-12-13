@@ -1,5 +1,6 @@
 import type { Prisma, Project } from "@prisma/client";
 import { canRecordVerbalAgreement } from "./projectTypes";
+import { managedSaleStage } from "./saleStages";
 import { logChange } from "./office/audit";
 
 export const WAITING = "MONDELING_AKKOORD";
@@ -37,10 +38,28 @@ export function checkVerbalStage(current: Stage, change: Changes, version: unkno
 // Called by both project PATCH handlers. This transition has no outbound effects.
 export async function saveProjectFields(tx: Prisma.TransactionClient, id: string, change: Changes,
   version: unknown, actor: string | null) {
+  if (change.projectStatus !== undefined || change.type !== undefined)
+    await tx.$queryRaw`SELECT id FROM projects WHERE id = ${id} FOR UPDATE`;
   const current = await tx.project.findUniqueOrThrow({
-    where: { id }, select: { type: true, projectStatus: true, verbalAgreementAt: true, updatedAt: true, cancelledAt: true },
+    where: { id }, select: { type: true, status: true, projectStatus: true, verbalAgreementAt: true, updatedAt: true, cancelledAt: true },
   });
   const stage = checkVerbalStage(current, change, version);
+  const phaseChanged = change.projectStatus !== undefined && change.projectStatus !== current.projectStatus;
+  if (managedSaleStage(current.projectStatus) || managedSaleStage(change.projectStatus)) {
+    if (current.type !== "VERKOOP" || (change.type !== undefined && change.type !== current.type))
+      throw new StageConflict("Wijzig de verkoopfase en projectsoort afzonderlijk.");
+    if (change.status !== undefined && change.status !== current.status && !phaseChanged)
+      throw new StageConflict("Controleer de actuele verkoopfase.");
+    if (phaseChanged && (!version || !actor || actor === "webhook"))
+      throw new StageConflict("Wijzig de verkoopfase in het actuele kantoordossier.");
+    if (phaseChanged && managedSaleStage(change.projectStatus)) {
+      const busy = await tx.projectProposal.findFirst({ where: { projectId: id, OR: [
+        { status: "ACCEPTING" },
+        { status: "OPEN", revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      ] }, select: { id: true } });
+      if (busy) throw new StageConflict("Controleer eerst het nog geldige voorstel of de lopende acceptatie.");
+    }
+  }
   if (stage && (!actor || actor === "webhook")) {
     throw new StageConflict("Wijzig mondeling akkoord in het kantoordossier.");
   }
@@ -69,6 +88,8 @@ export async function saveProjectFields(tx: Prisma.TransactionClient, id: string
   });
   if (stage) await logChange(tx, "project", id, actor ?? "kantoor",
     stage.verbalAgreementAt ? "Mondeling akkoord geregistreerd" : "Wachtfase beëindigd", current, project);
+  else if (phaseChanged && current.type === "VERKOOP")
+    await logChange(tx, "project", id, actor ?? "kantoor", "Verkoopfase gewijzigd", current, project);
   return project;
 }
 

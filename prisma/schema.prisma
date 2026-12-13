@@ -30,6 +30,8 @@ enum ProjectStatus {
   GEANNULEERD
   RAPPORT_CONCEPT
   MONDELING_AKKOORD
+  VERKOCHT_OV
+  VERKOCHT
 }
 
 enum Verkoopstart {

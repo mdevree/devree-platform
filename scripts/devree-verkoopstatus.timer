@@ -1,0 +1,11 @@
+[Unit]
+Description=Controleer de verkoopstatus elk kwartier
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:00
+AccuracySec=15s
+Persistent=true
+Unit=devree-verkoopstatus.service
+
+[Install]
+WantedBy=timers.target

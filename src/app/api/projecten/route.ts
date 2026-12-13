@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { managedSaleStage } from "@/lib/saleStages";
 import { logChange } from "@/lib/office/audit";
 import { auth } from "@/lib/auth";
 import { saveProjectFields, stageError } from "@/lib/verbalAgreement";
@@ -120,6 +121,9 @@ export async function POST(request: NextRequest) {
   }
 
   const waiting = data.projectStatus === "MONDELING_AKKOORD";
+  if (managedSaleStage(data.projectStatus) && (data.type || "VERKOOP") !== "VERKOOP") {
+    return NextResponse.json({ error: "Deze fase hoort bij verkoop." }, { status: 400 });
+  }
   if (waiting && (data.type || "VERKOOP") !== "VERKOOP") {
     return NextResponse.json({ error: "Mondeling akkoord kan alleen bij verkoop." }, { status: 400 });
   }

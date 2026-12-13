@@ -6,7 +6,9 @@ import {
   PIPELINE_STAGES_AANKOOP,
   PIPELINE_STAGES_TAXATIE,
   PIPELINE_STAGES_VERKOOP,
+  STATUS_COLORS,
   STATUS_FLOW,
+  TERMINAL_STATUSES,
   canRecordVerbalAgreement,
   getStatusLabel,
   projectProgressStages,
@@ -46,5 +48,45 @@ test("alleen bij een verkoop vóór ondertekening mag de wachtfase worden gekoze
   }
   for (const status of ["OTD_ONDERTEKEND", "ACTIEF", "AFGEROND", "GEANNULEERD", "ONBEKEND"]) {
     assert.equal(canRecordVerbalAgreement("VERKOOP", status), false);
+  }
+});
+
+const verkoopfasen = ["ONDER_BOD", "KOOPAKTE", "VERKOCHT_OV", "VERKOCHT"];
+
+test("actieve verkoopfasen hebben per fase één kolom, label en projectbadge", () => {
+  for (const stages of [STATUS_FLOW.VERKOOP, PIPELINE_STAGES_VERKOOP, ACTIVE_STATUSES]) {
+    const start = stages.indexOf("ACTIEF");
+    assert.deepEqual(stages.slice(start, start + 6), ["ACTIEF", ...verkoopfasen, "GEPASSEERD"]);
+    for (const stage of verkoopfasen) assert.equal(stages.filter(s => s === stage).length, 1);
+  }
+  assert.deepEqual(verkoopfasen.map(stage => getStatusLabel(stage, "VERKOOP")), [
+    "Onder bod", "Koopakte", "Verkocht onder voorbehoud", "Verkocht"
+  ]);
+  for (const stage of verkoopfasen) {
+    assert.ok(STATUS_COLORS[stage]);
+    assert.ok(!TERMINAL_STATUSES.includes(stage));
+    assert.ok(!canRecordVerbalAgreement("VERKOOP", stage));
+  }
+  assert.ok(!PIPELINE_STAGES_VERKOOP.includes("AFGEROND"));
+});
+
+test("alleen verkoop krijgt bied- en verkoopfasen, aankoop behoudt de koopakte", () => {
+  for (const stages of [STATUS_FLOW.AANKOOP, STATUS_FLOW.TAXATIE, PIPELINE_STAGES_AANKOOP, PIPELINE_STAGES_TAXATIE]) {
+    for (const stage of ["ONDER_BOD", "VERKOCHT_OV", "VERKOCHT"]) {
+      assert.ok(!stages.includes(stage));
+    }
+  }
+  assert.ok(STATUS_FLOW.AANKOOP.includes("KOOPAKTE"));
+  assert.ok(PIPELINE_STAGES_AANKOOP.includes("KOOPAKTE"));
+  assert.ok(!STATUS_FLOW.TAXATIE.includes("KOOPAKTE"));
+});
+
+test("een verkoopstatus suggereert geen fictieve koopakte, bieding of voorbehoud", () => {
+  for (const stage of verkoopfasen) {
+    const flow = projectProgressStages("VERKOOP", stage);
+    assert.deepEqual(flow, [stage, "GEPASSEERD", "AFGEROND"]);
+  }
+  for (const stage of ["ACTIEF", "GEPASSEERD", "AFGEROND"]) {
+    assert.deepEqual(projectProgressStages("VERKOOP", stage).filter(s => verkoopfasen.includes(s)), []);
   }
 });

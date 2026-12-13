@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { protectedSale } from "@/lib/office/draft";
+import { managedSaleStage } from "@/lib/saleStages";
 
 /**
  * POST /api/projecten/webhook
@@ -21,6 +23,12 @@ export async function POST(request: NextRequest) {
     const payload = await request.json();
     const data = payload.body || payload;
 
+    if (data.projectStatus != null && typeof data.projectStatus !== "string") {
+      return NextResponse.json({ error: "Ongeldige projectstatus." }, { status: 400 });
+    }
+    if (managedSaleStage(data.projectStatus)) {
+      return NextResponse.json({ error: "Beheer de verkoopfase in het dossier." }, { status: 409 });
+    }
     if (data.projectStatus === "MONDELING_AKKOORD") {
       return NextResponse.json({ error: "Leg mondeling akkoord vast in het dossier." }, { status: 409 });
     }
@@ -31,15 +39,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (data.notionPageId) {
-      const existing = await prisma.project.findUnique({
-        where: { notionPageId: data.notionPageId }, select: { id: true, projectStatus: true },
-      });
-      if (existing?.projectStatus === "MONDELING_AKKOORD") {
+    const existing = data.notionPageId ? await prisma.project.findUnique({
+      where: { notionPageId: data.notionPageId }, select: { id: true, type: true, projectStatus: true },
+    }) : null;
+    if (existing) {
+      if (existing.projectStatus === "MONDELING_AKKOORD") {
         return NextResponse.json({ success: true, project: existing, skipped: "Wacht op klant" });
       }
-      if (existing?.projectStatus === "GEANNULEERD") {
+      if (existing.projectStatus === "GEANNULEERD") {
         return NextResponse.json({ success: true, project: existing, skipped: "Project geannuleerd" });
+      }
+      if (protectedSale(existing.type, existing.projectStatus)) {
+        return NextResponse.json({ success: true, project: existing, skipped: "Verkoopfase behouden" });
       }
     }
 
@@ -106,20 +117,19 @@ export async function POST(request: NextRequest) {
 
     let project;
 
-    if (data.notionPageId) {
-      // Upsert op basis van notionPageId (bestaande Notion sync flow)
-      project = await prisma.project.upsert({
-        where: { notionPageId: data.notionPageId, cancelledAt: null, OR: [{ projectStatus: null }, { projectStatus: { not: "MONDELING_AKKOORD" } }] },
-        update: projectData,
-        create: {
-          ...projectData,
-          notionPageId: data.notionPageId,
+    if (existing) {
+      // Alleen dezelfde, ongewijzigde fase mag door dit bericht worden bijgewerkt.
+      project = await prisma.project.update({
+        where: {
+          id: existing.id, notionPageId: data.notionPageId, cancelledAt: null,
+          type: existing.type, projectStatus: existing.projectStatus,
         },
+        data: projectData,
       });
     } else {
       // Nieuw project aanmaken (bijv. vanuit n8n NWWI taxatie flow)
       project = await prisma.project.create({
-        data: projectData,
+        data: { ...projectData, notionPageId: data.notionPageId || null },
       });
     }
 
@@ -154,6 +164,9 @@ export async function POST(request: NextRequest) {
       action: project.createdAt.getTime() === project.updatedAt.getTime() ? "created" : "updated",
     });
   } catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "P2025" || error.code === "P2002")) {
+      return NextResponse.json({ error: "Dossier is intussen gewijzigd. Controleer de huidige fase." }, { status: 409 });
+    }
     console.error("Projecten webhook fout:", error);
     return NextResponse.json(
       { error: "Interne serverfout" },

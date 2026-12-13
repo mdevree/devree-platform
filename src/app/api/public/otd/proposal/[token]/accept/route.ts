@@ -4,6 +4,8 @@ import { Prisma, Verkoopstart } from "@prisma/client";
 import { createContact, updateContact } from "@/lib/mautic";
 import { prisma } from "@/lib/prisma";
 import { proposalTokenHash } from "@/lib/projectProposal";
+import { outsideProtectedSale } from "@/lib/office/draft";
+import { managedSaleStage } from "@/lib/saleStages";
 
 const VERKOOPSTART_VALUES = new Set<Verkoopstart>(["DIRECT", "UITGESTELD", "SLAPEND"]);
 const ENERGIELABEL_CHOICES = new Set(["AANWEZIG_OF_ZELF", "VIA_MAKELAAR"]);
@@ -366,10 +368,23 @@ export async function POST(
   const opdrachtgeverCorrecties = cleanOpdrachtgeverCorrecties(body.opdrachtgeverCorrecties)
     .filter((correctie) => correctie.mauticContactId && allowedContactIds.has(correctie.mauticContactId));
 
-  // A simultaneous cancellation either revokes OPEN first, or sees this claim
-  // and rolls back until the document and acceptance have been recorded.
-  const claim = await prisma.projectProposal.updateMany({
-    where: { id: proposal.id, status: "OPEN", OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}] }, data: { status: "ACCEPTING" },
+  // Gebruik dezelfde lockvolgorde als de verkoopcontrole en annulering.
+  // De transactie eindigt vóór externe acties met contacten of documenten.
+  const claim = await prisma.$transaction(async (tx) => {
+    const [current] = await tx.$queryRaw<{
+      type: string; projectStatus: string | null; cancelledAt: Date | null;
+    }[]>`SELECT type, projectStatus, cancelledAt FROM projects WHERE id = ${proposal.projectId} FOR UPDATE`;
+    if (!current || current.type !== proposal.project.type || current.cancelledAt || current.projectStatus === "GEANNULEERD") {
+      return { count: 0 };
+    }
+    if (current.type === "VERKOOP" && (managedSaleStage(current.projectStatus) ||
+      current.projectStatus === "GEPASSEERD" || current.projectStatus === "AFGEROND")) {
+      return { count: 0 };
+    }
+    return tx.projectProposal.updateMany({
+      where: { id: proposal.id, projectId: proposal.projectId, status: "OPEN", OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}] },
+      data: { status: "ACCEPTING" },
+    });
   });
   if (!claim.count) return NextResponse.json({ error: "Voorstel is niet meer beschikbaar" }, { status: 409 });
 
@@ -458,8 +473,16 @@ export async function POST(
       throw new Error(conceptData.error || "Documenso concept kon niet worden gemaakt");
     }
 
-    await prisma.$transaction([prisma.project.update({
-      where: { id: proposal.projectId, cancelledAt: null },
+    // Leg het akkoord en het document vast, ook wanneer de verkoop intussen
+    // verder is. Alleen de fasewijziging is dan niet meer van toepassing.
+    await prisma.$transaction([prisma.project.updateMany({
+      where: {
+        id: proposal.projectId, type: proposal.project.type, cancelledAt: null,
+        AND: [
+          outsideProtectedSale,
+          { OR: [{ projectStatus: null }, { projectStatus: { not: "GEANNULEERD" } }] },
+        ],
+      },
       data: { projectStatus: "OTD_VERSTUURD" },
     }), prisma.projectProposal.update({
       where: { id: proposal.id },

@@ -1,0 +1,22 @@
+[Unit]
+Description=Controleer verkoopstatus met gepubliceerde WordPress-woningen
+After=docker.service mariadb.service
+
+[Service]
+Type=oneshot
+User=DeVreeMakelaardij
+Group=DeVreeMakelaardij
+SupplementaryGroups=docker
+WorkingDirectory=/opt/devree-verkoopstatus
+ExecStart=/opt/devree-verkoopstatus/devree-verkoopstatus.sh --apply
+TimeoutStartSec=90
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=read-only
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+Nice=10

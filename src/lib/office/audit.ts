@@ -10,7 +10,7 @@ type Domain =
   | "instelling"
   | "meting";
 const fields: Record<Domain, string[]> = {
-  project: ["projectStatus", "verbalAgreementAt"],
+  project: ["projectStatus", "verbalAgreementAt", "status"],
   verslag: [
     "invoer",
     "versie",

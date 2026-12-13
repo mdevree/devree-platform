@@ -18,6 +18,8 @@ RUN npx prisma generate
 
 # Build Next.js
 RUN npm run build
+# Run the internal reconciliation as the same app user with the same Prisma client.
+RUN ./node_modules/.bin/esbuild scripts/sale-sync.ts --bundle --platform=node --external:@prisma/client --format=cjs --outfile=sale-sync.cjs
 
 # Production image
 FROM base AS runner
@@ -44,6 +46,7 @@ COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=builder /app/sale-sync.cjs ./sale-sync.cjs
 COPY entrypoint.sh ./entrypoint.sh
 
 RUN chown -R nextjs:nodejs /app/.next

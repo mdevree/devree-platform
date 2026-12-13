@@ -2,6 +2,7 @@ import { newPromotion } from "@/lib/promotion";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
+import { protectedSale } from "@/lib/office/draft";
 import {
   createProposalToken,
   proposalExpiresAt,
@@ -28,14 +29,17 @@ export async function POST(
   }
 
   if (project.projectStatus === "GEANNULEERD") return NextResponse.json({ error: "Dit project is geannuleerd." }, { status: 409 });
+  if (protectedSale(project.type, project.projectStatus)) {
+    return NextResponse.json({ error: "Controleer de verkoopfase. Er is geen nieuwe link aangemaakt." }, { status: 409 });
+  }
 
   const token = createProposalToken();
   const expiresAt = proposalExpiresAt();
   const proposalUrl = publicProposalUrl(token);
 
-  await prisma.$transaction([
+  const saved = await prisma.$transaction([
     prisma.project.update({
-      where: { id, cancelledAt: null, projectStatus: project.projectStatus },
+      where: { id, type: project.type, cancelledAt: null, projectStatus: project.projectStatus },
       // Aankoop kent geen offertefase; de statusflow gaat direct naar OTD_VERSTUURD.
       data: { projectStatus: project.projectStatus === "MONDELING_AKKOORD" ? "MONDELING_AKKOORD" : project.type === "AANKOOP" ? "OTD_VERSTUURD" : "OFFERTE_VERSTUURD" },
     }),
@@ -52,7 +56,11 @@ export async function POST(
         ...(project.type === "VERKOOP" ? { promotion: newPromotion(project.promotion) } : {}),
       },
     }),
-  ]);
+  ]).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "P2025") return null;
+    throw error;
+  });
+  if (!saved) return NextResponse.json({ error: "Het dossier is gewijzigd. Ververs de pagina." }, { status: 409 });
 
   return NextResponse.json({
     success: true,
