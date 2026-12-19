@@ -1,3 +1,4 @@
+import { CHECK } from "./zoekerProtocol";
 import { isCurrentListing, mutationDay, sourceSelection } from "./marketMutationOrder";
 import {generalPause} from "./office/hold";
 import { prisma } from "./prisma";
@@ -33,7 +34,7 @@ export async function activeOpportunityIds(now = new Date()) {
           type: "BUYING",
           lastSyncedAt: { gte: fresh },
         },
-        select: { searcherId: true, mauticContactId: true },
+        select: {id:true, searcherId: true, mauticContactId: true },
       }),
       prisma.realworksSearchResult.findMany({
         where: { exchangeObjectId: { in: ids } },
@@ -102,6 +103,7 @@ export async function activeOpportunityIds(now = new Date()) {
         select: { mauticContactId: true },
       }),
     ]);
+  const review = new Set((await prisma.appSetting.findMany({where:{key:{startsWith:CHECK}},select:{key:true}})).map(s=>s.key.slice(CHECK.length)));
   const skip = new Set(
     [...agenda, ...wa, ...calls, ...drafts].map((x) => x.mauticContactId),
   );
@@ -117,7 +119,7 @@ export async function activeOpportunityIds(now = new Date()) {
         o.createdAt < recent ||
         !searchers.some(
           (s) =>
-            s.searcherId === o.realworksSearcherId && s.mauticContactId === c,
+            s.searcherId === o.realworksSearcherId && s.mauticContactId === c && !review.has(s.id),
         )
       )
         return false;

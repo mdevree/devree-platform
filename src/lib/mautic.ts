@@ -158,6 +158,7 @@ export interface MauticContactFull extends MauticContact {
   // Bezichtigingsvelden
   bezichtigingNotities: string | null;   // bezichtiging_notities
   bezichtigingInteresse: number | null;  // bezichtiging_interesse (score 0-100)
+  contactTypeZoeker?: string | null;    // contact_type_zoeker
   contactTypeBezichtiger: string | null; // contact_type_bezichtiger
   afspraakIntakeAntwoord: string | null; // afspraak_intake_antwoord
   zoekerData: string | null;             // zoeker_data (JSON string met zoekprofiel)
@@ -429,6 +430,7 @@ export function mapMauticContactFull(contact: Record<string, unknown>, fallbackI
     aiLifestylePreference: stringField(fields.ai_lifestyle_preference),
     bezichtigingNotities: stringField(fields.bezichtiging_notities),
     bezichtigingInteresse: numField(fields.bezichtiging_interesse),
+    contactTypeZoeker: stringField(fields.contact_type_zoeker),
     contactTypeBezichtiger: stringField(fields.contact_type_bezichtiger),
     afspraakIntakeAntwoord: stringField(fields.afspraak_intake_antwoord),
     zoekerData: stringField(fields.zoeker_data),

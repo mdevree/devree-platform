@@ -75,6 +75,7 @@ function telHref(phone: string | null) {
 }
 
 export default function KansenBoard() {
+  const [focus, setFocus] = useState("");
   const [status, setStatus] = useState("open");
   const [data, setData] = useState<ApiResponse>({ opportunities: [], counts: {} });
   const [loading, setLoading] = useState(true);
@@ -88,6 +89,17 @@ export default function KansenBoard() {
       const res = await fetch(`/api/kansen/actions?status=${nextStatus}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Kon kansen niet laden");
+      const gevraagd = new URLSearchParams(window.location.search).get("kans");
+      if (gevraagd && nextStatus === "open") {
+        const positie = json.opportunities.findIndex((o: ActionOpportunity) => o.id === gevraagd);
+        if (positie >= 0) {
+          json.opportunities.unshift(...json.opportunities.splice(positie, 1));
+          setFocus(gevraagd);
+        } else {
+          setFocus("");
+          setError("De gekozen kans staat niet meer in de actuele selectie. Controleer de opvolging.");
+        }
+      }
       setData(json);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Kon kansen niet laden");
@@ -260,7 +272,7 @@ export default function KansenBoard() {
               {data.opportunities.map((item) => {
                 const tel = telHref(item.contactPhone);
                 return (
-                  <tr key={item.id} className="align-top">
+                  <tr key={item.id} className={focus===item.id ? "align-top bg-teal-50" : "align-top"}>
                     <td className="px-4 py-4">
                       <div className="flex items-start gap-3">
                         <div className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-500">
