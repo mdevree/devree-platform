@@ -159,3 +159,43 @@ test("unconfirmed delivery warns against sending again and reviewer-only purpose
     purpose: { notIn: ["zoekmelding", "bezichtiging_followup_persoonlijk"] },
   });
 });
+
+test("every held assignment advances as review only and cannot reset a settled result", async () => {
+  const { settled, partitionCaptures, reviewMissing, preferNewReader } =
+    await import("./zoekerProtocol");
+  const overlapsPage = (
+    l: import("./searcherSweepLease").SweepLease,
+    b: { searchers: unknown[]; results: unknown[] },
+  ) => partitionCaptures(l, b).scheduled > 0;
+  const managed = { managedIds: ["a"], nextRunAt: 1000 };
+  assert.ok(overlapsPage(managed, { searchers: [], results }));
+  assert.ok(preferNewReader(managed, 1000));
+  assert.ok(!preferNewReader(managed, 31 * 60000));
+  const held = reviewMissing({ protocol: 2, state: init }, "a");
+  assert.equal(held?.state.index, 1);
+  assert.deepEqual(held?.reviewIds, ["a"]);
+  assert.equal(reviewMissing({ protocol: 2, state: init }, "b"), null);
+  assert.equal(reviewMissing({ protocol: 2, state }, "a"), null);
+  const receipt = { ...page, total: 0, ids: [], review: true };
+  assert.ok(settled(receipt));
+  assert.ok(!settled({ ...receipt, published: true }));
+  assert.ok(accepts({ state, receipt }, { ...init, index: 1 }));
+  assert.ok(!accepts({ state, receipt }, state));
+  assert.ok(overlapsPage({ protocol: 2, state }, { searchers: [], results }));
+  assert.ok(
+    overlapsPage(
+      { protocol: 2, state },
+      { searchers: [{ id: "a" }], results: [] },
+    ),
+  );
+  assert.ok(
+    !overlapsPage(
+      { protocol: 2, state },
+      { searchers: [{ id: "outside" }], results: [] },
+    ),
+  );
+  assert.ok(!overlapsPage({ protocol: 1, state }, { searchers: [], results }));
+  assert.ok(
+    !overlapsPage({ protocol: 2, state: null }, { searchers: [], results }),
+  );
+});

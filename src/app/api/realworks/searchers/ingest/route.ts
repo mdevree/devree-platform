@@ -1,8 +1,8 @@
-import { v2Allowed } from "@/lib/zoekerProtocol";
+import { v2Allowed, partitionCaptures, SWEEP_KEY } from "@/lib/zoekerProtocol";
 import { LeaseLost, stagePage } from "@/lib/zoekerStage";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
-import { queueSearcherIngest, serialIngest } from "@/lib/realworksSearcherSync";
+import { ingestSearchers, serialIngest } from "@/lib/realworksSearcherSync";
 import { prisma } from "@/lib/prisma";
 import { ownsSweep, type SweepLease } from "@/lib/searcherSweepLease";
 const headers = {
@@ -32,7 +32,11 @@ export async function POST(request: NextRequest) {
       { status: 400, headers },
     );
   if (body.sweepPage) {
-    if (!v2Allowed(request.headers.get("x-webhook-secret")) || !body.sweepLease?.token || !body.sweepLease?.owner)
+    if (
+      !v2Allowed(request.headers.get("x-webhook-secret")) ||
+      !body.sweepLease?.token ||
+      !body.sweepLease?.owner
+    )
       return NextResponse.json(
         { error: "Geen ronde" },
         { status: 400, headers },
@@ -48,32 +52,38 @@ export async function POST(request: NextRequest) {
       );
     }
   }
-  if(!body.sweepLease && process.env.REALWORKS_SEARCHERS_V2==="1")
-    return NextResponse.json({error:"Wacht op de centrale ronde"},{status:503,headers});
-  if (body.sweepLease) {
-    const row = await prisma.appSetting.findUnique({
-      where: { key: "realworks_searchers_sweep_43746" },
-    });
-    if (
-      !row ||
-      (row.value as SweepLease).protocol === 2 ||
-      !ownsSweep(
-        row.value as SweepLease,
-        body.sweepLease.owner,
-        body.sweepLease.token,
-        Date.now(),
-      )
-    )
-      return NextResponse.json(
-        { error: "Ronde verlopen of overgenomen" },
-        { status: 409, headers },
-      );
-  }
   try {
-    return NextResponse.json(
-      { success: true, ...(await queueSearcherIngest(body)) },
-      { headers },
-    );
+    return await serialIngest(async () => {
+      const row = await prisma.appSetting.findUnique({
+        where: { key: SWEEP_KEY },
+      });
+      const lease = (row?.value ?? {}) as SweepLease;
+      if (
+        body.sweepLease &&
+        (lease.protocol === 2 ||
+          !ownsSweep(
+            lease,
+            body.sweepLease.owner,
+            body.sweepLease.token,
+            Date.now(),
+          ))
+      )
+        return NextResponse.json(
+          { error: "Ronde verlopen of overgenomen" },
+          { status: 409, headers },
+        );
+      const batch = body.sweepLease
+        ? { ...body, scheduled: 0 }
+        : partitionCaptures(lease, body);
+      const outcome =
+        batch.searchers.length || batch.results.length
+          ? await ingestSearchers(batch)
+          : { searchers: 0, results: 0, profiles: 0, profileWarnings: 0 };
+      return NextResponse.json(
+        { success: true, ...outcome, scheduled: batch.scheduled },
+        { headers },
+      );
+    });
   } catch {
     return NextResponse.json(
       { error: "Zoekersbatch niet volledig verwerkt; opnieuw proberen" },

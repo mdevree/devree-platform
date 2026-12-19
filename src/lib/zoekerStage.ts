@@ -12,7 +12,13 @@ import {
 import { prisma } from "./prisma";
 import { type Prisma } from "@prisma/client";
 import { ownsSweep, type SweepLease } from "./searcherSweepLease";
-import { type Page, STAGE, SWEEP_KEY, verifyPage } from "./zoekerProtocol";
+import {
+  type Page,
+  STAGE,
+  SWEEP_KEY,
+  verifyPage,
+  settled,
+} from "./zoekerProtocol";
 import { ingestSearchers } from "./realworksSearcherSync";
 
 type Batch = {
@@ -84,10 +90,12 @@ async function current(tx: Prisma.TransactionClient, b: Batch) {
 }
 
 export async function stagePage(b: Batch) {
+  let profileWarnings = 0;
   const ready = await prisma.$transaction(async (tx) => {
     const { lease, slot, ack } = await current(tx, b);
     const last = ack.phase === "results" && ack.total <= ack.page * 50;
-    if (lease.receipt?.published) {
+    if (lease.receipt && settled(lease.receipt)) {
+      profileWarnings = lease.receipt.review ? 1 : 0;
       const stored = await tx.appSetting.findUniqueOrThrow({
         where: { key: keyName(slot) },
       });
@@ -113,8 +121,7 @@ export async function stagePage(b: Batch) {
     });
     return null;
   });
-  let profiles = 0,
-    profileWarnings = 0;
+  let profiles = 0;
   if (ready) {
     const detail = { ...ready, phase: "detail", page: 1 };
     const slots = [
@@ -137,7 +144,7 @@ export async function stagePage(b: Batch) {
       throw Error("Geen volledige opdracht");
     const guard = async (tx: Prisma.TransactionClient) => {
       const { slot, lease, ack } = await current(tx, b);
-      if (keyName(slot) !== keyName(ready) || lease.receipt?.published)
+      if (keyName(slot) !== keyName(ready) || settled(lease.receipt))
         throw new LeaseLost();
       const all = [...(lease.state?.resultIds || []), ...ack.ids];
       const stored = await tx.appSetting.findMany({
@@ -161,17 +168,32 @@ export async function stagePage(b: Batch) {
     };
     const processed = await ingestSearchers({ searchers, results }, guard);
     profiles = processed.profiles;
-    profileWarnings = processed.profileWarnings;
-    if (profileWarnings) throw Error("Controleer koppeling of status");
+    profileWarnings = processed.profileWarnings || (profiles === 0 ? 1 : 0);
+    if (
+      !profileWarnings &&
+      (processed.searchers !== 1 || processed.results !== results.length)
+    )
+      throw Error("Geen volledige opslag");
     await prisma.$transaction(async (tx) => {
       const { lease, slot, ack } = await current(tx, b);
-      if (keyName(slot) !== keyName(ready)) throw new LeaseLost();
+      if (keyName(slot) !== keyName(ready) || settled(lease.receipt))
+        throw new LeaseLost();
+      const last = await tx.appSetting.findUniqueOrThrow({
+        where: { key: keyName(slot) },
+      });
+      if (last.value !== values.get(keyName(slot)))
+        throw Error("Pagina gewijzigd");
       await tx.appSetting.update({
         where: { key: SWEEP_KEY },
         data: {
           value: {
             ...lease,
-            receipt: { ...ack, published: true },
+            receipt: profileWarnings
+              ? { ...ack, review: true }
+              : { ...ack, published: true },
+            reviewIds: profileWarnings
+              ? [...new Set([...(lease.reviewIds ?? []), ack.searcherId])]
+              : (lease.reviewIds ?? []),
           } as Prisma.InputJsonValue,
         },
       });

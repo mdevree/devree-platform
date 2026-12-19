@@ -14,6 +14,9 @@ export type SweepLease = {
   protocol?: number;
   runId?: string;
   lastActiveIds?: string[];
+  reviewIds?: string[];
+  lastReviewIds?: string[];
+  managedIds?: string[];
   receipt?: import("./zoekerProtocol").Ack;
   owner?: string;
   token?: string;
@@ -48,7 +51,11 @@ export function ownsSweep(
   now: number,
 ) {
   return (
-    typeof token==="string" && !!token && typeof owner==="string" && !!owner && current.owner === owner &&
+    typeof token === "string" &&
+    !!token &&
+    typeof owner === "string" &&
+    !!owner &&
+    current.owner === owner &&
     current.token === token &&
     (current.expiresAt || 0) > now
   );

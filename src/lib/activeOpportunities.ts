@@ -1,4 +1,5 @@
-import { CHECK } from "./zoekerProtocol";
+import type {SweepLease} from "./searcherSweepLease";
+import { CHECK,SWEEP_KEY } from "./zoekerProtocol";
 import { isCurrentListing, mutationDay, sourceSelection } from "./marketMutationOrder";
 import {generalPause} from "./office/hold";
 import { prisma } from "./prisma";
@@ -103,6 +104,8 @@ export async function activeOpportunityIds(now = new Date()) {
         select: { mauticContactId: true },
       }),
     ]);
+  const lease=(await prisma.appSetting.findUnique({where:{key:SWEEP_KEY},select:{value:true}}))?.value as SweepLease|undefined;
+  const needsReview=new Set([...(lease?.lastReviewIds??[]),...(lease?.reviewIds??[])]);
   const review = new Set((await prisma.appSetting.findMany({where:{key:{startsWith:CHECK}},select:{key:true}})).map(s=>s.key.slice(CHECK.length)));
   const skip = new Set(
     [...agenda, ...wa, ...calls, ...drafts].map((x) => x.mauticContactId),
@@ -119,7 +122,7 @@ export async function activeOpportunityIds(now = new Date()) {
         o.createdAt < recent ||
         !searchers.some(
           (s) =>
-            s.searcherId === o.realworksSearcherId && s.mauticContactId === c && !review.has(s.id),
+            s.searcherId === o.realworksSearcherId && s.mauticContactId === c && !review.has(s.id) && !needsReview.has(s.searcherId),
         )
       )
         return false;

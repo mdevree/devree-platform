@@ -1,3 +1,6 @@
+import {CHECK,SWEEP_KEY,managedIds} from "@/lib/zoekerProtocol";
+import type {SweepLease} from "@/lib/searcherSweepLease";
+import {serialIngest} from "@/lib/realworksSearcherSync";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { isAuthorized } from "@/lib/apiAuth";
@@ -101,6 +104,13 @@ async function ingestSearchersCapture(capture: RealworksNetworkCapture) {
     return null;
   }
 
+  // Legacy discovery captures are already archived. They must not bypass a frozen
+  // profile or overwrite a staged assignment during a mixed-version rollout.
+  const round=await prisma.appSetting.findUnique({where:{key:SWEEP_KEY},select:{value:true}});
+  const lease=round?.value as SweepLease|undefined;
+  const held=await prisma.appSetting.findMany({where:{key:{startsWith:CHECK}},select:{key:true}});
+  const blocked=new Set((await prisma.realworksSearcher.findMany({where:{id:{in:held.map(r=>r.key.slice(CHECK.length))}},select:{searcherId:true}})).map(s=>s.searcherId));
+  for(const id of managedIds(lease??{}))blocked.add(id);
   let searchersUpserted = 0;
   let resultsUpserted = 0;
 
@@ -112,7 +122,7 @@ async function ingestSearchersCapture(capture: RealworksNetworkCapture) {
     const emails = asArray(client.emailAddresses).map(asRecord);
     const phones = asArray(client.phoneNumbers).map(asRecord);
     const searcherId = firstString(searcher.id, searcher.searcherId);
-    if (!searcherId) continue;
+    if (!searcherId || blocked.has(searcherId)) continue;
 
     await prisma.realworksSearcher.upsert({
       where: { searcherId },
@@ -173,7 +183,7 @@ async function ingestSearchersCapture(capture: RealworksNetworkCapture) {
     const price = asRecord(exchangeObject.price);
     const searcherId = firstString(result.searcherId);
     const exchangeObjectId = firstString(result.exchangeObjectId, exchangeObject.id);
-    if (!searcherId || !exchangeObjectId) continue;
+    if (!searcherId || !exchangeObjectId || blocked.has(searcherId)) continue;
 
     await prisma.realworksSearchResult.upsert({
       where: { searcherId_exchangeObjectId: { searcherId, exchangeObjectId } },
@@ -375,7 +385,7 @@ export async function POST(request: NextRequest) {
   });
 
   await storeBackupCapture(normalizedCapture);
-  const ingestResult = await ingestSearchersCapture(normalizedCapture);
+  const ingestResult = normalizedCapture.source?.includes("realworks_search") ? await serialIngest(()=>ingestSearchersCapture(normalizedCapture)) : null;
   const kadasterIngestResult = await ingestKadasterSaveCapture(normalizedCapture);
 
   const configuredWebhookUrl = process.env.REALWORKS_BACKUP_CAPTURE_WEBHOOK_URL;

@@ -305,7 +305,13 @@ export async function ingestSearchers(
   }
   // Persist former owners until Mautic confirms that their copy has been rebuilt.
   const pendingOwners = await prisma.appSetting.findMany({
-    where: { key: { startsWith: "searcher_profile_reconcile:" } },
+    where: {
+      key: guard
+        ? {
+            in: [...contactIds].map((id) => "searcher_profile_reconcile:" + id),
+          }
+        : { startsWith: "searcher_profile_reconcile:" },
+    },
     orderBy: { updatedAt: "asc" },
     take: 40,
   });
@@ -320,9 +326,23 @@ export async function ingestSearchers(
     );
     if (outcome === "flag_mismatch" || outcome === "identity") {
       profileWarnings++;
-      continue;
-    }
-    profiles++;
+      // A held owner already has a persistent review marker. Do not retry
+      // this card during unrelated batches. Only remove the exact pending token.
+      if (outcome === "flag_mismatch") {
+        const linked = await prisma.realworksSearcher.findMany({
+          where: { mauticContactId: contactId },
+          select: { id: true },
+        });
+        for (const row of linked) {
+          const key = CHECK + row.id;
+          await prisma.appSetting.upsert({
+            where: { key },
+            create: { key, value: "flag" },
+            update: {},
+          });
+        }
+      }
+    } else profiles++;
     const marker = markers.get(contactId);
     if (marker && typeof marker.value === "string") {
       await prisma.appSetting.deleteMany({

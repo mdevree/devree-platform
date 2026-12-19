@@ -65,6 +65,7 @@ async function bron() {
   });
   const v = record(job?.value) as SweepLease;
   return {
+    handmatig: new Set([...(v.reviewIds ?? []), ...(v.lastReviewIds ?? [])]),
     issues: new Set(review.map((r) => r.key.slice(CHECK.length))),
     known: v.lastActiveIds ?? (Array.isArray(v.knownIds) ? v.knownIds : null),
     laatsteRonde:
@@ -125,7 +126,9 @@ export async function getZoekersBalie(): Promise<ZoekOverzicht> {
         bijgewerkt: s.lastSyncedAt.toISOString(),
         controles: [
           ...controle(s, sync.known, now),
-          ...(sync.issues.has(s.id) ? ["Relatie handmatig controleren"] : []),
+          ...(sync.issues.has(s.id) || sync.handmatig.has(s.searcherId)
+            ? ["Relatie handmatig controleren"]
+            : []),
         ],
         verzonden: Number(t?.sent || 0),
         bekeken: Number(t?.viewed || 0),
@@ -159,7 +162,8 @@ export async function getZoekDetail(id: string): Promise<ZoekDetail | null> {
       : null,
   ]);
   const issues = controle(s, sync.known, Date.now());
-  if (sync.issues.has(s.id)) issues.push("Relatie handmatig controleren");
+  if (sync.issues.has(s.id) || sync.handmatig.has(s.searcherId))
+    issues.push("Relatie handmatig controleren");
   const identity = s.mauticContactId ? koppelControle(s.raw, card) : null;
   if (identity) issues.push(identity);
   let extra: string[] | null = null;

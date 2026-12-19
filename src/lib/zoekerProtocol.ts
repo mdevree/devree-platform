@@ -12,7 +12,11 @@ export type Page = {
   total: number;
   searcherId: string;
 };
-export type Ack = Page & { ids: string[]; published?: boolean };
+export type Ack = Page & {
+  ids: string[];
+  published?: boolean;
+  review?: boolean;
+};
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const unique = (v: unknown): v is string[] =>
   Array.isArray(v) &&
@@ -126,7 +130,7 @@ export function accepts(current: SweepLease, next: SweepState) {
     next.phase === "results" &&
     next.page === 1 &&
     clean &&
-    !a?.published
+    !settled(a)
   )
     return true;
   if (
@@ -146,7 +150,7 @@ export function accepts(current: SweepLease, next: SweepState) {
   const all = [...(s.resultIds || []), ...a.ids];
   if (all.length === a.total)
     return (
-      !!a.published &&
+      settled(a) &&
       next.index === s.index + 1 &&
       next.phase === "detail" &&
       next.page === 1 &&
@@ -168,4 +172,75 @@ export function v2Allowed(secret: string | null) {
     !!secret &&
     secret === process.env.N8N_WEBHOOK_SECRET
   );
+}
+
+// A review is an explicit, durable exception. It is not a successful Mautic write.
+export function settled(ack?: Ack) {
+  return (
+    !!ack &&
+    ack.phase === "results" &&
+    (ack.published === true) !== (ack.review === true)
+  );
+}
+
+// A partial capture has no reliable sequence number. Once managed, a searcher
+// is refreshed from Realworks by the durable round, never by a stale replay.
+export function managedIds(lease: SweepLease) {
+  return new Set([
+    ...(lease.managedIds ?? []),
+    ...(lease.protocol === 2 ? (lease.state?.ids ?? []) : []),
+  ]);
+}
+export function partitionCaptures(
+  lease: SweepLease,
+  batch: { searchers: unknown[]; results: unknown[] },
+) {
+  const managed = managedIds(lease);
+  const searchers = batch.searchers.filter(
+    (x) => !managed.has(normalizeSearcher(x).searcherId ?? ""),
+  );
+  const results = batch.results.filter(
+    (x) => !managed.has(normalizeResult(x).searcherId ?? ""),
+  );
+  return {
+    searchers,
+    results,
+    scheduled:
+      batch.searchers.length +
+      batch.results.length -
+      searchers.length -
+      results.length,
+  };
+}
+export function preferNewReader(lease: SweepLease, now: number) {
+  return (
+    !!lease.managedIds?.length &&
+    !lease.state &&
+    now < (lease.nextRunAt ?? 0) + 30 * 60000
+  );
+}
+
+export function reviewMissing(lease: SweepLease, id: unknown) {
+  const s = lease.state;
+  if (
+    lease.protocol !== 2 ||
+    !s ||
+    s.phase !== "detail" ||
+    s.page !== 1 ||
+    !id ||
+    id !== s.ids[s.index] ||
+    (lease.receipt &&
+      (lease.receipt.phase !== "detail" ||
+        lease.receipt.searcherId !== id ||
+        lease.receipt.page !== 1 ||
+        lease.receipt.published ||
+        lease.receipt.review))
+  )
+    return null;
+  return {
+    ...lease,
+    receipt: undefined,
+    state: { ...s, index: s.index + 1 },
+    reviewIds: [...new Set([...(lease.reviewIds ?? []), s.ids[s.index]])],
+  };
 }
