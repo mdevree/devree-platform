@@ -1,5 +1,5 @@
 export type PbxConfig = {
-  version: number; mode: "available" | "away"; awayUntil: string | null;
+  version: number; mode: "available" | "solo" | "away"; soloDate?: string | null; awayUntil: string | null;
   closedDates: string[]; ownerId: string | null;
 };
 export const defaultPbxConfig: PbxConfig = { version: 1, mode: "available", awayUntil: null, closedDates: [], ownerId: null };
@@ -29,7 +29,7 @@ export function effectiveMode(config: PbxConfig, now = new Date()) {
   if (!h || config.closedDates.includes(p.day) || p.minute < h[0] || p.minute >= h[1]) return "closed";
   return config.mode === "away" && config.awayUntil && Date.parse(config.awayUntil) > now.getTime() ? "away" : "available";
 }
-function amsterdamTime(day: string, minutes: number) {
+export function amsterdamTime(day: string, minutes: number) {
   const desired = Date.parse(day + "T00:00:00Z") + minutes * 60000;
   let t = desired;
   for (let n = 0; n < 3; n++) {
@@ -64,12 +64,20 @@ export function parsePbxEvent(raw: unknown): PbxEventInput {
 export function sendingAllowed(phone: string, mode: string | undefined, testNumbers: string | undefined) {
   return mode === "live" || (mode === "test" && (testNumbers ?? "").split(",").map(normalizePbxPhone).includes(phone));
 }
-export function validateConfig(input: unknown, previous: PbxConfig): PbxConfig {
+// Normalize on read. No timer job or writes at midnight. A temporary absence
+// can overlay a solo day and resumes it only on the same Amsterdam date.
+export function currentConfig(config: PbxConfig, now = new Date()): PbxConfig {
+  const soloDate = config.soloDate === localParts(now).day ? config.soloDate : null;
+  const awayUntil = config.mode === "away" && config.awayUntil && Date.parse(config.awayUntil) > +now ? config.awayUntil : null;
+  return { ...config, mode: awayUntil ? "away" : soloDate ? "solo" : "available", soloDate, awayUntil };
+}
+export function validateConfig(input: unknown, previous: PbxConfig, now = new Date()): PbxConfig {
   const v = input as Partial<PbxConfig>;
-  if (!v || !["available", "away"].includes(v.mode ?? "")) throw new Error("Kies een geldige stand");
+  if (!v || !["available", "solo", "away"].includes(v.mode ?? "")) throw new Error("Kies een geldige stand");
   const until = v.mode === "away" ? v.awayUntil : null;
-  if (v.mode === "away" && (!until || !Number.isFinite(Date.parse(until)) || Date.parse(until) <= Date.now())) throw new Error("Kies een eindtijd in de toekomst");
+  if (v.mode === "away" && (!until || !Number.isFinite(Date.parse(until)) || typeof until !== "string" || Date.parse(until) <= +now)) throw new Error("Kies een eindtijd in de toekomst");
   const days = v.closedDates ?? previous.closedDates;
   if (!Array.isArray(days) || days.length > 366 || days.some(d => typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d) || new Date(d+"T12:00:00Z").toISOString().slice(0,10) !== d)) throw new Error("Ongeldige sluitingsdagen");
-  return { ...previous, version: previous.version + 1, mode: v.mode!, awayUntil: until ?? null, closedDates: days, ownerId: v.ownerId === undefined ? previous.ownerId : v.ownerId };
+  const soloDate = v.mode === "solo" ? localParts(now).day : v.mode === "away" ? currentConfig(previous, now).soloDate ?? null : null;
+  return { ...previous, soloDate, version: previous.version + 1, mode: v.mode!, awayUntil: until ?? null, closedDates: days, ownerId: v.ownerId === undefined ? previous.ownerId : v.ownerId };
 }

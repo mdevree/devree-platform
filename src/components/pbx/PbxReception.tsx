@@ -3,11 +3,16 @@ import { useCallback, useEffect, useState } from "react";
 import type { PbxConfig } from "@/lib/pbx/core";
 type User = { id:string; name:string };
 type Row = { id:string; taskId:string|null; kind:string; phone:string|null; receivedAt:string; contactId:number|null; contactName:string|null; notes:string|null; consentAt:string|null; conversationId:string|null; recordingHash:string|null; recordingDeletedAt:string|null; task:{status:string;dueDate:string|null;assigneeId:string;assignee:User}|null; messages:{status:string;delivery:string|null;error:string|null}[] };
-type ConfigResponse = { config:PbxConfig; effectiveMode:string; sendMode:string; heartbeat:{checkedAt:string;appliedVersion:number;pending:number;audioReady:boolean;storageReady:boolean;asteriskReady:boolean;testRouteOnly:boolean}|null };
+type ConfigResponse = {
+  agenda:{unavailable:boolean;blockedUntil:number|null;blocks:number;next:number|null}|null;
+  latestUpdate:number|null;
+  config:PbxConfig; effectiveMode:"available"|"away"|"busy"|"unknown"|"closed"; heartbeat:{checkedAt:string;appliedVersion:number;pending:number;audioReady:boolean;storageReady:boolean;asteriskReady:boolean;testRouteOnly:boolean}|null };
 const statusLabels:Record<string,string>={open:"Open",bezig:"In behandeling",wacht_op_klant:"Wacht op klant",afgerond:"Afgerond"};
 const messageLabels:Record<string,string>={pending:"Wacht op verzending",sending:"Verzenden",sent:"Verzonden aan provider",uncertain:"Uitkomst onzeker — controleer WhatsApp",failed:"Mislukt",DELIVERED:"Afgeleverd",READ:"Gelezen"};
 function localInput(iso:string|null) { if (!iso) return ""; const d=new Date(iso); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16); }
 const field="rounded border border-gray-300 px-2 py-1.5 text-sm";
+const choice = (active:boolean) => "rounded-lg border px-3 py-2 text-sm font-medium "+(active ? "border-primary bg-primary text-white" : "border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50");
+const showTime = (input:number|string) => new Date(input).toLocaleString("nl-NL",{timeZone:"Europe/Amsterdam",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 export default function PbxReception() {
   const [data,setData]=useState<ConfigResponse|null>(null),[rows,setRows]=useState<Row[]>([]),[users,setUsers]=useState<User[]>([]);
   const [tab,setTab]=useState("active"),[page,setPage]=useState(1),[total,setTotal]=useState(0),[error,setError]=useState(""),[busy,setBusy]=useState(false);
@@ -29,17 +34,34 @@ export default function PbxReception() {
   const healthy=hb&&Date.now()-Date.parse(hb.checkedAt)<90000&&hb.audioReady&&hb.storageReady&&hb.asteriskReady&&hb.appliedVersion===data?.config.version;
   const groups=new Map<string,Row[]>();for(const row of rows){const key=row.taskId||row.id;groups.set(key,[...(groups.get(key)||[]),row]);}
   return <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5" aria-label="PBX-opvang">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">PBX-opvang</h2><span className={`rounded-full px-3 py-1 text-sm ${healthy?'bg-green-50 text-green-800':'bg-amber-50 text-amber-800'}`}>{healthy?"PBX verbonden":"PBX controleren"}{hb?` · ${hb.pending} wachtend`:" · nog geen terugmelding"}</span></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">PBX-opvang</h2><span className={`rounded-full px-3 py-1 text-sm ${healthy?'bg-green-50 text-green-800':'bg-amber-50 text-amber-800'}`}>{healthy?"PBX verbonden":hb&&hb.appliedVersion!==data?.config.version?"Nieuwe stand nog niet bevestigd":"PBX controleren"}{hb?` · ${hb.pending} wachtend`:" · nog geen terugmelding"}</span></div>
     {error&&<p role="alert" className="my-3 text-sm text-red-700">{error}</p>}
     {data&&<>
-      <p className="mt-2 text-sm text-gray-600">{hb?.testRouteOnly!==false?"Testroute — het hoofdnummer is nog niet omgeschakeld.":"PBX-opvang actief op de ingestelde belroute."} WhatsApp: {data.sendMode==='off'?"verzending uit":data.sendMode==='test'?"alleen testnummers":"actief"}. AI-belassistent uit.</p>
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <div><p className="text-sm font-medium">Stand: {data.effectiveMode==='closed'?"Gesloten":data.effectiveMode==='away'?"Buiten de deur":"Beschikbaar"}</p>{data.config.mode==='away'&&data.config.awayUntil&&<p className="text-xs text-gray-500">Buiten de deur tot {new Date(data.config.awayUntil).toLocaleString('nl-NL')}</p>}</div>
-        <button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,mode:'available',awayUntil:null})}>Beschikbaar</button>
-        <label className="text-sm">Buiten de deur tot<input aria-label="Eindtijd buiten de deur" type="datetime-local" className={`ml-2 ${field}`} value={until} onChange={e=>setUntil(e.target.value)}/></label>
-        <button disabled={busy||!until} className="rounded bg-primary px-3 py-2 text-sm text-white disabled:opacity-50" onClick={()=>mutate('/api/pbx/config',{...data.config,mode:'away',awayUntil:new Date(until).toISOString()})}>Buiten de deur</button>
+      <div className="mt-4 space-y-3">
+        <p className="text-sm font-medium" aria-live="polite">
+          Planning 010 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 15 seconden"})[data.effectiveMode] ?? "Stand controleren"}
+        </p>
+        <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010">
+          {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
+            <button type="button" key={mode} disabled={busy} aria-pressed={data.config.mode===mode}
+              className={choice(data.config.mode===mode)}
+              onClick={()=>mutate('/api/pbx/config',{...data.config,mode,awayUntil:null})}>{label}</button>)}
+          <label className="flex flex-col gap-1 text-xs">Buiten de deur tot
+            <input aria-label="Eindtijd buiten de deur" type="datetime-local" className={field} value={until} onChange={e=>setUntil(e.target.value)}/>
+          </label>
+          <button type="button" disabled={busy||!until} aria-pressed={data.config.mode==="away"} className={choice(data.config.mode==="away")}
+            onClick={()=>mutate('/api/pbx/config',{...data.config,mode:'away',awayUntil:new Date(until).toISOString()})}>Buiten de deur</button>
+        </div>
+        {data.config.awayUntil&&<p className="text-sm">Tot {showTime(data.config.awayUntil)} direct naar het keuzemenu. Daarna geldt de dagplanning.</p>}
+        <div className="text-sm text-gray-600">
+          <p>In de stand ‘Alleen Melvin’ gaat 010 tijdens definitieve Realworks-afspraken direct naar het menu. Reistijd telt alleen mee als die apart is ingepland. Om middernacht vervalt deze stand.</p>
+          {data.agenda && (data.agenda.unavailable
+            ? <p role="alert" className="text-amber-800">Controleer de agenda. Bij een onleesbare agenda geldt het keuzemenu.</p>
+            : <><p>Vandaag · {data.agenda.blocks} tijdvakken met opvang{data.agenda.blockedUntil ? " · afspraak tot "+showTime(data.agenda.blockedUntil) : data.agenda.next ? " · volgend tijdvak vanaf "+showTime(data.agenda.next) : ""}.</p>
+              <p className="text-amber-800">{data.latestUpdate ? "Laatste wijziging van een agendaregel in het platform op "+showTime(data.latestUpdate)+"." : "Geen afspraken voor vandaag ontvangen."} Open de dag in Realworks na wijzigingen. Ontbrekende afspraken tellen niet mee.</p></>)}
+        </div>
       </div>
-      <details className="mt-4 text-sm"><summary className="cursor-pointer">Openingstijden en opvolging</summary><p className="my-2 text-gray-600">Ma–vr 09:00–17:30 · za 10:00–13:00 · zo gesloten. Bij beschikbaarheid rinkelen de toestellen 20 seconden. Afwijkende sluitingsdagen hieronder.</p>
+      <details className="mt-4 text-sm"><summary className="cursor-pointer">Openingstijden en opvolging</summary><p className="my-2 text-gray-600">Ma–vr 09:00–17:30 · za 10:00–13:00 · zo gesloten. Bij beschikbaarheid rinkelt de balie maximaal 15 seconden. Bij bezet volgt het menu direct. Buiten openingstijden en op sluitingsdagen geldt altijd het menu. Dit geldt alleen voor 010. Bij technische uitval kan Voys alsnog de balie bellen. De AI-belassistent staat uit. Deze route stuurt geen automatische WhatsApp.</p>
         <div className="flex flex-wrap items-end gap-3"><label>Verantwoordelijke<select className={`ml-2 ${field}`} value={owner||data.config.ownerId||''} onChange={e=>setOwner(e.target.value)}><option value="">Melvin (automatisch)</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
         <label>Sluitingsdagen (JJJJ-MM-DD, één per regel)<textarea className={`block ${field}`} placeholder={data.config.closedDates.join('\n')||'Geen uitzonderingen'} value={closed} onChange={e=>setClosed(e.target.value)}/></label>
         <button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,ownerId:owner||data.config.ownerId,closedDates:closed.trim()?closed.split(/[\s,]+/).filter(Boolean):data.config.closedDates})}>Instellingen opslaan</button>

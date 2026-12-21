@@ -5,12 +5,16 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { pbxServiceAuthorized } from "@/lib/pbx/auth";
 import { getPbxConfig } from "@/lib/pbx/store";
-import { effectiveMode, validateConfig } from "@/lib/pbx/core";
+import { schedule } from "@/lib/pbx/schedule";
+import { validateConfig } from "@/lib/pbx/core";
 export async function GET(req: Request) {
-  if (!pbxServiceAuthorized(req) && !await auth()) return new Response(null, { status: 401 });
-  const config = await getPbxConfig();
+  const service = pbxServiceAuthorized(req);
+  if (!service && !await auth()) return new Response(null, { status: 401 });
+  const { config, routing, effectiveMode, agenda, latestUpdate } = await schedule(await getPbxConfig());
+  const headers = { "Cache-Control":"private, no-store" };
+  if (service) return NextResponse.json({config:{...config,routing}}, {headers});
   const heartbeat = await prisma.appSetting.findUnique({ where: { key: "pbx.reception.heartbeat" } });
-  return NextResponse.json({ config, effectiveMode: effectiveMode(config), heartbeat: heartbeat?.value ?? null, sendMode: process.env.PBX_SEND_MODE || "off" });
+  return NextResponse.json({ config, effectiveMode, agenda, latestUpdate, heartbeat: heartbeat?.value ?? null, sendMode: process.env.PBX_SEND_MODE || "off" }, {headers});
 }
 export async function PATCH(req: Request) {
   if (!await auth()) return new Response(null, { status: 401 });
