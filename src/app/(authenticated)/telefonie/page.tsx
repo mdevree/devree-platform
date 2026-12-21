@@ -18,6 +18,7 @@ import {
   PencilIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import WebPhone from "@/components/pbx/WebPhone";
 import PbxReception from "@/components/pbx/PbxReception";
 import ProjectSelector from "@/components/projects/ProjectSelector";
 
@@ -747,6 +748,7 @@ export default function TelefoniePage() {
         </button>
       </div>
 
+      <WebPhone />
       <PbxReception />
 
       {/* Filters */}
