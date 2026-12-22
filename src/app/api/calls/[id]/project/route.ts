@@ -16,10 +16,11 @@ export async function PATCH(
   }
 
   const { id } = await params;
+  if (id.toLowerCase().startsWith("pbxspraak-")) return NextResponse.json({error:"Afgeschermd gesprek"},{status:403});
   const { projectId } = await request.json();
 
   const call = await prisma.call.update({
-    where: { id },
+    where: { id, NOT:{id:{startsWith:"pbxspraak-"}} },
     data: { projectId: projectId || null },
     include: {
       project: { select: { id: true, name: true, status: true } },

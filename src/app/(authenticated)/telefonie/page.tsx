@@ -694,6 +694,7 @@ export default function TelefoniePage() {
         </span>
       );
     }
+    if (reason === "pbx-201") return <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs text-primary">PBX 201</span>;
     if (reason === "completed" || reason === "answered") {
       return (
         <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700">
@@ -893,7 +894,7 @@ export default function TelefoniePage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-sm">
-                    {call.project ? (
+                    {call.reason === "pbx-201" ? <span className="text-xs text-gray-500">Persoonlijk</span> : call.project ? (
                       <a
                         href={`/projecten/${call.project.id}`}
                         className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100"
@@ -930,7 +931,7 @@ export default function TelefoniePage() {
                         Notitie{call._count?.notes > 0 && <span className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-green-600 text-[9px] font-bold text-white">{call._count.notes}</span>}
                       </button>
 
-                      {call.contactMissing ? null : call.mauticContactId ? (
+                      {call.reason === "pbx-201" || call.contactMissing ? null : call.mauticContactId ? (
                         <>
                           <button
                             onClick={() =>

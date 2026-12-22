@@ -1,15 +1,18 @@
+import { digest } from "@/lib/pbx/spraak";
 import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory } from "@/lib/callHistoryFilter";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { isAuthorized } from "@/lib/apiAuth";
+import { auth } from "@/lib/auth";
 
 /**
  * GET /api/calls
  * Haal call history op met paginatie en filters
  */
 export async function GET(request: NextRequest) {
-  if (!await isAuthorized(request)) {
+  const webhook = !!process.env.N8N_WEBHOOK_SECRET && request.headers.get("x-webhook-secret")===process.env.N8N_WEBHOOK_SECRET;
+  const session = webhook ? null : await auth();
+  if (!webhook && !session) {
     return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
   }
 
@@ -24,6 +27,9 @@ export async function GET(request: NextRequest) {
   const projectId = searchParams.get("projectId");
 
   const where = visibleCallHistory();
+  const id = session?.user?.id;
+  const owner = id && id === process.env.WEBPHONE_USER_ID && (await prisma.user.findUnique({where:{id},select:{active:true}}))?.active
+    ? "pbx-owner-"+digest(id) : null;
 
   if (direction) where.direction = direction;
   if (reason) where.reason = reason;
@@ -44,9 +50,11 @@ export async function GET(request: NextRequest) {
     ] }];
   }
 
+  const effective = {AND:[where,{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
+    ...(owner ? [{destinationUser:owner}] : [])]}]};
   const [calls, total] = await Promise.all([
     prisma.call.findMany({
-      where,
+      where:effective,
       include: {
         project: { select: { id: true, name: true, status: true } },
         _count: { select: { notes: true } },
@@ -55,7 +63,7 @@ export async function GET(request: NextRequest) {
       skip: (page - 1) * limit,
       take: limit,
     }),
-    prisma.call.count({ where }),
+    prisma.call.count({where:effective}),
   ]);
 
   return NextResponse.json({

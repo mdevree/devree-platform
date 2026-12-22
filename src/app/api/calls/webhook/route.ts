@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
     const destinationUser =
       data.destination?.target?.user_emails?.[0] || data.destinationUser || null;
 
-    if (typeof callId !== "string" || !/^[A-Za-z0-9._:-]{1,150}$/.test(callId) || !Number.isFinite(timestamp.getTime())) {
+    if (typeof callId !== "string" || callId.toLowerCase().startsWith("pbxspraak-") || !/^[A-Za-z0-9._:-]{1,150}$/.test(callId) || !Number.isFinite(timestamp.getTime())) {
       return NextResponse.json(
         { error: "Ongeldig gespreks-ID of tijdstip" },
         { status: 400 }

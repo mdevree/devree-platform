@@ -17,10 +17,11 @@ export async function PATCH(
   }
 
   const { id } = await params;
+  if (id.toLowerCase().startsWith("pbxspraak-")) return NextResponse.json({error:"Afgeschermd gesprek"},{status:403});
   const { mauticContactId, contactName } = await request.json();
 
   const call = await prisma.call.update({
-    where: { id },
+    where: { id, NOT:{id:{startsWith:"pbxspraak-"}} },
     data: {
       mauticContactId: mauticContactId ?? null,
       contactName: contactName ?? null,

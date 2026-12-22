@@ -45,7 +45,7 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
   }
 
   if (typeof params.oproep === "string") {
-    const storedCall = await prisma.call.findUnique({ where: { id: params.oproep }, select: { ...fields,
+    const storedCall = await prisma.call.findUnique({ where: { id: params.oproep, NOT: { id: { startsWith:"pbxspraak-" } } }, select: { ...fields,
       notes: { orderBy: { createdAt: "desc" }, select: { id: true, note: true, createdAt: true, createdBy: true } } } });
     if (!storedCall) return <main className="p-4"><p>Oproep niet gevonden.</p><Link className={button} href={link(page)}>Terug naar gesprekken</Link></main>;
     const [call] = await resolveCallNames([storedCall]);
@@ -70,7 +70,7 @@ export default async function Page({ searchParams }: { searchParams: Params }) {
 
 
   const storedCalls = await prisma.call.findMany({
-    where: { AND: [visibleCallHistory(), callSearch(q, await callNameFilter(q))] },
+    where: { AND: [{ NOT: { id: { startsWith:"pbxspraak-" } } }, visibleCallHistory(), callSearch(q, await callNameFilter(q))] },
     orderBy: [{ timestamp: "desc" }, { id: "desc" }], take: pageSize + 1, skip: (page - 1) * pageSize, select: fields,
   });
   const calls = await resolveCallNames(storedCalls.slice(0, pageSize));

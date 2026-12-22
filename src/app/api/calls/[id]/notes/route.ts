@@ -36,7 +36,10 @@ export async function GET(
   const { id } = await params;
   const call = await findCall(id);
 
-  if (!call) {
+  if (!call || (call.id.startsWith("pbxspraak-") && (!session?.user?.id ||
+    session.user.id!==process.env.WEBPHONE_USER_ID ||
+    call.destinationUser!=="pbx-owner-"+createHash("sha256").update(session.user.id).digest("hex") ||
+    !(await prisma.user.findUnique({where:{id:session.user.id},select:{active:true}}))?.active))) {
     return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
   }
 
@@ -75,7 +78,10 @@ export async function POST(
   // Zoek call op interne id OF Voys callId
   const call = await findCall(id);
 
-  if (!call) {
+  if (!call || (call.id.startsWith("pbxspraak-") && (!session?.user?.id ||
+    session.user.id!==process.env.WEBPHONE_USER_ID ||
+    call.destinationUser!=="pbx-owner-"+createHash("sha256").update(session.user.id).digest("hex") ||
+    !(await prisma.user.findUnique({where:{id:session.user.id},select:{active:true}}))?.active))) {
     return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
   }
 
@@ -99,7 +105,7 @@ export async function POST(
 
   // Roep webhook aan als geconfigureerd
   const webhookUrl = process.env.CALL_NOTE_WEBHOOK_URL;
-  if (webhookUrl) {
+  if (webhookUrl && !call.id.startsWith("pbxspraak-")) {
     try {
       await fetch(webhookUrl, {
         method: "POST",
@@ -152,7 +158,10 @@ export async function DELETE(
   const { noteId } = await request.json();
 
   const call = await findCall(id);
-  if (!call) {
+  if (!call || (call.id.startsWith("pbxspraak-") && (!session?.user?.id ||
+    session.user.id!==process.env.WEBPHONE_USER_ID ||
+    call.destinationUser!=="pbx-owner-"+createHash("sha256").update(session.user.id).digest("hex") ||
+    !(await prisma.user.findUnique({where:{id:session.user.id},select:{active:true}}))?.active))) {
     return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
   }
 
