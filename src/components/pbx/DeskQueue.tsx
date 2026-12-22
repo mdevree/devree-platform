@@ -98,7 +98,7 @@ export default function DeskQueue(){
     </div>
     <div role="status" aria-live="polite">
       {notice && <p className="mt-3 text-amber-800">{notice}</p>}
-      {connected && <p className="mt-3 font-medium">{rows.length===0?"Geen nieuwe wachtenden op 010":rows.length===1?"1 beller wacht":rows.length+" bellers wachten"}</p>}
+      {connected && <p className="mt-3 font-medium">{rows.length===0?"Geen nieuwe wachtenden":rows.length===1?"1 beller wacht":rows.length+" bellers wachten"}</p>}
     </div>
     {[...rows].sort((a,b)=>Number(b.key===priority)-Number(a.key===priority)).map(row=><div key={row.key} className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
       <div><strong>{row.name||row.number}</strong>{row.name && <span> · {row.number}</span>}

@@ -6,11 +6,11 @@ import { normalizePbxPhone, sendingAllowed } from "./core";
 import { purgeRecordings } from "./recordings";
 export async function processPbxOutbox() {
   await prisma.pbxOutbox.updateMany({ where: { status: "sending", claimedAt: { lt: new Date(Date.now() - 120000) } }, data: { status: "uncertain", error: "Verzenduitkomst onzeker; controleer de WhatsApp-conversatie voor opnieuw verzenden." } });
-  const contacts = await prisma.pbxRequest.findMany({ where: { phone: { not: null }, contactCheckedAt: null }, take: 2, orderBy: { receivedAt: "asc" } });
+  const contacts = await prisma.pbxRequest.findMany({ where: { phone: { not: null }, contactId: null, contactCheckedAt: null }, take: 2, orderBy: { receivedAt: "asc" } });
   for (const row of contacts) {
     let contact;
     try { contact = await searchContactByPhone(row.phone!, true); } catch { continue; }
-    await prisma.pbxRequest.update({ where: { id: row.id }, data: { contactCheckedAt: new Date(), ...(contact ? { contactId: contact.id, contactName: `${contact.firstname} ${contact.lastname}`.trim() } : {}) } });
+    await prisma.pbxRequest.updateMany({ where: { id: row.id, contactId: null, contactCheckedAt: null }, data: { contactCheckedAt: new Date(), ...(contact ? { contactId: contact.id, contactName: `${contact.firstname} ${contact.lastname}`.trim() } : {}) } });
   }
   const testPhones=(process.env.PBX_TEST_NUMBERS||"").split(",").map(normalizePbxPhone).filter((p):p is string=>!!p);
   const jobs = await prisma.pbxOutbox.findMany({ where: { status: "pending", ...(process.env.PBX_SEND_MODE === "live" ? {} : {phone:{in:process.env.PBX_SEND_MODE === "test" ? testPhones : []}}) }, orderBy: { createdAt: "asc" }, take: 20 });

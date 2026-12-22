@@ -1,3 +1,4 @@
+import { missingPeer, phoneHints } from "@/lib/pbx/phoneCards";
 import { automaticSpeechIds, speechAccess, speechLinks } from "@/lib/pbx/spraakView";
 import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory } from "@/lib/callHistoryFilter";
@@ -77,8 +78,14 @@ export async function GET(request: NextRequest) {
     prisma.call.count({where:effective}),
   ]);
 
+  const numbers = calls.map(call => {
+    if (!telephoneView || !shared || webhook) return null;
+    const pair = attached?.get(call.id);
+    return missingPeer(call, automaticIds.has(call.id) || Boolean(pair && automaticIds.has(pair.id)));
+  });
+  const [named, hints] = await Promise.all([resolveCallNames(calls), phoneHints(numbers)]);
   return NextResponse.json({
-    calls: (await resolveCallNames(calls)).map(call => {
+    calls: named.map((call,index) => {
       const pair = attached?.get(call.id);
       if (!telephoneView || !shared) {
         return owner && pair ? { ...call, private201: { id: pair.id, notes: pair._count.notes } } : call;
@@ -89,6 +96,7 @@ export async function GET(request: NextRequest) {
       const private201 = owner && pair ? { id: pair.id, notes: pair._count.notes - (linkedAutomatic ? 1 : 0) } : undefined;
       return {
         ...call,
+        phoneCards: hints.get(numbers[index] ?? ""),
         ...(readOnly201 ? { destinationUser: null } : {}),
         _count: { notes: readOnly201 ? 1 : call._count.notes + (linkedAutomatic ? 1 : 0) },
         ...(readOnly201 ? { readOnly201: true } : {}),

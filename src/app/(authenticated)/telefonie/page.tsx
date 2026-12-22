@@ -25,6 +25,9 @@ import WebPhone from "@/components/pbx/WebPhone";
 import PbxReception from "@/components/pbx/PbxReception";
 import ProjectSelector from "@/components/projects/ProjectSelector";
 
+import PhoneCards from "@/components/pbx/PhoneCards";
+import type { PhoneCards as Options } from "@/lib/pbx/phoneCards";
+
 interface Project {
   id: string;
   name: string;
@@ -32,6 +35,7 @@ interface Project {
 }
 
 interface Call {
+  phoneCards?: Options;
   id: string;
   callId: string;
   timestamp: string;
@@ -355,7 +359,8 @@ export default function TelefoniePage() {
     setNoteReadOnly(!!call.readOnly201);
     setNotePrivate(privateView);
     setAutomatic201(null);
-    setNoteCallName(call.contactName || call.callerNumber || call.destinationNumber);
+    setNoteCallName((call.reason !== "pbx-201" && call.contactName) ||
+      (call.direction === "inbound" ? call.callerNumber : call.destinationNumber));
     setShowNoteModal(true);
     setNotes([]);
     setNewNote("");
@@ -898,7 +903,7 @@ export default function TelefoniePage() {
                         ? call.callerNumber
                         : call.destinationNumber}
                     </span>
-                    {call.callerName && (
+                    {call.direction === "inbound" && call.callerName && (
                       <span className="ml-2 text-gray-500">
                         ({call.callerName})
                       </span>
@@ -916,8 +921,17 @@ export default function TelefoniePage() {
                         className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
                       >
                         <UserCircleIcon className="h-4 w-4" />
-                        {call.contactName || "Gekoppeld contact"}
+                        {call.contactName || "Gekoppeld · naam ontbreekt"}
                       </button>
+                    ) : call.phoneCards ? (
+                      <PhoneCards options={call.phoneCards} link={call.reason==="pbx-201" ? undefined : async (card)=>{
+                        const response=await fetch("/api/calls/"+call.id+"/contact",{
+                          method:"PATCH",headers:{"Content-Type":"application/json"},
+                          body:JSON.stringify({mauticContactId:card.id,fromPhone:true,card}),
+                        });
+                        if (!response.ok) throw new Error();
+                        await fetchCalls();
+                      }}/>
                     ) : (
                       <span className="text-gray-400">{call.contactName || "-"}</span>
                     )}
@@ -960,7 +974,7 @@ export default function TelefoniePage() {
                         Notitie{call._count?.notes > 0 && <span className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-green-600 text-[9px] font-bold text-white">{call._count.notes}</span>}
                       </button>
 
-                      {call.reason === "pbx-201" || call.contactMissing ? null : call.mauticContactId ? (
+                      {call.reason === "pbx-201" || call.contactMissing || call.phoneCards ? null : call.mauticContactId ? (
                         <>
                           <button
                             onClick={() =>

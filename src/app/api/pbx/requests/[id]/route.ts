@@ -1,9 +1,12 @@
+import { dutchNumber, readCards, sameChoice } from "@/lib/pbx/phoneCards";
+import { speechAccess } from "@/lib/pbx/spraakView";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getContact } from "@/lib/mautic";
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!await auth()) return new Response(null, { status: 401 });
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
   const { id } = await params;
   const row = await prisma.pbxRequest.findUnique({ where: { id }, include: { task: true } });
   if (!row) return new Response(null, { status: 404 });
@@ -25,6 +28,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     } });
   } else if (b.contactId !== undefined) {
     if (!Number.isSafeInteger(b.contactId) || b.contactId < 1) return new Response(null,{status:400});
+    if (b.fromPhone === true) {
+      const {shared} = await speechAccess(session.user?.id,true);
+      if (!shared) return new Response(null,{status:403});
+      const phone = dutchNumber(row.phone);
+      if (!phone || row.contactId || row.contactName) return new Response(null,{status:409});
+      const fresh = await readCards(phone).catch(()=>null);
+      const card = sameChoice(fresh,b.contactId,b.card);
+      if (!card) return new Response(null,{status:409});
+      const result = await prisma.pbxRequest.updateMany({
+        where:{id,updatedAt:row.updatedAt,contactId:null},
+        data:{contactId:card.id,contactName:card.name||null,contactCheckedAt:new Date()},
+      });
+      return new Response(null,{status:result.count===1 ? 204 : 409});
+    }
     const c = await getContact(b.contactId);
     if (!c) return new Response(null,{status:404});
     await prisma.pbxRequest.update({where:{id},data:{contactId:c.id,contactName:`${c.firstname} ${c.lastname}`.trim()}});

@@ -4,8 +4,10 @@ import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline";
 import { callbackUpdate } from "./CallbackDialog";
 import PhonePanel from "./PhonePanel";
 import type { PbxConfig } from "@/lib/pbx/core";
+import PhoneCards from "@/components/pbx/PhoneCards";
+import type { PhoneCards as Options } from "@/lib/pbx/phoneCards";
 type User = { id:string; name:string };
-type Row = { id:string; taskId:string|null; kind:string; phone:string|null; receivedAt:string; contactId:number|null; contactName:string|null; notes:string|null; consentAt:string|null; conversationId:string|null; recordingHash:string|null; recordingDeletedAt:string|null; task:{status:string;dueDate:string|null;assigneeId:string;assignee:User}|null; messages:{status:string;delivery:string|null;error:string|null}[] };
+type Row = { phoneCards?:Options; id:string; taskId:string|null; kind:string; phone:string|null; receivedAt:string; contactId:number|null; contactName:string|null; notes:string|null; consentAt:string|null; conversationId:string|null; recordingHash:string|null; recordingDeletedAt:string|null; task:{status:string;dueDate:string|null;assigneeId:string;assignee:User}|null; messages:{status:string;delivery:string|null;error:string|null}[] };
 type ConfigResponse = {
   agenda:{unavailable:boolean;blockedUntil:number|null;blocks:number;next:number|null}|null;
   latestUpdate:number|null;
@@ -54,9 +56,9 @@ export default function PbxReception() {
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 30 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 30 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
-        <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010">
+        <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010 en 0181">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
             <button type="button" key={mode} disabled={busy} aria-pressed={data.config.mode===mode}
               className={choice(data.config.mode===mode)}
@@ -69,7 +71,7 @@ export default function PbxReception() {
         </div>
         {data.config.awayUntil&&<p className="text-sm">Tot {showTime(data.config.awayUntil)} direct naar het keuzemenu. Daarna geldt de dagplanning.</p>}
         <div className="text-sm text-gray-600">
-          <p>In de stand ‘Alleen Melvin’ gaat 010 tijdens definitieve Realworks-afspraken direct naar het menu. Reistijd telt alleen mee als die apart is ingepland. Om middernacht vervalt deze stand.</p>
+          <p>In de stand ‘Alleen Melvin’ gaan beide lijnen tijdens definitieve Realworks-afspraken direct naar het menu. Reistijd telt alleen mee als die apart is ingepland. Om middernacht vervalt deze stand.</p>
           {data.agenda && (data.agenda.unavailable
             ? <p role="alert" className="text-amber-800">Controleer de agenda. Bij een onleesbare agenda geldt het keuzemenu.</p>
             : <><p>Vandaag · {data.agenda.blocks} tijdvakken met opvang{data.agenda.blockedUntil ? " · afspraak tot "+showTime(data.agenda.blockedUntil) : data.agenda.next ? " · volgend tijdvak vanaf "+showTime(data.agenda.next) : ""}.</p>
@@ -88,6 +90,9 @@ export default function PbxReception() {
       <div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{first.contactName||first.phone||"Nummer ontbreekt — uitzoeken"}</strong> <span className="text-sm text-gray-500">{first.contactName&&first.phone} · {calls.length} {calls.length===1?'oproep':'oproepen'}</span></div>
       {first.task&&<div className="flex flex-wrap gap-2"><select aria-label="Status terugbeltaak" disabled={busy} className={field} value={first.task.status} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{status:e.target.value})}>{Object.entries(statusLabels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><select aria-label="Verantwoordelijke terugbeltaak" disabled={busy} className={field} value={first.task.assigneeId} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{assigneeId:e.target.value})}>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select><input aria-label="Opvolgen uiterlijk" className={field} type="datetime-local" defaultValue={localInput(first.task.dueDate)} key={first.task.dueDate} onBlur={e=>{if(e.target.value&&new Date(e.target.value).toISOString()!==first.task?.dueDate)void mutate(`/api/pbx/requests/${first.id}`,{dueDate:new Date(e.target.value).toISOString()});}}/></div>}</div>
       {calls.map(r=><div key={r.id} className="mt-3 border-t pt-2 text-sm"><p>{new Date(r.receivedAt).toLocaleString('nl-NL')} · {r.kind==='manual'?'Intern terugbelverzoek':r.kind==='callback'?'Terugbelverzoek':r.kind==='viewing'?'Woninglink':'Gemiste oproep'}{r.kind!=='manual' && (r.consentAt?' · WhatsApp gevraagd':' · Geen WhatsApp gevraagd')}</p>
+        {r.phoneCards && <PhoneCards options={r.phoneCards} link={async card=>{
+          await mutate('/api/pbx/requests/'+r.id,{contactId:card.id,fromPhone:true,card});
+        }}/>}
         {r.kind==='manual' && r.notes && <p className="mt-2 whitespace-pre-wrap break-words text-gray-800">{r.notes}</p>}
         {r.messages.map((m,i)=><p key={i} className={m.status==='uncertain'||m.status==='failed'?'text-amber-800':'text-gray-600'}>WhatsApp: {messageLabels[m.delivery==='READ'||m.delivery==='DELIVERED'?m.delivery:m.status]||m.status}{m.error?` — ${m.error}`:''}</p>)}
         {r.kind==='manual'?null:r.recordingDeletedAt?<p className="text-gray-500">Opname verwijderd na bewaartermijn.</p>:r.recordingHash?<audio className="my-2 max-w-full" controls preload="none" src={`/api/pbx/requests/${r.id}/recording`}/>:<p className="text-gray-500">Geen opname beschikbaar.</p>}

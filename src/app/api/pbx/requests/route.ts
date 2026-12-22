@@ -1,8 +1,11 @@
+import { dutchNumber, phoneHints } from "@/lib/pbx/phoneCards";
+import { speechAccess } from "@/lib/pbx/spraakView";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 export async function GET(req: Request) {
-  if (!await auth()) return new Response(null, { status: 401 });
+  const session = await auth();
+  if (!session) return new Response(null, { status: 401 });
   const url = new URL(req.url);
   const page = Math.max(1, Math.min(10000, Math.floor(Number(url.searchParams.get("page"))) || 1));
   const status = url.searchParams.get("status") || "active";
@@ -14,5 +17,8 @@ export async function GET(req: Request) {
   const outbox = await prisma.pbxOutbox.findMany({ where: { requestId: { in: rows.map(r => r.id) } }, select: { requestId: true, status:true, error:true, providerMsgId:true } });
   const providerIds = outbox.flatMap(o=>o.providerMsgId ? [o.providerMsgId] : []);
   const messages = await prisma.waMessage.findMany({ where: { evolutionMsgId: { in: providerIds } }, select: { evolutionMsgId:true, deliveryStatus:true } });
-  return NextResponse.json({ rows: rows.map(r=>({ ...r, messages: outbox.filter(o=>o.requestId===r.id).map(o=>({ ...o, delivery: messages.find(m=>m.evolutionMsgId===o.providerMsgId)?.deliveryStatus ?? null })) })), total, page });
+  const {shared} = await speechAccess(session.user?.id, true);
+  const numbers = rows.map(r => shared && !r.contactId && !r.contactName ? dutchNumber(r.phone) : null);
+  const hints = await phoneHints(numbers);
+  return NextResponse.json({ rows: rows.map((r,i)=>({ ...r, phoneCards: hints.get(numbers[i] ?? ""), messages: outbox.filter(o=>o.requestId===r.id).map(o=>({ ...o, delivery: messages.find(m=>m.evolutionMsgId===o.providerMsgId)?.deliveryStatus ?? null })) })), total, page }, {headers:{"Cache-Control":"private, no-store"}});
 }
