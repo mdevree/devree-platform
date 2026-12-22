@@ -1,5 +1,4 @@
-import { pairedRows, pairPrefix } from "@/lib/pbx/spraakPair";
-import { digest } from "@/lib/pbx/spraak";
+import { automaticSpeechIds, speechAccess, speechLinks } from "@/lib/pbx/spraakView";
 import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory } from "@/lib/callHistoryFilter";
 import { NextRequest, NextResponse } from "next/server";
@@ -28,9 +27,8 @@ export async function GET(request: NextRequest) {
   const projectId = searchParams.get("projectId");
 
   const where = visibleCallHistory();
-  const id = session?.user?.id;
-  const owner = id && id === process.env.WEBPHONE_USER_ID && (await prisma.user.findUnique({where:{id},select:{active:true}}))?.active
-    ? "pbx-owner-"+digest(id) : null;
+  const telephoneView = searchParams.get("weergave") === "telefonie";
+  const { owner, shared } = await speechAccess(session?.user?.id, telephoneView && !webhook);
 
   if (direction) where.direction = direction;
   if (reason) where.reason = reason;
@@ -51,27 +49,20 @@ export async function GET(request: NextRequest) {
     ] }];
   }
 
-  let attached = new Map<string,{id:string,notes:number}>();
-  if (owner) {
-    const links = await prisma.pbxEvent.findMany({
-      where:{id:{startsWith:pairPrefix}},select:{id:true,callId:true}
-    });
-    if (links.length) {
-      const rows = await prisma.call.findMany({
-        where:{id:{in:links.flatMap(link=>[link.id.slice(pairPrefix.length),link.callId])}},
-        select:{id:true,callId:true,direction:true,callerNumber:true,destinationNumber:true,
-          status:true,reason:true,timestamp:true,updatedAt:true,destinationUser:true,_count:{select:{notes:true}}}
-      });
-      attached = pairedRows(links,rows,owner);
-    }
-  }
-  const hidden = [...attached.values()].map(item=>item.id);
-  if(search && /^pbx(?: 201)?$/i.test(search.trim()) && attached.size) {
-    where.AND = [{OR:[{id:{in:[...attached.keys()]}},{contactName:{contains:search}},
+  const viewer = shared || owner;
+  const [attached, automaticIds] = await Promise.all([
+    viewer ? speechLinks(viewer) : null,
+    shared ? automaticSpeechIds(shared) : new Set<string>(),
+  ]);
+  const visiblePairs = [...(attached ?? [])].filter(([, pbx]) => owner || automaticIds.has(pbx.id));
+  const hidden = visiblePairs.map(([, pbx]) => pbx.id);
+  if (search && /^pbx(?: 201)?$/i.test(search.trim()) && visiblePairs.length) {
+    where.AND = [{OR:[{id:{in:visiblePairs.map(([id]) => id)}},{contactName:{contains:search}},
       {callerName:{contains:search}},await callNameFilter(search)]}];
   }
   const effective = {AND:[where,...(hidden.length?[{id:{notIn:hidden}}]:[]),{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
-    ...(owner ? [{destinationUser:owner}] : [])]}]};
+    ...(owner ? [{destinationUser:owner}] : []),
+    ...(!owner && automaticIds.size ? [{id:{in:[...automaticIds]}}] : [])]}]};
   const [calls, total] = await Promise.all([
     prisma.call.findMany({
       where:effective,
@@ -87,8 +78,23 @@ export async function GET(request: NextRequest) {
   ]);
 
   return NextResponse.json({
-    calls: (await resolveCallNames(calls)).map(c=>attached.has(c.id)
-      ? {...c,private201:attached.get(c.id)} : c),
+    calls: (await resolveCallNames(calls)).map(call => {
+      const pair = attached?.get(call.id);
+      if (!telephoneView || !shared) {
+        return owner && pair ? { ...call, private201: { id: pair.id, notes: pair._count.notes } } : call;
+      }
+      const linkedAutomatic = pair && automaticIds.has(pair.id);
+      const standaloneAutomatic = automaticIds.has(call.id);
+      const readOnly201 = standaloneAutomatic && !owner;
+      const private201 = owner && pair ? { id: pair.id, notes: pair._count.notes - (linkedAutomatic ? 1 : 0) } : undefined;
+      return {
+        ...call,
+        ...(readOnly201 ? { destinationUser: null } : {}),
+        _count: { notes: readOnly201 ? 1 : call._count.notes + (linkedAutomatic ? 1 : 0) },
+        ...(readOnly201 ? { readOnly201: true } : {}),
+        ...(private201 ? { private201 } : {}),
+      };
+    }),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   },{headers:{"Cache-Control":"private, no-store"}});
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { automaticNote, isRealSpeech, speechAccess, speechLinks } from "@/lib/pbx/spraakView";
 
 function isAuthorized(request: NextRequest, session: unknown): boolean {
   if (session) return true;
@@ -35,20 +36,40 @@ export async function GET(
 
   const { id } = await params;
   const call = await findCall(id);
+  const notFound = () => NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
+  if (!call) return notFound();
 
-  if (!call || (call.id.startsWith("pbxspraak-") && (!session?.user?.id ||
-    session.user.id!==process.env.WEBPHONE_USER_ID ||
-    call.destinationUser!=="pbx-owner-"+createHash("sha256").update(session.user.id).digest("hex") ||
-    !(await prisma.user.findUnique({where:{id:session.user.id},select:{active:true}}))?.active))) {
-    return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
+  const webhook = !!process.env.N8N_WEBHOOK_SECRET &&
+    request.headers.get("x-webhook-secret") === process.env.N8N_WEBHOOK_SECRET;
+  const telephoneView = !webhook && request.nextUrl.searchParams.get("weergave") === "telefonie";
+  const privateView = telephoneView && request.nextUrl.searchParams.get("prive") === "1";
+  const isPbx = call.id.startsWith("pbxspraak-");
+  const { owner, shared } = isPbx || telephoneView
+    ? await speechAccess(session?.user?.id, telephoneView)
+    : { owner: null, shared: null };
+  const ownsCall = owner !== null && call.destinationUser === owner;
+  let automatic201 = null;
+  if (shared && !privateView) {
+    const source = isPbx ? call : (await speechLinks(shared, call.id)).get(call.id);
+    if (source) automatic201 = await automaticNote(source, shared);
+  }
+  if (isPbx && !ownsCall) {
+    if (!automatic201) return notFound();
+    return NextResponse.json({ notes: [], automatic201, readOnly201: true },
+      { headers: { "Cache-Control": "private, no-store" } });
   }
 
   const notes = await prisma.callNote.findMany({
-    where: { callId: call.id },
+    where: {
+      callId: call.id,
+      ...(telephoneView && isPbx && owner && isRealSpeech(call, owner) &&
+        (shared || privateView) ? { NOT: { id: call.id + "-note" } } : {}),
+    },
     orderBy: { createdAt: "desc" },
   });
 
-  return NextResponse.json({ notes });
+  return NextResponse.json({ notes, ...(automatic201 ? { automatic201 } : {}) },
+    { headers: { "Cache-Control": "private, no-store" } });
 }
 
 /**
@@ -156,6 +177,9 @@ export async function DELETE(
 
   const { id } = await params;
   const { noteId } = await request.json();
+  if (typeof noteId !== "string" || !noteId) {
+    return NextResponse.json({ error: "Ongeldige notitie" }, { status: 400 });
+  }
 
   const call = await findCall(id);
   if (!call || (call.id.startsWith("pbxspraak-") && (!session?.user?.id ||
@@ -163,6 +187,11 @@ export async function DELETE(
     call.destinationUser!=="pbx-owner-"+createHash("sha256").update(session.user.id).digest("hex") ||
     !(await prisma.user.findUnique({where:{id:session.user.id},select:{active:true}}))?.active))) {
     return NextResponse.json({ error: "Gesprek niet gevonden" }, { status: 404 });
+  }
+
+  if (call.id.startsWith("pbxspraak-") && noteId === call.id + "-note" &&
+    call.destinationUser && isRealSpeech(call, call.destinationUser)) {
+    return NextResponse.json({ error: "Automatisch concept is alleen-lezen" }, { status: 403 });
   }
 
   await prisma.callNote.deleteMany({

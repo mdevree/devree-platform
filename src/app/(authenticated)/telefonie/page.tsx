@@ -45,6 +45,7 @@ interface Call {
   points: number;
   project: Project | null;
   private201?: {id:string,notes:number};
+  readOnly201?: boolean;
   _count: { notes: number };
 }
 
@@ -143,6 +144,10 @@ export default function TelefoniePage() {
   const [noteCallId, setNoteCallId] = useState("");
   const [noteCallName, setNoteCallName] = useState("");
   const [notes, setNotes] = useState<CallNote[]>([]);
+  const [automatic201, setAutomatic201] = useState<Pick<CallNote, "note" | "createdAt"> | null>(null);
+  const [noteReadOnly, setNoteReadOnly] = useState(false);
+  const [notePrivate, setNotePrivate] = useState(false);
+  const [noteMainCall, setNoteMainCall] = useState<Call | null>(null);
   const noteRequest = useRef(0);
   const [notesLoading, setNotesLoading] = useState(false);
   const [newNote, setNewNote] = useState("");
@@ -214,6 +219,7 @@ export default function TelefoniePage() {
     setLoading(true);
     const params = new URLSearchParams();
     params.set("page", page.toString());
+    params.set("weergave", "telefonie");
     params.set("limit", "50");
     if (search) params.set("search", search);
     if (filterDirection) params.set("direction", filterDirection);
@@ -336,9 +342,15 @@ export default function TelefoniePage() {
   }
 
   // --- Notities ---
-  async function openNoteModal(call: Call) {
+  async function openNoteModal(call: Call, privateView = false) {
     const request = ++noteRequest.current;
-    setNoteCallId(call.id);
+    const id = privateView ? call.private201?.id : call.id;
+    if (!id) return;
+    setNoteCallId(id);
+    setNoteMainCall(call);
+    setNoteReadOnly(!!call.readOnly201);
+    setNotePrivate(privateView);
+    setAutomatic201(null);
     setNoteCallName(call.contactName || call.callerNumber || call.destinationNumber);
     setShowNoteModal(true);
     setNotes([]);
@@ -346,9 +358,14 @@ export default function TelefoniePage() {
     setNotesLoading(true);
 
     try {
-      const res = await fetch(`/api/calls/${call.id}/notes`);
+      const view = privateView ? "telefonie&prive=1" : "telefonie";
+      const res = await fetch(`/api/calls/${id}/notes?weergave=${view}`);
       const data = await res.json();
-      if(request === noteRequest.current) setNotes(data.notes || []);
+      if (request === noteRequest.current && res.ok) {
+        setNotes(data.notes || []);
+        setAutomatic201(data.automatic201 || null);
+        setNoteReadOnly(!!data.readOnly201);
+      }
     } catch {
       console.error("Fout bij ophalen notities");
     }
@@ -356,6 +373,8 @@ export default function TelefoniePage() {
   }
 
   function adjustCount(id:string,delta:number) {
+    setNoteMainCall(prev => prev?.private201?.id === id
+      ? { ...prev, private201: { id, notes: Math.max(0, prev.private201.notes + delta) } } : prev);
     setCalls(prev=>prev.map(c=>c.id===id ?
       {...c,_count:{notes:Math.max(0,c._count.notes+delta)}} :
       c.private201?.id===id ?
@@ -364,7 +383,7 @@ export default function TelefoniePage() {
 
   async function handleSaveNote(e: React.FormEvent) {
     e.preventDefault();
-    if (!newNote.trim()) return;
+    if (noteReadOnly || !newNote.trim()) return;
     const request=noteRequest.current;
     setNoteSaving(true);
 
@@ -893,7 +912,7 @@ export default function TelefoniePage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-sm">
-                    {call.reason === "pbx-201" ? <span className="text-xs text-gray-500">Persoonlijk</span> : call.project ? (
+                    {call.reason === "pbx-201" ? null : call.project ? (
                       <a
                         href={`/projecten/${call.project.id}`}
                         className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100"
@@ -916,14 +935,6 @@ export default function TelefoniePage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
-                      {call.private201 && (
-                        <button
-                          className="whitespace-nowrap rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
-                          title="Open persoonlijke gespreksnotities van toestel 201"
-                          onClick={() => call.private201 && openNoteModal({...call,id:call.private201.id,
-                            contactName:call.contactName || call.destinationNumber})}
-                        >Privé 201 · {call.private201.notes}</button>
-                      )}
                       {/* Notitie knop */}
                       <button
                         onClick={() => openNoteModal(call)}
@@ -1037,7 +1048,7 @@ export default function TelefoniePage() {
               <div className="flex items-center gap-2">
                 <ChatBubbleLeftEllipsisIcon className="h-5 w-5 text-primary" />
                 <h2 className="text-lg font-semibold text-gray-900">
-                  {noteCallId.startsWith("pbxspraak-") ? "Privé 201" : "Notities"} — {noteCallName}
+                  {notePrivate ? "Privénotities 201" : "Notities"} — {noteCallName}
                 </h2>
               </div>
               <button
@@ -1048,8 +1059,17 @@ export default function TelefoniePage() {
               </button>
             </div>
 
-            {/* Notitie invoer */}
-            <div className="px-6 py-4">
+            {noteMainCall?.private201 && (
+              <div className="px-6 pt-3">
+                <button type="button" onClick={() => openNoteModal(noteMainCall, !notePrivate)}
+                  className="text-sm font-medium text-primary hover:underline">
+                  {notePrivate ? "Terug naar notities bij het gesprek" :
+                    `Privénotities 201${noteMainCall.private201.notes ? ` (${noteMainCall.private201.notes})` : ""}`}
+                </button>
+              </div>
+            )}
+
+            {!noteReadOnly && <div className="px-6 py-4">
               <form onSubmit={handleSaveNote} className="flex gap-2">
                 <textarea
                   value={newNote}
@@ -1066,18 +1086,24 @@ export default function TelefoniePage() {
                   {noteSaving ? "..." : "Opslaan"}
                 </button>
               </form>
-            </div>
+            </div>}
 
             {/* Notities lijst */}
             <div className="max-h-72 overflow-y-auto border-t border-gray-100 px-6 py-4">
               {notesLoading ? (
                 <p className="text-center text-sm text-gray-400">Laden...</p>
-              ) : notes.length === 0 ? (
+              ) : notes.length === 0 && !automatic201 ? (
                 <p className="text-center text-sm text-gray-400">
                   Nog geen notities voor dit gesprek
                 </p>
               ) : (
                 <ul className="space-y-3">
+                  {automatic201 && (
+                    <li className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-gray-800">
+                      <p className="mb-1 font-semibold">Automatisch concept · 201</p>
+                      <p className="whitespace-pre-wrap">{automatic201.note}</p>
+                    </li>
+                  )}
                   {notes.map((n) => (
                     <li
                       key={n.id}
