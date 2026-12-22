@@ -90,12 +90,13 @@ export async function POST(request: NextRequest) {
     const {call, ignored, lookupPending} = await persistVoysCall({
       callId, timestamp, status, reason, direction, callerNumber, callerName, destinationNumber, destinationUser,
     }, officeHistory, mauticContactId, contactName, autoProject?.id ?? null, lookupFailed);
-    // Save first terminal delivery independently of later edits to the project or contact.
+    // A retry can arrive well after hangup. Use the original Voys event time
+    // for matching, never the retry time or a later contact edit.
     if (!ignored && status === "ended" && ["completed","answered"].includes(reason || "")) {
       try {
         await prisma.pbxEvent.upsert({
           where:{id:endPrefix+call.id},update:{},
-          create:{id:endPrefix+call.id,callId:call.id,createdAt:call.updatedAt}
+          create:{id:endPrefix+call.id,callId:call.id,createdAt:data.timestamp ? timestamp : call.updatedAt}
         });
       } catch {
         console.warn("Eindtijd Voys ontbreekt voor persoonlijke weergave");

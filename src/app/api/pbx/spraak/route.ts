@@ -1,3 +1,4 @@
+import { signedPrefix, lockSource } from "@/lib/pbx/spraakHerstel";
 import { findPair, pairPrefix, endPrefix } from "@/lib/pbx/spraakPair";
 import { prisma } from "@/lib/prisma";
 import { approvedNote,digest } from "@/lib/pbx/spraak";
@@ -35,19 +36,31 @@ export async function POST(request:Request) {
   // Never move the private note into a shared record or trigger CRM workflows.
   const {end,test}=JSON.parse(body) as {end:number,test:boolean};
   if(!test && !note.note.startsWith("Deelgesprek") && !note.note.startsWith("Systeemproef")) {
+    // Persist the signed end even if Voys is still missing. A retry of the
+    // same signed note must never change this evidence.
     try {
-      const t=call.timestamp.getTime();
-      const others=await prisma.call.findMany({
-        where:{direction:call.direction,timestamp:{gte:new Date(t-90000),lte:new Date(t+90000)}},
-        take:101,
+      const source=await prisma.pbxEvent.upsert({
+        where:{id:signedPrefix+call.id},update:{},
+        create:{id:signedPrefix+call.id,callId:call.id,createdAt:new Date(end*1000)}
       });
-      const ends=await prisma.pbxEvent.findMany({
-        where:{id:{in:others.map(c=>endPrefix+c.id)}},select:{callId:true,createdAt:true}
-      });
-      const id=others.length<=100 ? findPair(row,end*1000,others,ends) : null;
-      if(id && !(await prisma.pbxEvent.findFirst({where:{callId:call.id,id:{startsWith:pairPrefix}}}))) {
-        await prisma.pbxEvent.create({data:{id:pairPrefix+id,callId:call.id}});
-      }
+      if(source.callId!==call.id || +source.createdAt!==end*1000)return new Response(null,{status:409});
+    } catch { return new Response(null,{status:503}); }
+    try {
+      await prisma.$transaction(async tx=>{
+        if(!await lockSource(tx,call.id,end*1000))throw Error("Ontbrekende bron");
+        const t=call.timestamp.getTime();
+        const others=await tx.call.findMany({
+          where:{direction:call.direction,timestamp:{gte:new Date(t-90000),lte:new Date(t+90000)}},
+          take:101,
+        });
+        const ends=await tx.pbxEvent.findMany({
+          where:{id:{in:others.map(c=>endPrefix+c.id)}},select:{callId:true,createdAt:true}
+        });
+        const id=others.length<=100 ? findPair(row,end*1000,others,ends) : null;
+        if(id && !(await tx.pbxEvent.findFirst({where:{callId:call.id,id:{startsWith:pairPrefix}}}))) {
+          await tx.pbxEvent.create({data:{id:pairPrefix+id,callId:call.id}});
+        }
+      },{isolationLevel:"Serializable",maxWait:1500,timeout:3000});
     } catch (error) {
       // A duplicate or unavailable candidate leaves both calls individually accessible.
       if ((error as {code?:string})?.code!=="P2002") console.warn("PBX-koppeling overgeslagen");
