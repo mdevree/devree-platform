@@ -40,12 +40,29 @@ async function lockedContactWrite<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
   const key = "agenda_contact_import_lock";
-  await prisma.$executeRaw`INSERT IGNORE INTO app_settings (id, \`key\`, value, updatedAt) VALUES (UUID(), ${key}, 'true',UTC_TIMESTAMP(3))`;
+  // Do not request a duplicate-key insert lock on every save. Two processes
+  // can otherwise deadlock against the writer recording a reservation.
+  const readLock = () =>
+    prisma.appSetting.findUnique({ where: { key }, select: { id: true } });
+  let lock = await readLock();
+  if (!lock) {
+    try {
+      lock = await prisma.appSetting.create({
+        data: { key, value: true },
+        select: { id: true },
+      });
+    } catch (error) {
+      // Only a concurrent initializer is recoverable, before any external write.
+      lock = await readLock();
+      if (!lock) throw error;
+    }
+  }
+  const lockId = lock.id;
   return prisma.$transaction(
     async (tx) => {
       const rows = await tx.$queryRaw<
         { id: string }[]
-      >`SELECT id FROM app_settings WHERE \`key\`=${key} FOR UPDATE`;
+      >`SELECT id FROM app_settings WHERE id=${lockId} AND \`key\`=${key} FOR UPDATE`;
       if (rows.length !== 1) throw Error("Geen contactslot");
       return work(tx);
     },

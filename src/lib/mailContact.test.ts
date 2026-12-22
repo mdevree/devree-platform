@@ -7,7 +7,7 @@ test("mailkaart wordt exact gezocht en na gelijktijdige aanmaak en verloren beve
   const original = globals.prisma;
   let previous: Promise<unknown> = Promise.resolve();
   const tx = { $queryRaw: async () => [{id:"lock"}],appSetting:{deleteMany:async()=>({count:1})} };
-  globals.prisma = { appSetting:{createMany:async()=>({count:1})}, $executeRaw: async () => 1, $transaction: (work: (db: typeof tx) => Promise<unknown>) => {
+  globals.prisma = { appSetting:{findUnique:async()=>({id:"lock"}),createMany:async()=>({count:1})}, $executeRaw: async () => 1, $transaction: (work: (db: typeof tx) => Promise<unknown>) => {
     const next = previous.then(() => work(tx));
     previous = next.catch(() => {});
     return next;

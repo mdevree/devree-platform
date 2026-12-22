@@ -40,6 +40,7 @@ test("twee Realworks-vensters, verlies van antwoord, telefonie en gedeeld nummer
   globals.prisma = {
     $executeRaw: async () => 1,
     appSetting: {
+      findUnique: async () => ({ id: "lock" }),
       createMany: async ({ data }: { data: { key: string }[] }) => {
         if (data.some((k) => active.has(k.key))) throw Error("pending");
         data.forEach((k) => active.add(k.key));
