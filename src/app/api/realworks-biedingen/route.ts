@@ -9,7 +9,8 @@ export async function GET(req:Request){
 }
 export async function POST(req:Request){
   const origin=req.headers.get("origin")||"";
-  const ext=/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&req.headers.get("x-devree-source")==="realworks-grid";
+  // Explicit Mac installation. An unknown extension or a changed path fails closed.
+  const ext=origin==="chrome-extension://pnpnelbbibjjfpahgpcmckgalghokhel"&&req.headers.get("x-devree-source")==="realworks-grid";
   if((!ext&&origin!=="https://kantoor.devreemakelaardij.nl")||!await canReadBids())return reply({},403);
   const size=Number(req.headers.get("content-length"));
   if(!Number.isInteger(size)||size<=0||size>80000||req.headers.get("content-type")!=="application/json")return reply({},400);
