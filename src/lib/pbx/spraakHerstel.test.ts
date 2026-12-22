@@ -77,3 +77,16 @@ test("Uitval bij ophangen, notitie eerder dan eindbericht, tweede verwerking doe
   const links=events.filter(r=>r.id.startsWith(pairPrefix));
   assert.deepEqual(pairedRows(links,[{...p,_count:{notes:1}},{...call,_count:{notes:0}}],"owner").get(v.id),{id:p.id,notes:1});
 });
+
+test("Een tweede gesprek na een aantoonbaar afgesloten kort gesprek blijft koppelbaar",()=>{
+  const older={...v,id:"oud",callId:"apart",timestamp:new Date(at-67601),status:"ended",reason:"completed"};
+  const proof={callId:older.id,createdAt:new Date(at-58617)};
+  const calls=[p,v,older];
+  assert.equal(plan(p,"owner",end,calls,[e],[proof])?.v.id,v.id);
+  assert.equal(plan(p,"owner",end,calls,[e]),null);
+  for(const time of [at-80000,at-4000,at,end])
+    assert.equal(plan(p,"owner",end,calls,[e],[{...proof,createdAt:new Date(time)}]),null);
+  for(const change of [{status:"in-progress"},{callId:v.callId},{id:"pbxspraak-oud"},{timestamp:new Date(at-45000)}])
+    assert.equal(plan(p,"owner",end,[p,v,{...older,...change}],[e],[proof]),null);
+  assert.equal(plan(p,"owner",end,calls,[e],[proof,proof]),null);
+});

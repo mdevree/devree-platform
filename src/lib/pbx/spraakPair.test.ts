@@ -35,3 +35,13 @@ test("uitsluitend weergave voor de eigenaar, geen koppeling aan een verdwenen of
   assert.equal(pairedRows([link],[pbx,{...voys,destinationNumber:"202"}],"owner").size,0);
   assert.equal(pairedRows([{...link,id:"callback:"+voys.id}],[pbx,voys],"owner").size,0);
 });
+
+test("Korte eerdere Voys-oproep heeft een eigen eindbewijs nodig",()=>{
+  const older={...voys,id:"eerder",callId:"apart",timestamp:new Date(+at-67601)};
+  const proof={callId:older.id,createdAt:new Date(+at-58617)};
+  const rows=[pbx,older,voys];
+  assert.equal(findPair(pbx,end,rows,ends),null);
+  assert.equal(findPair(pbx,end,rows,[proof,...ends]),voys.id);
+  assert.equal(findPair(pbx,end,rows,[{...proof,createdAt:new Date(+at-6000)},...ends]),null);
+  assert.equal(findPair(pbx,end,rows,[proof,proof,...ends]),null);
+});

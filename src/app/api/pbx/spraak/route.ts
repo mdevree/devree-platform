@@ -54,9 +54,10 @@ export async function POST(request:Request) {
           take:101,
         });
         const ends=await tx.pbxEvent.findMany({
-          where:{id:{in:others.map(c=>endPrefix+c.id)}},select:{callId:true,createdAt:true}
+          where:{id:{in:others.map(c=>endPrefix+c.id)}},select:{id:true,callId:true,createdAt:true}
         });
-        const id=others.length<=100 ? findPair(row,end*1000,others,ends) : null;
+        const verifiedEnds=ends.filter(e=>e.id===endPrefix+e.callId);
+        const id=others.length<=100 ? findPair(row,end*1000,others,verifiedEnds) : null;
         if(id && !(await tx.pbxEvent.findFirst({where:{callId:call.id,id:{startsWith:pairPrefix}}}))) {
           await tx.pbxEvent.create({data:{id:pairPrefix+id,callId:call.id}});
         }

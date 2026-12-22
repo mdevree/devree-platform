@@ -29,7 +29,7 @@ export function validRequest(raw:string, sig:string, secret:string|undefined, no
   return d.rows as Evidence[];
 }
 
-export function plan(p:Row, owner:string, end:number, rows:Row[], evidence:Evidence[]) {
+export function plan(p:Row, owner:string, end:number, rows:Row[], evidence:Evidence[], knownEnds:{callId:string;createdAt:Date}[]=[]) {
   if (p.destinationUser!==owner || p.contactName!=="PBX 201 · eigen centrale" ||
       !/^pbxspraak-[a-f0-9]{32}$/.test(p.id) || rows.length>100) return null;
   const options=[];
@@ -48,7 +48,8 @@ export function plan(p:Row, owner:string, end:number, rows:Row[], evidence:Evide
     const timestamp=delta>=-2000 && delta<=45000 ? v.timestamp : new Date(e.first);
     const proposed={...v,timestamp,status:"ended",reason:e.reason};
     const finished={id:endPrefix+v.id,callId:v.id,createdAt:new Date(e.end)};
-    if(findPair(p,end,rows.map(r=>r.id===v.id?proposed:r),[finished])===v.id)
+    const ends = [...knownEnds.filter(item=>item.callId!==v.id),finished];
+    if(findPair(p,end,rows.map(r=>r.id===v.id?proposed:r),ends)===v.id)
       options.push({v,proposed,finished});
   }
   return options.length===1 ? options[0] : null;
@@ -84,7 +85,12 @@ export async function reconcile(tx:Prisma.TransactionClient, source:{callId:stri
     {timestamp:{gte:new Date(+p.timestamp-90000),lte:new Date(+p.timestamp+90000)}},
     {timestamp:{gte:new Date(end-6000),lte:new Date(end+6000)}},
   ]},take:101});
-  const result=plan(p,owner,end,rows,evidence);
+  const priorIds = rows.filter(r=>+r.timestamp < +p.timestamp-45000 && !r.id.startsWith("pbxspraak-"))
+    .map(r=>endPrefix+r.id);
+  const knownEnds = priorIds.length ? (await tx.pbxEvent.findMany({
+    where:{id:{in:priorIds}},select:{id:true,callId:true,createdAt:true}
+  })).filter(e=>e.id===endPrefix+e.callId) : [];
+  const result=plan(p,owner,end,rows,evidence,knownEnds);
   if(!result)return false;
   const {v,proposed,finished}=result;
   const link={id:pairPrefix+v.id,callId:p.id};
