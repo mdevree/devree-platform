@@ -12,6 +12,9 @@ test("mailkaart wordt exact gezocht en na gelijktijdige aanmaak en verloren beve
     previous = next.catch(() => {});
     return next;
   } } as unknown as PrismaClient;
+  const locks=globalThis as typeof globalThis & {contactReservations?:PrismaClient};
+  locks.contactReservations=globals.prisma;
+  t.after(()=>{delete locks.contactReservations;});
   t.after(() => { globals.prisma = original; });
   const { resolveMailContact } = await import("./mailContact");
   const email = "office@example.invalid";

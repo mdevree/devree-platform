@@ -1,10 +1,42 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+
+// Waiting requests must not occupy every database connection while the writer
+// needs an independent commit. The row lock below still coordinates processes.
+const state = globalThis as typeof globalThis & {
+  contactTail?: Promise<void>;
+  contactReservations?: PrismaClient;
+};
+function reservations() {
+  if (!state.contactReservations) {
+    const address = new URL(process.env.DATABASE_URL!);
+    address.searchParams.set("connection_limit", "1");
+    state.contactReservations = new PrismaClient({
+      datasourceUrl: address.toString(),
+    });
+  }
+  return state.contactReservations;
+}
+
+export async function contactWrite<T>(
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+) {
+  const start = Date.now();
+  const task = (state.contactTail ?? Promise.resolve()).then(() => {
+    if (Date.now() - start > 45000) throw Error("Contactwachtrij bezet");
+    return lockedContactWrite(work);
+  });
+  state.contactTail = task.then(
+    () => {},
+    () => {},
+  );
+  return task;
+}
 
 // Use the same committed row as viewingContactImport. Also covers partial identities
 // (only a code, an email or a system ID), across tabs and different worker processes.
-export async function contactWrite<T>(
+async function lockedContactWrite<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
   const key = "agenda_contact_import_lock";
@@ -38,7 +70,7 @@ export function creationKeys(values: (string | undefined)[]) {
 }
 export async function reserveCreation(keys: string[]) {
   if (!keys.length) throw Error("Geen sleutel voor aanmaak");
-  await prisma.appSetting.createMany({
+  await reservations().appSetting.createMany({
     data: keys.map((key) => ({ key, value: true })),
   });
 }

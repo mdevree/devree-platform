@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 test("twee Realworks-vensters, verlies van antwoord, telefonie en gedeeld nummer", async (t) => {
   const globals = globalThis as typeof globalThis & { prisma?: PrismaClient };
   const before = globals.prisma;
-  let serial: Promise<unknown> = Promise.resolve(),
+  let busy = false,
     creates = 0,
     updates = 0,
     fail = false,
@@ -45,12 +45,27 @@ test("twee Realworks-vensters, verlies van antwoord, telefonie en gedeeld nummer
         data.forEach((k) => active.add(k.key));
       },
     },
-    $transaction: (fn: (ctx: typeof tx) => Promise<unknown>) => {
-      const p = serial.then(() => fn(tx));
-      serial = p.catch(() => {});
-      return p;
+    $transaction: async (fn: (ctx: typeof tx) => Promise<unknown>) => {
+      assert.equal(
+        busy,
+        false,
+        "waiting saves must not occupy the connection pool",
+      );
+      busy = true;
+      try {
+        return await fn(tx);
+      } finally {
+        busy = false;
+      }
     },
   } as unknown as PrismaClient;
+  const locks = globalThis as typeof globalThis & {
+    contactReservations?: PrismaClient;
+  };
+  locks.contactReservations = globals.prisma;
+  t.after(() => {
+    delete locks.contactReservations;
+  });
   t.after(() => {
     globals.prisma = before;
   });
