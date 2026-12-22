@@ -2,6 +2,7 @@
 
 import VoorstelIntrekken from "@/components/VoorstelIntrekken";
 import Link from "next/link";
+import { ProjectBids } from "@/components/projecten/Biedingen";
 import { LijstVanZaken } from "@/components/projecten/LijstVanZaken";
 import ProjectSocial from "@/components/social/ProjectSocial";
 import CancelProject from "@/components/projects/CancelProject";
@@ -3525,6 +3526,7 @@ export default function ProjectDetailPage() {
               </Link>
             </div>
           )}
+          {project.type === "VERKOOP" && <ProjectBids projectId={project.id} />}
           <LijstVanZaken projectId={project.id} />
           {/* Geen Realworks ID ingesteld */}
           {!project.realworksId ? (

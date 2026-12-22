@@ -2195,3 +2195,28 @@ model OfficeReview {
   @@index([state,updatedAt])
   @@map("office_reviews")
 }
+
+// Append-only observations. A date shown by Realworks is not a status timestamp.
+model RealworksBidObservation {
+  id           String   @id @db.Char(64)
+  bidId        String   @db.Char(36)
+  observedAt   DateTime @db.DateTime(3)
+  receivedAt   DateTime @default(now()) @db.DateTime(3)
+  source       String   @db.VarChar(24)
+  status       String   @db.VarChar(40)
+  kind         String   @db.VarChar(30)
+  priceCents   Int
+  bidLocal     String   @db.VarChar(16)
+  extraLocal   String?  @db.VarChar(16)
+  address      String?  @db.VarChar(191)
+  projectId    String?
+  objectCode   String?
+  linkState    String   @db.VarChar(32)
+  finance      String?  @db.VarChar(24)
+  inspection   String?  @db.VarChar(24)
+
+  @@unique([bidId, observedAt])
+  @@index([projectId, observedAt])
+  @@index([receivedAt])
+  @@map("realworks_bid_observations")
+}
