@@ -56,7 +56,7 @@ export default function PbxReception() {
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 30 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 90 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010 en 0181">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
@@ -78,11 +78,33 @@ export default function PbxReception() {
               <p className="text-amber-800">{data.latestUpdate ? "Laatste wijziging van een agendaregel in het platform op "+showTime(data.latestUpdate)+"." : "Geen afspraken voor vandaag ontvangen."} Open de dag in Realworks na wijzigingen. Ontbrekende afspraken tellen niet mee.</p></>)}
         </div>
       </div>
-      <details className="mt-4 text-sm"><summary className="cursor-pointer">Openingstijden en opvolging</summary><p className="my-2 text-gray-600">Ma–vr 09:00–17:30 · za 10:00–13:00 · zo gesloten. Na de begroeting hebben bellers maximaal 30 seconden voor wachten en overgaan samen. Na ophangen gaat lijn 3 vanzelf over voor de volgende wachtende. Daarna volgt bij geen gehoor het terugbelmenu. Buiten openingstijden en op sluitingsdagen geldt altijd het menu. Dit geldt alleen voor 010. Bij technische uitval kan Voys alsnog de balie bellen. De AI-belassistent staat uit. Deze route stuurt geen automatische WhatsApp.</p>
+      <details className="mt-4 text-sm">
+        <summary className="cursor-pointer">Openingstijden, feestdagen en opvolging</summary>
+        <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Bij een recente terugbelpoging kan 0181 eerst bij toestel 201 uitkomen.</p>
+        <p className="my-2 text-gray-600">Na de begroeting duren wachten en overgaan samen maximaal 90 seconden. Na 30 seconden biedt Marleen aan om terug te bellen via toets 1. Aan het einde volgt het menu. Toets 2 laat de beller een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Er gaat geen automatische WhatsApp uit.</p>
+        <p className="my-2 text-gray-600">Zodra de balie vrij is, rinkelt lijn 3 voor de volgende wachtende. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
+        <fieldset className="my-4 space-y-2 rounded-lg border border-gray-200 p-3">
+          <legend className="px-1 font-medium">Feestdagen en andere sluitingsdagen</legend>
+          <p>Op een opgeslagen datum gaat de hele dag direct het menu aan, ook voor terugbellers naar 201. Op 25 en 26 december, 31 december en 1 januari klinkt een eigen feestdagtekst. Andere datums krijgen de algemene sluitingstekst.</p>
+          <p className="text-gray-600">Elke datum geldt één keer voor beide lijnen. Wijzigingen gelden zodra de centrale ze bevestigt.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1">Hele dag gesloten op
+              <input type="date" className={field} value={closed} onChange={e=>setClosed(e.target.value)}/>
+            </label>
+            <button type="button" className={field} disabled={busy||!closed||data.config.closedDates.includes(closed)}
+              onClick={()=>mutate('/api/pbx/config',{...data.config,closedDates:[...data.config.closedDates,closed].sort()})}>Sluitingsdag toevoegen</button>
+          </div>
+          {data.config.closedDates.length===0 ? <p className="text-gray-500">Geen sluitingsdagen ingesteld.</p> :
+            <ul className="divide-y divide-gray-100">{[...new Set(data.config.closedDates)].sort().map(day=>
+              <li key={day} className="flex flex-wrap items-center justify-between gap-2 py-1">
+                <time dateTime={day}>{new Date(day+'T12:00:00Z').toLocaleDateString('nl-NL',{timeZone:'Europe/Amsterdam',dateStyle:'full'})}</time>
+                <button type="button" disabled={busy} className={field} aria-label={'Sluitingsdag verwijderen '+day}
+                  onClick={()=>mutate('/api/pbx/config',{...data.config,closedDates:data.config.closedDates.filter(d=>d!==day)})}>Verwijderen</button>
+              </li>)}</ul>}
+        </fieldset>
         <div className="flex flex-wrap items-end gap-3 [&_label]:max-w-full"><label>Verantwoordelijke<select className={`ml-2 ${field}`} value={owner||data.config.ownerId||''} onChange={e=>setOwner(e.target.value)}><option value="">Melvin (automatisch)</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
-        <label>Sluitingsdagen (JJJJ-MM-DD, één per regel)<textarea className={`block ${field}`} placeholder={data.config.closedDates.join('\n')||'Geen uitzonderingen'} value={closed} onChange={e=>setClosed(e.target.value)}/></label>
-        <button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,ownerId:owner||data.config.ownerId,closedDates:closed.trim()?closed.split(/[\s,]+/).filter(Boolean):data.config.closedDates})}>Instellingen opslaan</button>
-        {data.config.closedDates.length>0&&<button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,closedDates:[]})}>Sluitingsdagen wissen</button>}</div>
+          <button type="button" disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,ownerId:owner||data.config.ownerId})}>Verantwoordelijke opslaan</button>
+        </div>
       </details>
     </>}
     <div className="mt-5 flex flex-wrap gap-2 border-t border-gray-200 pt-4">{[['active','Terugbellen'],['done','Afgerond'],['information','Informatie en gemist']].map(([value,label])=><button key={value} className={`rounded px-3 py-2 text-sm ${tab===value?'bg-primary text-white':'bg-gray-100'}`} onClick={()=>{setTab(value);setPage(1);}}>{label}</button>)}</div>
