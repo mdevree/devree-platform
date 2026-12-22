@@ -1,3 +1,4 @@
+import { endPrefix } from "@/lib/pbx/spraakPair";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { searchContactByPhone } from "@/lib/mautic";
@@ -89,6 +90,17 @@ export async function POST(request: NextRequest) {
     const {call, ignored, lookupPending} = await persistVoysCall({
       callId, timestamp, status, reason, direction, callerNumber, callerName, destinationNumber, destinationUser,
     }, officeHistory, mauticContactId, contactName, autoProject?.id ?? null, lookupFailed);
+    // Save first terminal delivery independently of later edits to the project or contact.
+    if (!ignored && status === "ended" && ["completed","answered"].includes(reason || "")) {
+      try {
+        await prisma.pbxEvent.upsert({
+          where:{id:endPrefix+call.id},update:{},
+          create:{id:endPrefix+call.id,callId:call.id,createdAt:call.updatedAt}
+        });
+      } catch {
+        console.warn("Eindtijd Voys ontbreekt voor persoonlijke weergave");
+      }
+    }
     if (lookupPending) {
       return NextResponse.json({ error: "Gesprek bewaard, klantcontrole tijdelijk niet beschikbaar" }, { status: 503 });
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   PhoneArrowDownLeftIcon,
@@ -44,6 +44,7 @@ interface Call {
   contactMissing: boolean;
   points: number;
   project: Project | null;
+  private201?: {id:string,notes:number};
   _count: { notes: number };
 }
 
@@ -142,6 +143,7 @@ export default function TelefoniePage() {
   const [noteCallId, setNoteCallId] = useState("");
   const [noteCallName, setNoteCallName] = useState("");
   const [notes, setNotes] = useState<CallNote[]>([]);
+  const noteRequest = useRef(0);
   const [notesLoading, setNotesLoading] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [noteSaving, setNoteSaving] = useState(false);
@@ -335,6 +337,7 @@ export default function TelefoniePage() {
 
   // --- Notities ---
   async function openNoteModal(call: Call) {
+    const request = ++noteRequest.current;
     setNoteCallId(call.id);
     setNoteCallName(call.contactName || call.callerNumber || call.destinationNumber);
     setShowNoteModal(true);
@@ -345,16 +348,24 @@ export default function TelefoniePage() {
     try {
       const res = await fetch(`/api/calls/${call.id}/notes`);
       const data = await res.json();
-      setNotes(data.notes || []);
+      if(request === noteRequest.current) setNotes(data.notes || []);
     } catch {
       console.error("Fout bij ophalen notities");
     }
-    setNotesLoading(false);
+    if(request === noteRequest.current) setNotesLoading(false);
+  }
+
+  function adjustCount(id:string,delta:number) {
+    setCalls(prev=>prev.map(c=>c.id===id ?
+      {...c,_count:{notes:Math.max(0,c._count.notes+delta)}} :
+      c.private201?.id===id ?
+        {...c,private201:{id,notes:Math.max(0,c.private201.notes+delta)}} : c));
   }
 
   async function handleSaveNote(e: React.FormEvent) {
     e.preventDefault();
     if (!newNote.trim()) return;
+    const request=noteRequest.current;
     setNoteSaving(true);
 
     try {
@@ -365,16 +376,11 @@ export default function TelefoniePage() {
       });
       const data = await res.json();
       if (data.success) {
-        setNotes((prev) => [data.note, ...prev]);
-        setNewNote("");
-        // Update lokale _count
-        setCalls((prev) =>
-          prev.map((c) =>
-            c.id === noteCallId
-              ? { ...c, _count: { notes: (c._count?.notes || 0) + 1 } }
-              : c
-          )
-        );
+        if(request===noteRequest.current) {
+          setNotes(prev=>[data.note, ...prev]);
+          setNewNote("");
+        }
+        adjustCount(noteCallId,1);
       }
     } catch {
       console.error("Fout bij opslaan notitie");
@@ -383,21 +389,14 @@ export default function TelefoniePage() {
   }
 
   async function handleDeleteNote(noteId: string) {
+    const request=noteRequest.current;
     try {
-      await fetch(`/api/calls/${noteCallId}/notes`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ noteId }),
+      const res = await fetch(`/api/calls/${noteCallId}/notes`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ noteId }),
       });
-      setNotes((prev) => prev.filter((n) => n.id !== noteId));
-      // Update lokale _count
-      setCalls((prev) =>
-        prev.map((c) =>
-          c.id === noteCallId
-            ? { ...c, _count: { notes: Math.max(0, (c._count?.notes || 0) - 1) } }
-            : c
-        )
-      );
+      if (!res.ok) return;
+      if(request===noteRequest.current) setNotes(prev=>prev.filter(n=>n.id!==noteId));
+      adjustCount(noteCallId,-1);
     } catch {
       console.error("Fout bij verwijderen notitie");
     }
@@ -917,6 +916,14 @@ export default function TelefoniePage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
+                      {call.private201 && (
+                        <button
+                          className="whitespace-nowrap rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
+                          title="Open persoonlijke gespreksnotities van toestel 201"
+                          onClick={() => call.private201 && openNoteModal({...call,id:call.private201.id,
+                            contactName:call.contactName || call.destinationNumber})}
+                        >Privé 201 · {call.private201.notes}</button>
+                      )}
                       {/* Notitie knop */}
                       <button
                         onClick={() => openNoteModal(call)}
@@ -1030,7 +1037,7 @@ export default function TelefoniePage() {
               <div className="flex items-center gap-2">
                 <ChatBubbleLeftEllipsisIcon className="h-5 w-5 text-primary" />
                 <h2 className="text-lg font-semibold text-gray-900">
-                  Notities — {noteCallName}
+                  {noteCallId.startsWith("pbxspraak-") ? "Privé 201" : "Notities"} — {noteCallName}
                 </h2>
               </div>
               <button
@@ -1047,7 +1054,7 @@ export default function TelefoniePage() {
                 <textarea
                   value={newNote}
                   onChange={(e) => setNewNote(e.target.value)}
-                  placeholder="Schrijf een notitie over dit gesprek..."
+                  placeholder={noteCallId.startsWith("pbxspraak-") ? "Persoonlijke notitie toevoegen" : "Gedeelde notitie toevoegen"}
                   rows={3}
                   className="flex-1 resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />

@@ -34,6 +34,7 @@ test("gespreks-API gebruikt actuele namen vóór paginering en haalt paginanamen
       if (sql.text.includes("LOCATE(")) return [{ id: BigInt(7) }];
       return [{ id: BigInt(7), name: currentName }, { id: BigInt(9), name: null }];
     },
+    pbxEvent: {findMany:async()=>[]},
     user: {findUnique:async()=>({active})},
     call: {
       findMany: async (args: Prisma.CallFindManyArgs) => { listArgs = args; return calls; },

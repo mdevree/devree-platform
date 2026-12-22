@@ -1,3 +1,4 @@
+import { pairedRows, pairPrefix } from "@/lib/pbx/spraakPair";
 import { digest } from "@/lib/pbx/spraak";
 import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
 import { visibleCallHistory } from "@/lib/callHistoryFilter";
@@ -50,7 +51,26 @@ export async function GET(request: NextRequest) {
     ] }];
   }
 
-  const effective = {AND:[where,{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
+  let attached = new Map<string,{id:string,notes:number}>();
+  if (owner) {
+    const links = await prisma.pbxEvent.findMany({
+      where:{id:{startsWith:pairPrefix}},select:{id:true,callId:true}
+    });
+    if (links.length) {
+      const rows = await prisma.call.findMany({
+        where:{id:{in:links.flatMap(link=>[link.id.slice(pairPrefix.length),link.callId])}},
+        select:{id:true,callId:true,direction:true,callerNumber:true,destinationNumber:true,
+          status:true,reason:true,timestamp:true,updatedAt:true,destinationUser:true,_count:{select:{notes:true}}}
+      });
+      attached = pairedRows(links,rows,owner);
+    }
+  }
+  const hidden = [...attached.values()].map(item=>item.id);
+  if(search && /^pbx(?: 201)?$/i.test(search.trim()) && attached.size) {
+    where.AND = [{OR:[{id:{in:[...attached.keys()]}},{contactName:{contains:search}},
+      {callerName:{contains:search}},await callNameFilter(search)]}];
+  }
+  const effective = {AND:[where,...(hidden.length?[{id:{notIn:hidden}}]:[]),{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
     ...(owner ? [{destinationUser:owner}] : [])]}]};
   const [calls, total] = await Promise.all([
     prisma.call.findMany({
@@ -67,7 +87,8 @@ export async function GET(request: NextRequest) {
   ]);
 
   return NextResponse.json({
-    calls: await resolveCallNames(calls),
+    calls: (await resolveCallNames(calls)).map(c=>attached.has(c.id)
+      ? {...c,private201:attached.get(c.id)} : c),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
-  });
+  },{headers:{"Cache-Control":"private, no-store"}});
 }
