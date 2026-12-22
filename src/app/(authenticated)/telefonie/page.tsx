@@ -751,26 +751,22 @@ export default function TelefoniePage() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Telefonie</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Overzicht van alle gesprekken
-          </p>
+      <div className="@container mb-5">
+        <div className="grid grid-cols-2 items-center gap-2 @2xl:flex @2xl:flex-wrap">
+          <h1 className="col-span-full mr-auto text-2xl font-bold text-gray-900">Telefonie</h1>
+          <PbxReception />
+          <DeskQueue />
+          <WebPhone />
+          <button
+            type="button"
+            onClick={() => setShowNewContact(true)}
+            className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-primary px-1 py-2 text-xs font-medium text-white hover:bg-primary-dark @md:gap-1.5 @md:px-2 @md:text-sm @2xl:px-3"
+          >
+            <UserPlusIcon className="size-4" />
+            Nieuw contact
+          </button>
         </div>
-        <button
-          onClick={() => setShowNewContact(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-dark"
-        >
-          <UserPlusIcon className="h-4 w-4" />
-          Nieuw contact
-        </button>
       </div>
-
-      <DeskQueue />
-      <WebPhone />
-      <PbxReception />
 
       {/* Filters */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -778,7 +774,8 @@ export default function TelefoniePage() {
           <MagnifyingGlassIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             type="text"
-            placeholder="Zoek op nummer of naam..."
+            aria-label="Zoek gesprekken op nummer of naam"
+            placeholder="Zoek op nummer of naam…"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -788,9 +785,10 @@ export default function TelefoniePage() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <FunnelIcon className="h-4 w-4 text-gray-400" />
           <select
+            aria-label="Richting"
             value={filterDirection}
             onChange={(e) => {
               setFilterDirection(e.target.value as FilterDirection);
@@ -804,6 +802,7 @@ export default function TelefoniePage() {
           </select>
 
           <select
+            aria-label="Status"
             value={filterReason}
             onChange={(e) => {
               setFilterReason(e.target.value as FilterReason);
@@ -821,7 +820,7 @@ export default function TelefoniePage() {
       </div>
 
       {/* Tabel */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
         <table className="w-full">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50">
@@ -1015,11 +1014,11 @@ export default function TelefoniePage() {
 
       {/* Paginatie */}
       {pagination && pagination.pages > 1 && (
-        <div className="mt-4 flex items-center justify-between">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-gray-500">
             {pagination.total} gesprekken totaal
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1}

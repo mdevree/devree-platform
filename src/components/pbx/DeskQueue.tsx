@@ -1,7 +1,8 @@
 "use client";
 
 import {useCallback,useEffect,useRef,useState} from "react";
-import {PhoneIcon} from "@heroicons/react/24/outline";
+import PhonePanel from "./PhonePanel";
+import {QueueListIcon} from "@heroicons/react/24/outline";
 
 type Caller = {key:string; number:string; name:string; until:number};
 type Connection = "closed" | "connecting" | "open";
@@ -82,10 +83,13 @@ export default function DeskQueue(){
   if(!allowed)return null;
   const connected=status==="open";
   const first=rows.find(row=>row.key===priority)??rows[0];
-  return <section aria-label="Baliewachtrij" className="mb-5 rounded-xl border border-emerald-200 bg-white p-5 text-sm shadow-sm">
+  return <PhonePanel title="Cisco" icon={<QueueListIcon className="size-4"/>} order="order-2"
+    connected={connected} count={rows.length} countLabel="in de wachtrij" warning={notice}
+    onExpand={()=>{if(status==="closed")open();}}>
+    <div className="text-sm">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="flex items-center gap-2 text-base font-semibold"><PhoneIcon className="size-5 text-primary"/>Balie · Cisco 202</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold">Balie · Cisco 202</h2>
         <p className="mt-1 text-slate-600">{connected?"Zodra de balie ophangt, gaat lijn 3 vanzelf over.":"Bekijk wie er wacht en kies wie als volgende aan de beurt is."}</p>
       </div>
       <button type="button" className={status==="closed"?action:"rounded-lg border px-4 py-2"} onClick={()=>status==="closed"?open():close()}>
@@ -102,6 +106,7 @@ export default function DeskQueue(){
       </div>
       <button type="button" className={action} disabled={priority===row.key||busy||row.until*1000-now<1300} onClick={()=>select(row.key)}>{priority===row.key?"Als volgende gekozen":"Als volgende"}</button>
     </div>)}
-    {connected && <p className="mt-3 text-xs text-slate-600" role="status">{first?"Als volgende op lijn 3 · "+(first.name||first.number)+". De Mac kan een wachtende beller ook direct opnemen.":"De eerste beller komt automatisch aan de beurt. Je hoeft niets aan te klikken."}</p>}
-  </section>;
+    {connected && first && <p className="mt-3 text-xs text-slate-600" role="status">Als volgende op lijn 3 · {first.name||first.number}. De Mac kan een wachtende beller ook direct opnemen.</p>}
+    </div>
+  </PhonePanel>;
 }

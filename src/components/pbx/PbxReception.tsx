@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline";
+import PhonePanel from "./PhonePanel";
 import type { PbxConfig } from "@/lib/pbx/core";
 type User = { id:string; name:string };
 type Row = { id:string; taskId:string|null; kind:string; phone:string|null; receivedAt:string; contactId:number|null; contactName:string|null; notes:string|null; consentAt:string|null; conversationId:string|null; recordingHash:string|null; recordingDeletedAt:string|null; task:{status:string;dueDate:string|null;assigneeId:string;assignee:User}|null; messages:{status:string;delivery:string|null;error:string|null}[] };
@@ -10,19 +12,21 @@ type ConfigResponse = {
 const statusLabels:Record<string,string>={open:"Open",bezig:"In behandeling",wacht_op_klant:"Wacht op klant",afgerond:"Afgerond"};
 const messageLabels:Record<string,string>={pending:"Wacht op verzending",sending:"Verzenden",sent:"Verzonden aan provider",uncertain:"Uitkomst onzeker — controleer WhatsApp",failed:"Mislukt",DELIVERED:"Afgeleverd",READ:"Gelezen"};
 function localInput(iso:string|null) { if (!iso) return ""; const d=new Date(iso); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16); }
-const field="rounded border border-gray-300 px-2 py-1.5 text-sm";
+const field="min-w-0 max-w-full rounded border border-gray-300 px-2 py-1.5 text-sm";
 const choice = (active:boolean) => "rounded-lg border px-3 py-2 text-sm font-medium "+(active ? "border-primary bg-primary text-white" : "border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50");
 const showTime = (input:number|string) => new Date(input).toLocaleString("nl-NL",{timeZone:"Europe/Amsterdam",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 export default function PbxReception() {
   const [data,setData]=useState<ConfigResponse|null>(null),[rows,setRows]=useState<Row[]>([]),[users,setUsers]=useState<User[]>([]);
   const [tab,setTab]=useState("active"),[page,setPage]=useState(1),[total,setTotal]=useState(0),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const [loadError,setLoadError]=useState("");
   const [until,setUntil]=useState(""),[closed,setClosed]=useState(""),[owner,setOwner]=useState("");
   const load=useCallback(async()=>{
     try {
       const [c,r,u]=await Promise.all([fetch('/api/pbx/config'),fetch(`/api/pbx/requests?status=${tab}&page=${page}`),fetch('/api/users')]);
       if (!c.ok||!r.ok||!u.ok) throw new Error("PBX-gegevens konden niet worden geladen");
-      setData(await c.json());const result=await r.json();setRows(result.rows);setTotal(result.total);setUsers((await u.json()).users);
-    } catch(e) {setError(e instanceof Error?e.message:"Laden mislukt");}
+      const [config,result,team]=await Promise.all([c.json(),r.json(),u.json()]);
+      setData(config);setRows(result.rows);setTotal(result.total);setUsers(team.users);setLoadError("");
+    } catch(e) {setLoadError(e instanceof Error?e.message:"Laden mislukt");}
   },[tab,page]);
   useEffect(()=>{ void load(); const t=setInterval(()=>void load(),15000);return()=>clearInterval(t);},[load]);
   async function mutate(url:string,body:object) {
@@ -33,13 +37,17 @@ export default function PbxReception() {
   const hb=data?.heartbeat;
   const healthy=hb&&Date.now()-Date.parse(hb.checkedAt)<90000&&hb.audioReady&&hb.storageReady&&hb.asteriskReady&&hb.appliedVersion===data?.config.version;
   const groups=new Map<string,Row[]>();for(const row of rows){const key=row.taskId||row.id;groups.set(key,[...(groups.get(key)||[]),row]);}
-  return <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5" aria-label="PBX-opvang">
+  const warning = error || loadError || (data && !healthy
+    ? hb && hb.appliedVersion !== data.config.version ? "Nieuwe stand nog niet bevestigd" : "Controleer de verbinding met de centrale"
+    : data?.agenda?.unavailable ? "Agenda niet beschikbaar" : "");
+  return <PhonePanel title="PBX-opvang" icon={<AdjustmentsHorizontalIcon className="size-4"/>} order="order-3"
+    warning={warning} count={tab==="active" ? total : 0} countLabel={total===1?"oproep om terug te bellen":"oproepen om terug te bellen"}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">PBX-opvang</h2><span className={`rounded-full px-3 py-1 text-sm ${healthy?'bg-green-50 text-green-800':'bg-amber-50 text-amber-800'}`}>{healthy?"PBX verbonden":hb&&hb.appliedVersion!==data?.config.version?"Nieuwe stand nog niet bevestigd":"PBX controleren"}{hb?` · ${hb.pending} wachtend`:" · nog geen terugmelding"}</span></div>
-    {error&&<p role="alert" className="my-3 text-sm text-red-700">{error}</p>}
+    {(error||loadError)&&<p role="alert" className="my-3 text-sm text-red-700">{error||loadError}</p>}
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 15 seconden"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 30 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
@@ -61,14 +69,14 @@ export default function PbxReception() {
               <p className="text-amber-800">{data.latestUpdate ? "Laatste wijziging van een agendaregel in het platform op "+showTime(data.latestUpdate)+"." : "Geen afspraken voor vandaag ontvangen."} Open de dag in Realworks na wijzigingen. Ontbrekende afspraken tellen niet mee.</p></>)}
         </div>
       </div>
-      <details className="mt-4 text-sm"><summary className="cursor-pointer">Openingstijden en opvolging</summary><p className="my-2 text-gray-600">Ma–vr 09:00–17:30 · za 10:00–13:00 · zo gesloten. Bij beschikbaarheid rinkelt de balie maximaal 15 seconden. Bij bezet volgt het menu direct. Buiten openingstijden en op sluitingsdagen geldt altijd het menu. Dit geldt alleen voor 010. Bij technische uitval kan Voys alsnog de balie bellen. De AI-belassistent staat uit. Deze route stuurt geen automatische WhatsApp.</p>
-        <div className="flex flex-wrap items-end gap-3"><label>Verantwoordelijke<select className={`ml-2 ${field}`} value={owner||data.config.ownerId||''} onChange={e=>setOwner(e.target.value)}><option value="">Melvin (automatisch)</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
+      <details className="mt-4 text-sm"><summary className="cursor-pointer">Openingstijden en opvolging</summary><p className="my-2 text-gray-600">Ma–vr 09:00–17:30 · za 10:00–13:00 · zo gesloten. Na de begroeting hebben bellers maximaal 30 seconden voor wachten en overgaan samen. Na ophangen gaat lijn 3 vanzelf over voor de volgende wachtende. Daarna volgt bij geen gehoor het terugbelmenu. Buiten openingstijden en op sluitingsdagen geldt altijd het menu. Dit geldt alleen voor 010. Bij technische uitval kan Voys alsnog de balie bellen. De AI-belassistent staat uit. Deze route stuurt geen automatische WhatsApp.</p>
+        <div className="flex flex-wrap items-end gap-3 [&_label]:max-w-full"><label>Verantwoordelijke<select className={`ml-2 ${field}`} value={owner||data.config.ownerId||''} onChange={e=>setOwner(e.target.value)}><option value="">Melvin (automatisch)</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
         <label>Sluitingsdagen (JJJJ-MM-DD, één per regel)<textarea className={`block ${field}`} placeholder={data.config.closedDates.join('\n')||'Geen uitzonderingen'} value={closed} onChange={e=>setClosed(e.target.value)}/></label>
         <button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,ownerId:owner||data.config.ownerId,closedDates:closed.trim()?closed.split(/[\s,]+/).filter(Boolean):data.config.closedDates})}>Instellingen opslaan</button>
         {data.config.closedDates.length>0&&<button disabled={busy} className={field} onClick={()=>mutate('/api/pbx/config',{...data.config,closedDates:[]})}>Sluitingsdagen wissen</button>}</div>
       </details>
     </>}
-    <div className="mt-5 flex gap-2 border-t pt-4">{[['active','Terugbellen'],['done','Afgerond'],['information','Informatie en gemist']].map(([value,label])=><button key={value} className={`rounded px-3 py-2 text-sm ${tab===value?'bg-primary text-white':'bg-gray-100'}`} onClick={()=>{setTab(value);setPage(1);}}>{label}</button>)}</div>
+    <div className="mt-5 flex flex-wrap gap-2 border-t border-gray-200 pt-4">{[['active','Terugbellen'],['done','Afgerond'],['information','Informatie en gemist']].map(([value,label])=><button key={value} className={`rounded px-3 py-2 text-sm ${tab===value?'bg-primary text-white':'bg-gray-100'}`} onClick={()=>{setTab(value);setPage(1);}}>{label}</button>)}</div>
     <div className="mt-3 space-y-3">{[...groups].map(([key,calls])=>{const first=calls[0];return <article key={key} className="rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{first.contactName||first.phone||"Nummer ontbreekt — uitzoeken"}</strong> <span className="text-sm text-gray-500">{first.contactName&&first.phone} · {calls.length} {calls.length===1?'oproep':'oproepen'}</span></div>
       {first.task&&<div className="flex flex-wrap gap-2"><select aria-label="Status terugbeltaak" disabled={busy} className={field} value={first.task.status} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{status:e.target.value})}>{Object.entries(statusLabels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><select aria-label="Verantwoordelijke terugbeltaak" disabled={busy} className={field} value={first.task.assigneeId} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{assigneeId:e.target.value})}>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select><input aria-label="Opvolgen uiterlijk" className={field} type="datetime-local" defaultValue={localInput(first.task.dueDate)} key={first.task.dueDate} onBlur={e=>{if(e.target.value&&new Date(e.target.value).toISOString()!==first.task?.dueDate)void mutate(`/api/pbx/requests/${first.id}`,{dueDate:new Date(e.target.value).toISOString()});}}/></div>}</div>
@@ -77,9 +85,9 @@ export default function PbxReception() {
         {r.recordingDeletedAt?<p className="text-gray-500">Opname verwijderd na bewaartermijn.</p>:r.recordingHash?<audio className="my-2 max-w-full" controls preload="none" src={`/api/pbx/requests/${r.id}/recording`}/>:<p className="text-gray-500">Geen opname beschikbaar.</p>}
         <div className="my-2 flex flex-wrap gap-4">{r.phone&&<a className="text-primary underline" href={`tel:${r.phone}`}>Terugbellen</a>}{r.conversationId&&<a className="text-primary underline" href={`/whatsapp?conversation=${r.conversationId}`}>Open WhatsApp</a>}{r.contactId&&<a className="text-primary underline" href={`/contacten?contactId=${r.contactId}`}>Contact</a>}{calls.length>1&&<button disabled={busy} className="text-primary underline" onClick={()=>mutate(`/api/pbx/requests/${r.id}`,{split:true})}>Apart onderwerp maken</button>}</div>
         <details><summary className="cursor-pointer">Notitie en contactkoppeling</summary><textarea aria-label="Notitie terugbelverzoek" className={`mt-2 block w-full ${field}`} key={r.notes} defaultValue={r.notes||''} placeholder="Onderwerp of resultaat van het terugbellen" onBlur={e=>{if(e.target.value!==(r.notes||''))void mutate(`/api/pbx/requests/${r.id}`,{notes:e.target.value});}}/>
-        <form className="mt-2 flex gap-2" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void mutate(`/api/pbx/requests/${r.id}`,{contactId:Number(f.get('contactId'))});}}><input className={field} name="contactId" type="number" min="1" required placeholder="Mautic-contactnummer" aria-label="Mautic-contactnummer"/><button disabled={busy} className={field}>Contact koppelen</button></form></details>
+        <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void mutate(`/api/pbx/requests/${r.id}`,{contactId:Number(f.get('contactId'))});}}><input className={field} name="contactId" type="number" min="1" required placeholder="Mautic-contactnummer" aria-label="Mautic-contactnummer"/><button disabled={busy} className={field}>Contact koppelen</button></form></details>
       </div>)}
     </article>;})}{rows.length===0&&<p className="py-4 text-sm text-gray-500">Geen verzoeken in dit overzicht.</p>}</div>
-    <div className="mt-4 flex items-center gap-3 text-sm"><button className={field} disabled={page===1} onClick={()=>setPage(page-1)}>Vorige</button><span>{total} oproepen · pagina {page}</span><button className={field} disabled={page*50>=total} onClick={()=>setPage(page+1)}>Volgende</button></div>
-  </section>;
+    {(page>1||total>50)&&<div className="mt-4 flex flex-wrap items-center gap-3 text-sm"><button className={field} disabled={page===1} onClick={()=>setPage(page-1)}>Vorige</button><span>{total} oproepen · pagina {page}</span><button className={field} disabled={page*50>=total} onClick={()=>setPage(page+1)}>Volgende</button></div>}
+  </PhonePanel>;
 }

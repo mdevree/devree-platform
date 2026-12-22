@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {PhoneIcon,PhoneXMarkIcon,MicrophoneIcon,ArrowTopRightOnSquareIcon} from "@heroicons/react/24/outline";
+import PhonePanel from "./PhonePanel";
 import {phoneTarget} from "@/lib/pbx/phone";
 
 type Row={key:string;kind:"queue"|"hold";number:string;name:string;until:number};
@@ -144,38 +145,42 @@ export default function WebPhone(){
   }
   if(!allowed)return null;
   const target=phoneTarget(number);
-  return <section aria-label="Webtelefoon" className="mb-5 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm">
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="mr-auto flex items-center gap-3"><span className="rounded-full bg-emerald-50 p-2 text-primary"><PhoneIcon className="size-5"/></span>
-        <div><h2 className="font-semibold text-gray-950">Webtelefoon</h2>
-          <p role="status" className="text-sm text-gray-600">{online?(watch?"Verbonden · De Vree":"Verbonden · wachtknop wordt gecontroleerd"):joining?"Verbinden…":"Open de lijn om oproepen te zien en te bellen."}</p></div></div>
-      {online?<button className={button} disabled={!!line} onClick={()=>disconnect()}>Lijn sluiten</button>:<button className={green} disabled={joining} onClick={connect}>Lijn openen</button>}
-    </div>
-    {error&&<p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
-    {online&&<>
-      {line?<div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-emerald-50 p-4">
+  const liveControls = online && line && <div className="flex flex-wrap items-center gap-3 rounded-xl bg-emerald-50 p-4">
         <div className="mr-auto"><strong>{line.label}</strong><p className="text-sm">{line.since?"Audio actief · "+Math.max(0,Math.floor((now-line.since)/1000))+" s":"Microfoon en verbinding starten…"}</p>{line.number&&<Dossier key={line.number} number={line.number}/>}</div>
         <button className={button} disabled={!line.since} aria-pressed={muted} onClick={()=>{mic.current?.getAudioTracks().forEach(t=>t.enabled=muted);setMuted(!muted);}}><MicrophoneIcon className="size-4"/>{muted?"Microfoon aan":"Dempen"}</button>
         <button className={button+" border-red-700 bg-red-700 text-white"} onClick={end}><PhoneXMarkIcon className="size-4"/>Ophangen</button>
-      </div>:<form className="mt-4 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();if(target)void start(target);}}>
-        <input aria-label="Telefoonnummer" autoComplete="off" type="tel" className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm" placeholder="Nederlands nummer of 201 / 202" value={number} maxLength={26} onChange={e=>setNumber(e.target.value)}/>
-        <button className={green} disabled={!target}>Bellen</button>
-        <button type="button" className={button} onClick={()=>start("43")}>Echotest</button>
-      </form>}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      </div>;
+  const callers = online && rows.length>0 && <div className="grid gap-3 not-first:mt-2">
         {(["queue","hold"] as const).map(kind=>{
           const items=rows.filter(r=>r.kind===kind);
-          return <div key={kind} className="rounded-xl border bg-gray-50 p-3">
+          if (!items.length) return null;
+          return <div key={kind} className="rounded-xl border border-gray-200 bg-gray-50 p-3">
             <h3 className="mb-1 text-sm font-semibold">{kind==="hold"?"In de wacht bij de balie":"Nieuwe bellers"} · {items.length}</h3>
-            {!items.length&&<p className="text-sm text-gray-500">{kind==="hold"&&!watch?"Wachtstatus nog niet beschikbaar":"Geen wachtenden"}</p>}
             {items.map(r=><div key={r.key} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3">
               <div><strong>{r.name||r.number}</strong><p className="text-sm text-gray-600">{r.name?r.number+" · ":""}{r.until?Math.max(0,Math.ceil(r.until-now/1000))+" s over":"Wacht op de balie"}</p><Dossier number={r.number}/></div>
               <button className={green} disabled={!!line} onClick={()=>start("",r)}>{kind==="hold"?"Overnemen":"Opnemen"}</button>
             </div>)}
           </div>;
         })}
-      </div>
-      <p className="mt-3 text-xs text-gray-600">Houd dit tabblad open. Wegklikken beëindigt het gesprek. Test je microfoon met de echotest. Geen noodoproepen of betaalnummers. Gebruik bij storing de gewone Voys-lijn.</p>
+      </div>;
+  return <PhonePanel title="Webtelefoon" icon={<PhoneIcon className="size-4"/>} order="order-1"
+    connected={online && watch}
+    warning={error || (online && !watch ? "Verbonden. De wachtstatus van de balie is nog niet bevestigd." : "")}
+    count={rows.length} countLabel={rows.length===1?"beschikbare oproep":"beschikbare oproepen"}
+    liveControls={liveControls} callers={callers}>
+    <div className={line?"mt-3 flex flex-wrap items-center gap-3":"flex flex-wrap items-center gap-3"}>
+        <div className="mr-auto"><h2 className="font-semibold text-gray-950">Webtelefoon</h2>
+          <p role="status" className="text-sm text-gray-600">{online?(watch?"Verbonden · De Vree":"Verbonden · wachtknop wordt gecontroleerd"):joining?"Verbinden…":"Open de lijn om oproepen te zien en te bellen."}</p></div>
+      {online?<button className={button} disabled={!!line} onClick={()=>disconnect()}>Lijn sluiten</button>:<button className={green} disabled={joining} onClick={connect}>Lijn openen</button>}
+    </div>
+    {error&&<p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+    {online&&<>
+      {!line&&<form className="mt-4 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();if(target)void start(target);}}>
+        <input aria-label="Telefoonnummer" autoComplete="off" type="tel" className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm" placeholder="Nederlands nummer of 201 / 202" value={number} maxLength={26} onChange={e=>setNumber(e.target.value)}/>
+        <button className={green} disabled={!target}>Bellen</button>
+        <button type="button" className={button} onClick={()=>start("43")}>Echotest</button>
+      </form>}
+      <p className="mt-3 text-xs text-gray-600">Inklappen kan tijdens het bellen. Laat dit tabblad open en blijf op Telefonie. Geen noodoproepen of betaalnummers. Gebruik bij storing de Voys-lijn.</p>
     </>}
-  </section>;
+  </PhonePanel>;
 }
