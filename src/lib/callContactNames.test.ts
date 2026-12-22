@@ -23,7 +23,10 @@ test("gespreks-API gebruikt actuele namen vóór paginering en haalt paginanamen
   const queries: Prisma.Sql[] = [];
   let listArgs: Prisma.CallFindManyArgs | undefined;
   let countArgs: Prisma.CallCountArgs | undefined;
-  stub("./apiAuth", { isAuthorized: async () => true });
+  let actor = "ander";
+  let active = true;
+  process.env.WEBPHONE_USER_ID = "eigenaar";
+  stub("./auth", { auth: async () => ({user:{id:actor}}) });
   stub("./prisma", { prisma: {
     $queryRaw: async (sql: Prisma.Sql) => {
       queries.push(sql);
@@ -31,6 +34,7 @@ test("gespreks-API gebruikt actuele namen vóór paginering en haalt paginanamen
       if (sql.text.includes("LOCATE(")) return [{ id: BigInt(7) }];
       return [{ id: BigInt(7), name: currentName }, { id: BigInt(9), name: null }];
     },
+    user: {findUnique:async()=>({active})},
     call: {
       findMany: async (args: Prisma.CallFindManyArgs) => { listArgs = args; return calls; },
       count: async (args: Prisma.CallCountArgs) => { countArgs = args; return calls.length; },
@@ -63,6 +67,14 @@ test("gespreks-API gebruikt actuele namen vóór paginering en haalt paginanamen
   assert.ok(filters.includes('"mauticContactId":{"in":[7]}'));
   assert.ok(filters.includes('"mauticContactId":null,"contactName":{"contains":"Verbeterde"}'));
 
+  assert.match(filters,/pbxspraak-/);
+  assert.doesNotMatch(filters,/pbx-owner-/);
+  actor = "eigenaar";
+  await get();
+  assert.match(JSON.stringify(listArgs?.where),/pbx-owner-[a-f0-9]{64}/);
+  active = false;
+  await get();
+  assert.doesNotMatch(JSON.stringify(listArgs?.where),/pbx-owner-/);
   available = false;
   const fallback = await get("search=Oude");
   assert.equal(fallback[1].contactName, "Oude naam");
