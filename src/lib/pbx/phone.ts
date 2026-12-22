@@ -8,3 +8,9 @@ export function phoneTarget(raw:string):string|null {
 export function webPhoneAllowed(userId:string|undefined,allowedId:string|undefined) {
   return Boolean(userId && allowedId && userId===allowedId);
 }
+
+export function deskAllowed(id:string|undefined, configured:string|undefined) {
+  if (!id || !configured) return false;
+  const ids=configured.split(",").map(value=>value.trim());
+  return ids.length<=3 && ids.every(v=>/^[a-zA-Z0-9_-]{1,80}$/.test(v)) && ids.includes(id);
+}
