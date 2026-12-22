@@ -37,14 +37,12 @@ export function receptionPlan(input: PbxConfig, rows: Slot[] | null, now: Date) 
   const span = hours(local.weekday);
   const base = effectiveMode(config, now);
   const solo = Boolean(config.soloDate);
-  let busy: Interval[] = [];
-  let unavailable = false;
-  if (solo) {
-    try {
-      if (!rows) throw new Error("Geen agenda");
-      busy = busyWindows(rows);
-    } catch { unavailable = true; }
-  }
+  let calendar: Interval[] | null = null;
+  try {
+    if (rows) calendar = busyWindows(rows);
+  } catch { /* No individual callback permission on calendar failure. */ }
+  const busy = solo && calendar ? calendar : [];
+  const unavailable = solo && !calendar;
   const active = busy.find(([start,end]) => start <= +now && +now < end);
   const effective = base !== "available" ? base : unavailable ? "unknown" : active ? "busy" : "available";
   const issued = +now;
@@ -59,7 +57,20 @@ export function receptionPlan(input: PbxConfig, rows: Slot[] | null, now: Date) 
     }
     if (start < stop) ring.push([start, stop]);
   }
-  return { config, effectiveMode: effective, routing: {schema: 1, issued, ring},
+  // Only 201 may bypass regular hours for a recent return call. The PBX
+  // also needs local proof of the previous call and a reachable endpoint.
+  const return201: Interval[] = [];
+  if (calendar && !config.closedDates.includes(local.day)) {
+    let start = Math.max(issued, config.awayUntil ? Date.parse(config.awayUntil) : 0);
+    const stop = Math.min(issued+120000, +amsterdamTime(local.day,1440));
+    for (const [from,to] of calendar) {
+      if (start >= stop) break;
+      if (from > start) return201.push([start, Math.min(from,stop)]);
+      start = Math.max(start,to);
+    }
+    if (start < stop) return201.push([start,stop]);
+  }
+  return { config, effectiveMode: effective, routing: {schema: 1, issued, ring, return201},
     agenda: solo ? {unavailable, blockedUntil: active?.[1] ?? null, blocks:busy.length,
       next: busy.find(([start]) => start > issued)?.[0] ?? null} : null };
 }

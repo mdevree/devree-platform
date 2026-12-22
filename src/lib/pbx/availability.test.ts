@@ -47,7 +47,7 @@ test("Alleen tijdvensters naar de PBX, leesfout geeft opvang",()=>{
     assert.deepEqual(p.routing.ring,[]);
     assert.equal(p.effectiveMode,"unknown");
   }
-  assert.deepEqual(Object.keys(receptionPlan(solo,[slot],at("09:20")).routing),["schema","issued","ring"]);
+  assert.deepEqual(Object.keys(receptionPlan(solo,[slot],at("09:20")).routing),["schema","issued","ring","return201"]);
 });
 
 test("Alleen expliciet ingeplande definitieve reistijd telt mee",()=>{
@@ -56,4 +56,28 @@ test("Alleen expliciet ingeplande definitieve reistijd telt mee",()=>{
   assert.deepEqual(busyWindows([slot,journey]),[[+at("09:35"),+at("11:00")]]);
   assert.equal(receptionPlan(solo,[slot,journey],at("09:34")).effectiveMode,"available");
   assert.equal(receptionPlan(solo,[slot,journey],at("09:35")).effectiveMode,"busy");
+});
+
+test("201 kan na sluiting teruggebeld worden, maar niet bij afwezigheid of afspraak",()=>{
+  const now=at("19:30"), later=at("19:31");
+  const appointment={...slot,agbegin:later,agend:at("20:00")};
+  for (const config of [normal,solo]) {
+    const plan=receptionPlan(config,[appointment],now);
+    assert.deepEqual(plan.routing.ring,[]);
+    assert.deepEqual(plan.routing.return201,[[+now,+later]]);
+    assert.deepEqual(receptionPlan(config,[appointment],later).routing.return201,[]);
+    assert.deepEqual(receptionPlan(config,null,now).routing.return201,[]);
+    assert.deepEqual(receptionPlan({...config,closedDates:["2026-12-22"]},[],now).routing.return201,[]);
+    const away=validateConfig({mode:"away",awayUntil:at("20:00").toISOString()},config,now);
+    assert.deepEqual(receptionPlan(away,[],now).routing.return201,[]);
+  }
+  assert.deepEqual(receptionPlan(normal,[],at("23:59")).routing.return201,[[+at("23:59"),+at("23:59")+60000]]);
+});
+test("Normale balie blijft beschikbaar bij afspraak of agendafout van 201",()=>{
+  for (const rows of [[slot],null,[{...slot,agend:null}]]) {
+    const p=receptionPlan(normal,rows,at("10:30"));
+    assert.deepEqual(p.routing.return201,[]);
+    assert.equal(rings(p,at("10:30")),true);
+    assert.equal(p.effectiveMode,"available");
+  }
 });
