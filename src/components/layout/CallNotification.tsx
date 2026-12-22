@@ -11,6 +11,9 @@ import {
   ClockIcon,
 } from "@heroicons/react/24/outline";
 
+import CallbackDialog, { type Incoming } from "@/components/pbx/CallbackDialog";
+import { callbackSource } from "@/lib/pbx/manualCallback";
+
 interface CallEventData {
   id?: string;
   callId: string;
@@ -46,6 +49,7 @@ function buildProjectLink(call: CallEventData, displayNumber: string) {
 }
 
 export default function CallNotification() {
+  const [callback,setCallback] = useState<Incoming|null>(null);
   const [activeCall, setActiveCall] = useState<CallEventData | null>(null);
   const [isVisible, setIsVisible] = useState(false);
 
@@ -95,6 +99,7 @@ export default function CallNotification() {
     }
   }, [isVisible, dismissCall]);
 
+  if (callback) return <CallbackDialog call={callback} close={()=>setCallback(null)}/>;
   if (!activeCall) return null;
 
   const isInbound = activeCall.direction === "inbound";
@@ -173,6 +178,12 @@ export default function CallNotification() {
               </div>
             )}
           </div>
+
+          {activeCall.id && callbackSource({...activeCall,id:activeCall.id}) &&
+            <button type="button" className="mt-3 w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary-dark"
+              onClick={()=>{if(activeCall.id)setCallback({...activeCall,id:activeCall.id});}}>
+              Terugbelverzoek
+            </button>}
 
           {/* Contact info */}
           {activeCall.contactFound ? (

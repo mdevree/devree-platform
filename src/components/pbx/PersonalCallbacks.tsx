@@ -1,0 +1,91 @@
+"use client";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {PhoneArrowUpRightIcon,XMarkIcon} from "@heroicons/react/24/outline";
+import {callbackUpdate} from "./CallbackDialog";
+
+type RequestRow={id:string;updatedAt:string;kind:string;contactName:string|null;phone:string|null;receivedAt:string;notes:string|null};
+type Item={id:string;dueDate:string|null;updatedAt:string;pbxRequests:RequestRow[]};
+const endpoint="/api/pbx/requests/personal";
+const time=(iso:string)=>new Date(iso).toLocaleString("nl-NL",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+
+export default function PersonalCallbacks(){
+  const [count,setCount]=useState(0);
+  const [open,setOpen]=useState(false);
+  const [items,setItems]=useState<Item[]|null>(null);
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const sequence=useRef({value:0});
+  const refresh=useCallback(async()=>{
+    if(document.hidden)return;
+    const current=++sequence.current.value;
+    try{
+      const response=await fetch(endpoint+(open?"?details=1":""),{cache:"no-store"});
+      if(!response.ok)throw new Error();
+      const data=await response.json();
+      if(current!==sequence.current.value)return;
+      setCount(open?data.tasks.length:data.count);
+      if(open)setItems(data.tasks);
+    }catch{if(current===sequence.current.value && open)setError("De actuele terugbelverzoeken konden niet worden opgehaald.");}
+  },[open]);
+  useEffect(()=>{
+    const counter=sequence.current;
+    const d=dialog.current;
+    if(open)d?.showModal();
+    void refresh();
+    // Keep an open list stable while it is being read. PATCH checks all versions.
+    const timer=open?undefined:setInterval(refresh,45000);
+    window.addEventListener(callbackUpdate,refresh);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{
+      counter.value++;
+      d?.close();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange",refresh);
+      window.removeEventListener(callbackUpdate,refresh);
+    };
+  },[open,refresh]);
+
+  async function complete(item:Item){
+    if(busy)return;
+    setBusy(true);setError("");
+    try{
+      const response=await fetch(endpoint,{method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:item.id,updatedAt:item.updatedAt,requests:item.pbxRequests.map(r=>({id:r.id,updatedAt:r.updatedAt}))})});
+      if(!response.ok)throw new Error();
+    }catch{setError("Afronden niet bevestigd. Controleer het actuele verzoek.");}
+    finally{setBusy(false);window.dispatchEvent(new Event(callbackUpdate));}
+  }
+  function close(){setOpen(false);setItems(null);setError("");}
+  return <>
+    {count>0 && <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-2 text-sm font-medium text-amber-950 hover:bg-amber-200"
+      onClick={()=>setOpen(true)} aria-label={count+" terug te bellen"} title="Mijn terugbelverzoeken">
+      <PhoneArrowUpRightIcon className="size-4"/><span className="hidden sm:inline">Terugbellen</span>
+      <span aria-live="polite">{count}</span>
+    </button>}
+    {open&&<dialog ref={dialog} onCancel={e=>{e.preventDefault();close();}} aria-labelledby="personal-title"
+      className="m-auto max-h-[85dvh] w-[min(31rem,94vw)] rounded-xl bg-white text-gray-900 shadow-xl backdrop:bg-black/40">
+      <div className="sticky top-0 flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3">
+        <h2 id="personal-title" className="text-lg font-semibold">Mijn terugbelverzoeken</h2>
+        <button aria-label="Sluiten" onClick={close} className="rounded-lg p-2 hover:bg-gray-100"><XMarkIcon className="size-5"/></button>
+      </div>
+      {error&&<p role="alert" className="px-4 pt-3 text-sm text-red-700">{error}</p>}
+      {!items&&!error&&<p className="p-4">Verzoeken laden…</p>}
+      {items?.length===0&&<p role="status" className="p-4">Alle terugbelverzoeken zijn afgehandeld.</p>}
+      {items?.map(item=><article key={item.id} className="space-y-2 border-b border-gray-200 p-4 text-sm">
+        {item.dueDate&&<p className="font-medium text-amber-900">Terugbellen vóór {time(item.dueDate)}</p>}
+        {item.pbxRequests.map(r=><div key={r.id}>
+          <div className="flex flex-wrap gap-2 font-semibold">
+            {r.contactName&&<span>{r.contactName}</span>}
+            {r.phone?<a className="text-primary underline" href={"tel:"+r.phone}>{r.phone}</a>:"Nummer ontbreekt"}
+          </div>
+          <p className="text-xs text-gray-600">{time(r.receivedAt)} · {r.kind==="manual"?"Via een collega":"Via het keuzemenu"}</p>
+          {r.notes&&<p className="mt-1 whitespace-pre-wrap break-words">{r.notes}</p>}
+        </div>)}
+        <button type="button" disabled={busy} onClick={()=>complete(item)} className="rounded-lg bg-primary px-3 py-2 font-medium text-white disabled:opacity-50">
+          {item.pbxRequests.length>1?"Deze "+item.pbxRequests.length+" oproepen afronden":"Als afgehandeld markeren"}
+        </button>
+      </article>)}
+    </dialog>}
+  </>;
+}

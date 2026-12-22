@@ -1,5 +1,6 @@
 "use client";
 
+import PersonalCallbacks from "@/components/pbx/PersonalCallbacks";
 import { useSession, signOut } from "next-auth/react";
 import {
   ArrowRightOnRectangleIcon,
@@ -11,13 +12,13 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white pl-24 pr-3 md:px-6 print:hidden">
-      <div />
+      <div>{session?.user?.id && <PersonalCallbacks key={session.user.id}/>}</div>
 
       {/* Gebruiker info */}
-      <div className="flex items-center gap-4">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-4">
         {session?.user && (
           <>
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex min-w-0 items-center gap-2 text-sm">
               <UserCircleIcon className="h-5 w-5 text-gray-400" />
               <span className="max-w-28 truncate font-medium text-gray-700 md:max-w-none">
                 {session.user.name}
@@ -31,7 +32,7 @@ export default function Header() {
               className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
             >
               <ArrowRightOnRectangleIcon className="h-4 w-4" />
-              Uitloggen
+              <span className="sr-only sm:not-sr-only">Uitloggen</span>
             </button>
           </>
         )}

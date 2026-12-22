@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline";
+import { callbackUpdate } from "./CallbackDialog";
 import PhonePanel from "./PhonePanel";
 import type { PbxConfig } from "@/lib/pbx/core";
 type User = { id:string; name:string };
@@ -28,7 +29,13 @@ export default function PbxReception() {
       setData(config);setRows(result.rows);setTotal(result.total);setUsers(team.users);setLoadError("");
     } catch(e) {setLoadError(e instanceof Error?e.message:"Laden mislukt");}
   },[tab,page]);
-  useEffect(()=>{ void load(); const t=setInterval(()=>void load(),15000);return()=>clearInterval(t);},[load]);
+  useEffect(()=>{
+    const refresh=()=>void load();
+    refresh();
+    const t=setInterval(refresh,15000);
+    window.addEventListener(callbackUpdate,refresh);
+    return ()=>{clearInterval(t);window.removeEventListener(callbackUpdate,refresh);};
+  },[load]);
   async function mutate(url:string,body:object) {
     setBusy(true);setError("");
     try {const r=await fetch(url,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok)throw new Error((await r.json().catch(()=>null))?.error||"Opslaan mislukt");await load();}
@@ -80,9 +87,10 @@ export default function PbxReception() {
     <div className="mt-3 space-y-3">{[...groups].map(([key,calls])=>{const first=calls[0];return <article key={key} className="rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{first.contactName||first.phone||"Nummer ontbreekt — uitzoeken"}</strong> <span className="text-sm text-gray-500">{first.contactName&&first.phone} · {calls.length} {calls.length===1?'oproep':'oproepen'}</span></div>
       {first.task&&<div className="flex flex-wrap gap-2"><select aria-label="Status terugbeltaak" disabled={busy} className={field} value={first.task.status} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{status:e.target.value})}>{Object.entries(statusLabels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><select aria-label="Verantwoordelijke terugbeltaak" disabled={busy} className={field} value={first.task.assigneeId} onChange={e=>mutate(`/api/pbx/requests/${first.id}`,{assigneeId:e.target.value})}>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select><input aria-label="Opvolgen uiterlijk" className={field} type="datetime-local" defaultValue={localInput(first.task.dueDate)} key={first.task.dueDate} onBlur={e=>{if(e.target.value&&new Date(e.target.value).toISOString()!==first.task?.dueDate)void mutate(`/api/pbx/requests/${first.id}`,{dueDate:new Date(e.target.value).toISOString()});}}/></div>}</div>
-      {calls.map(r=><div key={r.id} className="mt-3 border-t pt-2 text-sm"><p>{new Date(r.receivedAt).toLocaleString('nl-NL')} · {r.kind==='callback'?'Terugbelverzoek':r.kind==='viewing'?'Woninglink':'Gemiste oproep'} · {r.consentAt?'WhatsApp gevraagd':'Geen WhatsApp gevraagd'}</p>
+      {calls.map(r=><div key={r.id} className="mt-3 border-t pt-2 text-sm"><p>{new Date(r.receivedAt).toLocaleString('nl-NL')} · {r.kind==='manual'?'Intern terugbelverzoek':r.kind==='callback'?'Terugbelverzoek':r.kind==='viewing'?'Woninglink':'Gemiste oproep'}{r.kind!=='manual' && (r.consentAt?' · WhatsApp gevraagd':' · Geen WhatsApp gevraagd')}</p>
+        {r.kind==='manual' && r.notes && <p className="mt-2 whitespace-pre-wrap break-words text-gray-800">{r.notes}</p>}
         {r.messages.map((m,i)=><p key={i} className={m.status==='uncertain'||m.status==='failed'?'text-amber-800':'text-gray-600'}>WhatsApp: {messageLabels[m.delivery==='READ'||m.delivery==='DELIVERED'?m.delivery:m.status]||m.status}{m.error?` — ${m.error}`:''}</p>)}
-        {r.recordingDeletedAt?<p className="text-gray-500">Opname verwijderd na bewaartermijn.</p>:r.recordingHash?<audio className="my-2 max-w-full" controls preload="none" src={`/api/pbx/requests/${r.id}/recording`}/>:<p className="text-gray-500">Geen opname beschikbaar.</p>}
+        {r.kind==='manual'?null:r.recordingDeletedAt?<p className="text-gray-500">Opname verwijderd na bewaartermijn.</p>:r.recordingHash?<audio className="my-2 max-w-full" controls preload="none" src={`/api/pbx/requests/${r.id}/recording`}/>:<p className="text-gray-500">Geen opname beschikbaar.</p>}
         <div className="my-2 flex flex-wrap gap-4">{r.phone&&<a className="text-primary underline" href={`tel:${r.phone}`}>Terugbellen</a>}{r.conversationId&&<a className="text-primary underline" href={`/whatsapp?conversation=${r.conversationId}`}>Open WhatsApp</a>}{r.contactId&&<a className="text-primary underline" href={`/contacten?contactId=${r.contactId}`}>Contact</a>}{calls.length>1&&<button disabled={busy} className="text-primary underline" onClick={()=>mutate(`/api/pbx/requests/${r.id}`,{split:true})}>Apart onderwerp maken</button>}</div>
         <details><summary className="cursor-pointer">Notitie en contactkoppeling</summary><textarea aria-label="Notitie terugbelverzoek" className={`mt-2 block w-full ${field}`} key={r.notes} defaultValue={r.notes||''} placeholder="Onderwerp of resultaat van het terugbellen" onBlur={e=>{if(e.target.value!==(r.notes||''))void mutate(`/api/pbx/requests/${r.id}`,{notes:e.target.value});}}/>
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void mutate(`/api/pbx/requests/${r.id}`,{contactId:Number(f.get('contactId'))});}}><input className={field} name="contactId" type="number" min="1" required placeholder="Mautic-contactnummer" aria-label="Mautic-contactnummer"/><button disabled={busy} className={field}>Contact koppelen</button></form></details>

@@ -18,6 +18,8 @@ import {
   PencilIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import CallbackDialog from "@/components/pbx/CallbackDialog";
+import { callbackSource } from "@/lib/pbx/manualCallback";
 import DeskQueue from "@/components/pbx/DeskQueue";
 import WebPhone from "@/components/pbx/WebPhone";
 import PbxReception from "@/components/pbx/PbxReception";
@@ -110,6 +112,7 @@ const MAUTIC_URL =
 
 export default function TelefoniePage() {
   const searchParams = useSearchParams();
+  const [callback,setCallback] = useState<Call|null>(null);
   const [calls, setCalls] = useState<Call[]>([]);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [loading, setLoading] = useState(true);
@@ -870,7 +873,14 @@ export default function TelefoniePage() {
                     {formatTime(call.timestamp)}
                   </td>
                   <td className="px-4 py-3">
-                    {call.direction === "inbound" ? (
+                    {callbackSource(call) ? (
+                      <button type="button" onClick={()=>setCallback(call)}
+                        title="Terugbelverzoek aanmaken of bekijken" aria-label="Inkomend · Terugbelverzoek aanmaken of bekijken"
+                        className="inline-flex items-center gap-1 rounded-lg py-1 text-sm font-medium text-primary underline decoration-primary/30 underline-offset-4 hover:decoration-primary">
+                        <PhoneArrowDownLeftIcon className="size-4" />
+                        Inkomend
+                      </button>
+                    ) : call.direction === "inbound" ? (
                       <span className="inline-flex items-center gap-1 text-sm text-primary">
                         <PhoneArrowDownLeftIcon className="h-4 w-4" />
                         Inkomend
@@ -1039,6 +1049,8 @@ export default function TelefoniePage() {
           </div>
         </div>
       )}
+
+      {callback && <CallbackDialog call={callback} close={()=>setCallback(null)}/>}
 
       {/* ===== NOTITIE MODAL ===== */}
       {showNoteModal && (
