@@ -209,14 +209,14 @@ export default function TelefoniePage() {
 
     if (nieuwNummer) {
       setNewContactPhone(nieuwNummer);
-      setNewContactData((prev) => ({
-        ...prev,
+      setNewContactData({
+        firstname:"",lastname:"",email:"",
         phone: nieuwNummer,
         mobile:
           nieuwNummer.startsWith("06") || nieuwNummer.startsWith("+316")
             ? nieuwNummer
             : "",
-      }));
+      });
       setSourceCallId(null); // Geen specifiek gesprek bij URL-parameter flow
       setShowNewContact(true);
     }
@@ -256,67 +256,57 @@ export default function TelefoniePage() {
     return () => clearInterval(interval);
   }, [fetchCalls]);
 
-  async function handleCreateContact(e: React.FormEvent) {
+  const [review, setReview] = useState<{
+    cards: {id:number;name:string;realworks:boolean;emailMatch:boolean}[];
+    review:string;
+    canSeparate:boolean;
+  } | null>(null);
+  const savingContact = useRef(false);
+
+  function closeContactForm(){
+    if (savingContact.current) return;
+    setReview(null);
+    setShowNewContact(false);
+    setContactMessage("");
+    setNewContactPhone("");
+    setSourceCallId(null);
+    setNewContactData({firstname:"",lastname:"",phone:"",mobile:"",email:""});
+  }
+
+  async function handleCreateContact(e: React.FormEvent, selected?:number, different=false) {
     e.preventDefault();
+    if (savingContact.current) return;
+    savingContact.current=true;
     setContactSaving(true);
     setContactMessage("");
-
     try {
       const response = await fetch("/api/mautic/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newContactData),
+        body: JSON.stringify({...newContactData,fromTelephone:true,sourceCallId,selected,different,review:review?.review}),
       });
-
       const result = await response.json();
-
       if (result.success) {
-        const createdContact = result.contact;
-        const fullName = [newContactData.firstname, newContactData.lastname].filter(Boolean).join(" ");
-
-        // Koppel het nieuwe contact aan het gesprek als de modal vanuit een gesprek is geopend
-        if (sourceCallId && createdContact?.id) {
-          await fetch(`/api/calls/${sourceCallId}/contact`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              mauticContactId: createdContact.id,
-              contactName: fullName,
-            }),
-          });
-          // Update de call in de lokale lijst
-          setCalls((prev) =>
-            prev.map((c) =>
-              c.id === sourceCallId
-                ? { ...c, mauticContactId: createdContact.id, contactName: fullName }
-                : c
-            )
-          );
-          setContactMessage("Contact aangemaakt en gekoppeld aan gesprek!");
+        setReview(null);
+        setSourceCallId(null);
+        setNewContactPhone("");
+        setNewContactData({firstname:"",lastname:"",phone:"",mobile:"",email:""});
+        setShowNewContact(false);
+        if (!sourceCallId && result.existing) {
+          window.location.assign("/contacten?contactId="+result.contact.id);
         } else {
-          setContactMessage("Contact aangemaakt in Mautic!");
+          await fetchCalls();
         }
-
-        setTimeout(() => {
-          setShowNewContact(false);
-          setContactMessage("");
-          setSourceCallId(null);
-          setNewContactData({
-            firstname: "",
-            lastname: "",
-            email: "",
-            phone: "",
-            mobile: "",
-          });
-        }, 2000);
       } else {
-        setContactMessage(result.error || "Fout bij aanmaken contact");
+        setReview(result.cards?.length ? result : null);
+        setContactMessage(result.error || "Contact niet bevestigd.");
       }
     } catch {
-      setContactMessage("Netwerkfout");
+      setContactMessage("Netwerkfout. Controleer of het contact al bestaat.");
+    } finally {
+      savingContact.current=false;
+      setContactSaving(false);
     }
-
-    setContactSaving(false);
   }
 
   async function handleLinkProject(e: React.FormEvent) {
@@ -1005,10 +995,8 @@ export default function TelefoniePage() {
                                 ? call.callerNumber
                                 : call.destinationNumber;
                             setNewContactPhone(number);
-                            setNewContactData((prev) => ({
-                              ...prev,
-                              phone: number,
-                            }));
+                            setReview(null);
+                            setNewContactData({firstname:"",lastname:"",email:"",mobile:"",phone:number});
                             setSourceCallId(call.id);
                             setShowNewContact(true);
                           }}
@@ -1528,16 +1516,14 @@ export default function TelefoniePage() {
       {/* ===== NIEUW CONTACT MODAL ===== */}
       {showNewContact && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] overflow-y-auto w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900">
                 Nieuw contact aanmaken
               </h2>
               <button
                 onClick={() => {
-                  setShowNewContact(false);
-                  setContactMessage("");
-                  setSourceCallId(null);
+                  closeContactForm();
                 }}
                 className="rounded-full p-1 text-gray-400 hover:bg-gray-100"
               >
@@ -1555,6 +1541,22 @@ export default function TelefoniePage() {
               </p>
             )}
 
+            {review && (
+              <div className="mb-3 space-y-2 rounded-lg bg-blue-50 p-3 text-sm">
+                {review.cards.map(card=>(
+                  <button type="button" key={card.id} disabled={contactSaving}
+                    onClick={e=>handleCreateContact(e,card.id)}
+                    className="block w-full rounded border border-blue-200 bg-white p-2 text-left text-blue-900">
+                    {card.name || "Zonder naam"} · #{card.id}{card.realworks ? " · Realworks" : ""}
+                    <span className="block text-xs">{card.emailMatch?"Zelfde e-mailadres":"Zelfde telefoonnummer"} · {sourceCallId?"Koppel gesprek":"Open contact"}</span>
+                  </button>
+                ))}
+                {review.canSeparate && (
+                  <button type="button" disabled={contactSaving} onClick={e=>handleCreateContact(e,undefined,true)}
+                    className="text-sm underline">Andere persoon met gedeeld nummer aanmaken</button>
+                )}
+              </div>
+            )}
             {contactMessage && (
               <div
                 className={`mb-4 rounded-lg px-4 py-2 text-sm ${
@@ -1567,7 +1569,7 @@ export default function TelefoniePage() {
               </div>
             )}
 
-            <form onSubmit={handleCreateContact}>
+            <form onChange={() => {setReview(null); setContactMessage("");}} onSubmit={handleCreateContact}>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">
@@ -1659,11 +1661,7 @@ export default function TelefoniePage() {
               <div className="mt-6 flex justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowNewContact(false);
-                    setContactMessage("");
-                    setSourceCallId(null);
-                  }}
+                  onClick={closeContactForm}
                   className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
                 >
                   Annuleren

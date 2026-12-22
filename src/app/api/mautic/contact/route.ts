@@ -1,3 +1,4 @@
+import {savePhoneContact} from "@/lib/phoneContactSave";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isAuthorized } from "@/lib/apiAuth";
@@ -62,6 +63,26 @@ export async function POST(request: NextRequest) {
       { error: "Voornaam of achternaam is verplicht" },
       { status: 400 }
     );
+  }
+
+  if (data.fromTelephone === true || request.headers.get("referer")?.split("?")[0].endsWith("/telefonie")) {
+    try {
+      const field = (x: unknown) => typeof x === "string" ? x.trim() : "";
+      const input = {
+        firstname: field(data.firstname), lastname: field(data.lastname),
+        email: field(data.email) || undefined, mobile: field(data.mobile) || undefined,
+        phone: field(data.phone) || undefined,
+      };
+      if (!(input.firstname || input.lastname) || !(input.email || input.phone || input.mobile)) {
+        return NextResponse.json({error:"Vul een naam en een telefoonnummer of e-mailadres in."}, {status:400});
+      }
+      const result = await savePhoneContact(input, {
+        callId:data.sourceCallId || undefined, selected:data.selected, review:data.review, different:data.different === true,
+      });
+      return NextResponse.json(result.body, {status:result.status});
+    } catch {
+      return NextResponse.json({error:"Opslag of controle niet bevestigd. Controleer de kaart vóór een nieuwe poging."},{status:503});
+    }
   }
 
   const contact = await createContact({
