@@ -44,8 +44,8 @@ test("Marleen bevestigt één verzoek per gesprek en plant geen bezichtiging in"
     receivedAt:"2026-12-23T09:00Z",consentAt:"2026-12-23T09:01Z",confirmation:"viewing"};
   const msg = (overrides: object = {}) => confirmationMessage(parsePbxEvent({...e,...overrides}), "task");
   assert.match(msg()!.body, /bezichtigingsaanvraag/);
-  assert.match(msg()!.body, /nog geen afspraak/);
-  assert.doesNotMatch(msg()!.body, /https/);
+  assert.match(msg()!.body, /nog geen bezichtiging ingepland/);
+  assert.doesNotMatch(msg()!.body, /https|adres|voorkeursmomenten/);
   assert.match(msg({confirmation:"callback"})!.body, /terugbelverzoek/);
   assert.equal(msg()!.key, msg({eventId:"call:3",revision:3})!.key);
   assert.notEqual(msg()!.key, msg({callId:"next",eventId:"next:2"})!.key);

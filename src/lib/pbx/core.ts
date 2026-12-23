@@ -4,7 +4,7 @@ export type PbxConfig = {
 };
 export const defaultPbxConfig: PbxConfig = { version: 1, mode: "available", awayUntil: null, closedDates: [], ownerId: null };
 export const CALLBACK_TEXT = "Bedankt voor uw terugbelverzoek aan De Vree Makelaardij. We hebben uw verzoek ontvangen en nemen contact met u op. U kunt hier alvast aanvullende informatie doorgeven, zoals het adres van de woning waarover u belt.";
-export const VIEWING_REQUEST_TEXT = "Bedankt voor uw bezichtigingsaanvraag bij De Vree Makelaardij. We nemen contact met u op. Er is nog geen afspraak ingepland. U kunt hier alvast het adres van de woning en uw voorkeursmomenten doorgeven.";
+export const VIEWING_REQUEST_TEXT = "Bedankt voor uw bezichtigingsaanvraag bij De Vree Makelaardij. We hebben uw bericht ontvangen en nemen contact met u op om een afspraak te maken. Er staat nog geen bezichtiging ingepland. Wilt u nog iets toevoegen? Dat kan hier.";
 export const VIEWING_TEXT = "Bedankt voor uw telefoontje naar De Vree Makelaardij.\n\nVia onderstaande link kunt u ons woningaanbod bekijken en bij de betreffende woning een bezichtiging aanvragen:\nhttps://www.devreemakelaardij.nl/aanbod/\n\nWij nemen daarna contact met u op om de afspraak in te plannen. Heeft u een vraag? Reageer gerust op dit bericht.";
 export function normalizePbxPhone(value: unknown): string | null {
   if (typeof value !== "string" || !/^[+\d\s().-]+$/.test(value)) return null;
