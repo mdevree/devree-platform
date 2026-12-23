@@ -4,7 +4,7 @@ import {PhoneIcon,PhoneXMarkIcon,MicrophoneIcon,ArrowTopRightOnSquareIcon} from 
 import PhonePanel from "./PhonePanel";
 import {phoneTarget} from "@/lib/pbx/phone";
 
-type Row={key:string;kind:"queue"|"hold";number:string;name:string;until:number};
+type Row={key:string;kind:"queue"|"hold";number:string;name:string;until:number;since?:number};
 type Contact={id:number;name:string};
 type Line={label:string;number?:string;since?:number;test?:boolean};
 const access="/api/pbx/phone";
@@ -157,7 +157,7 @@ export default function WebPhone(){
           return <div key={kind} className="rounded-xl border border-gray-200 bg-gray-50 p-3">
             <h3 className="mb-1 text-sm font-semibold">{kind==="hold"?"In de wacht bij de balie":"Nieuwe bellers"} · {items.length}</h3>
             {items.map(r=><div key={r.key} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3">
-              <div><strong>{r.name||r.number}</strong><p className="text-sm text-gray-600">{r.name?r.number+" · ":""}{r.until?Math.max(0,Math.ceil(r.until-now/1000))+" s over":"Wacht op de balie"}</p><Dossier number={r.number}/></div>
+              <div><strong>{r.name||r.number}</strong><p className="text-sm text-gray-600">{r.name?r.number+" · ":""}{r.since?"Wacht "+Math.max(0,Math.floor(now/1000-r.since))+" s":r.until?Math.max(0,Math.ceil(r.until-now/1000))+" s over":"Wacht op de balie"}</p><Dossier number={r.number}/></div>
               <button className={green} disabled={!!line} onClick={()=>start("",r)}>{kind==="hold"?"Overnemen":"Opnemen"}</button>
             </div>)}
           </div>;

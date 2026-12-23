@@ -4,7 +4,7 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import PhonePanel from "./PhonePanel";
 import {QueueListIcon} from "@heroicons/react/24/outline";
 
-type Caller = {key:string; number:string; name:string; until:number};
+type Caller = {key:string; number:string; name:string; until:number; since?:number};
 type Connection = "closed" | "connecting" | "open";
 const action="rounded-lg bg-primary px-4 py-2 font-medium text-white hover:bg-primary-dark disabled:opacity-50";
 const offline="Verbinding verbroken. Controleer de Cisco en open de wachtrij opnieuw.";
@@ -102,9 +102,9 @@ export default function DeskQueue(){
     </div>
     {[...rows].sort((a,b)=>Number(b.key===priority)-Number(a.key===priority)).map(row=><div key={row.key} className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
       <div><strong>{row.name||row.number}</strong>{row.name && <span> · {row.number}</span>}
-        <p className="text-xs text-slate-600">Nog {Math.max(0,Math.ceil(row.until-now/1000))} s voor het menu</p>
+        <p className="text-xs text-slate-600">{row.since ? "Wacht " + Math.max(0,Math.floor(now/1000-row.since)) + " s" : "Nog " + Math.max(0,Math.ceil(row.until-now/1000)) + " s voor het menu"}</p>
       </div>
-      <button type="button" className={action} disabled={priority===row.key||busy||row.until*1000-now<1300} onClick={()=>select(row.key)}>{priority===row.key?"Als volgende gekozen":"Als volgende"}</button>
+      <button type="button" className={action} disabled={priority===row.key||busy||(row.until>0 && row.until*1000-now<1300)} onClick={()=>select(row.key)}>{priority===row.key?"Als volgende gekozen":"Als volgende"}</button>
     </div>)}
     {connected && first && <p className="mt-3 text-xs text-slate-600" role="status">Als volgende op lijn 3 · {first.name||first.number}. De Mac kan een wachtende beller ook direct opnemen.</p>}
     </div>

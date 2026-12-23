@@ -81,7 +81,8 @@ export default function PbxReception() {
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer">Openingstijden, feestdagen en opvolging</summary>
         <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Bij een recente terugbelpoging kan 0181 eerst bij toestel 201 uitkomen.</p>
-        <p className="my-2 text-gray-600">Na de begroeting duren wachten en overgaan samen maximaal 60 seconden. Na 30 seconden biedt Marleen aan om terug te bellen via toets 1. Wie niets kiest, hoort opnieuw muziek en na de minuut het menu. Toets 2 laat de beller een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Er gaat geen automatische WhatsApp uit.</p>
+        <p className="my-2 text-gray-600">Bij een open wachtrij hoort de beller muziek. Na 30 seconden en daarna iedere minuut biedt Marleen aan om terug te bellen. Met toets 1 kan de beller dat op elk moment aanvragen. Wie niets kiest, houdt zijn plek in de wachtrij.</p>
+        <p className="my-2 text-gray-600">In het keuzemenu kan de beller met toets 2 een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Er gaat geen automatische WhatsApp uit.</p>
         <p className="my-2 text-gray-600">Zodra de balie vrij is, rinkelt lijn 3 voor de volgende wachtende. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
         <fieldset className="my-4 space-y-2 rounded-lg border border-gray-200 p-3">
           <legend className="px-1 font-medium">Feestdagen en andere sluitingsdagen</legend>
