@@ -4,6 +4,7 @@ export type PbxConfig = {
 };
 export const defaultPbxConfig: PbxConfig = { version: 1, mode: "available", awayUntil: null, closedDates: [], ownerId: null };
 export const CALLBACK_TEXT = "Bedankt voor uw terugbelverzoek aan De Vree Makelaardij. We hebben uw verzoek ontvangen en nemen contact met u op. U kunt hier alvast aanvullende informatie doorgeven, zoals het adres van de woning waarover u belt.";
+export const VIEWING_REQUEST_TEXT = "Bedankt voor uw bezichtigingsaanvraag bij De Vree Makelaardij. We nemen contact met u op. Er is nog geen afspraak ingepland. U kunt hier alvast het adres van de woning en uw voorkeursmomenten doorgeven.";
 export const VIEWING_TEXT = "Bedankt voor uw telefoontje naar De Vree Makelaardij.\n\nVia onderstaande link kunt u ons woningaanbod bekijken en bij de betreffende woning een bezichtiging aanvragen:\nhttps://www.devreemakelaardij.nl/aanbod/\n\nWij nemen daarna contact met u op om de afspraak in te plannen. Heeft u een vraag? Reageer gerust op dit bericht.";
 export function normalizePbxPhone(value: unknown): string | null {
   if (typeof value !== "string" || !/^[+\d\s().-]+$/.test(value)) return null;
@@ -47,7 +48,7 @@ export function callbackDue(received: Date, closedDates: string[] = []) {
   }
   throw new Error("Geen openingsdag gevonden");
 }
-export type PbxEventInput = { eventId: string; callId: string; revision: number; kind: "callback" | "viewing" | "missed"; phone: string | null; receivedAt: string; consentAt: string | null };
+export type PbxEventInput = { eventId: string; callId: string; revision: number; kind: "callback" | "viewing" | "missed"; phone: string | null; receivedAt: string; consentAt: string | null; confirmation?: "callback" | "viewing" };
 export function parsePbxEvent(raw: unknown): PbxEventInput {
   if (!raw || typeof raw !== "object") throw new Error("Ongeldige gebeurtenis");
   const v = raw as Record<string, unknown>;
@@ -59,7 +60,23 @@ export function parsePbxEvent(raw: unknown): PbxEventInput {
   const phone = v.phone == null ? null : normalizePbxPhone(v.phone);
   if (v.phone != null && !phone) throw new Error("Ongeldig telefoonnummer");
   if (v.consentAt && (!phone || v.kind === "missed")) throw new Error("Toestemming zonder geldig verzoek");
-  return { eventId: v.eventId, callId: v.callId, revision: Number(v.revision), kind: v.kind as PbxEventInput["kind"], phone, receivedAt: v.receivedAt, consentAt: v.consentAt as string | null ?? null };
+  // Both Marleen options create an internal callback. Legacy viewing events only send a website link.
+  const confirmation = v.confirmation;
+  if (confirmation !== undefined && ((confirmation !== "callback" && confirmation !== "viewing") ||
+      v.kind !== "callback" || !v.consentAt || !phone || !/^\+316[1-58][0-9]{7}$/.test(phone) ||
+      Number(v.revision) < 2 || Date.parse(String(v.consentAt)) < Date.parse(v.receivedAt))) {
+    throw new Error("Ongeldige WhatsApp-keuze");
+  }
+  return { ...(confirmation === undefined ? {} : {confirmation}), eventId: v.eventId, callId: v.callId, revision: Number(v.revision), kind: v.kind as PbxEventInput["kind"], phone, receivedAt: v.receivedAt, consentAt: v.consentAt as string | null ?? null };
+}
+export function confirmationMessage(e: PbxEventInput, taskId: string | null) {
+  if (!e.consentAt || !e.phone || e.kind === "missed") return null;
+  if (e.confirmation) return {
+    key: `marleen:${e.callId}`,
+    body: e.confirmation === "viewing" ? VIEWING_REQUEST_TEXT : CALLBACK_TEXT,
+  };
+  return e.kind === "callback" ? { key: `callback:${taskId}`, body: CALLBACK_TEXT }
+    : { key: `viewing:${e.callId}`, body: VIEWING_TEXT };
 }
 export function sendingAllowed(phone: string, mode: string | undefined, testNumbers: string | undefined) {
   return mode === "live" || (mode === "test" && (testNumbers ?? "").split(",").map(normalizePbxPhone).includes(phone));
