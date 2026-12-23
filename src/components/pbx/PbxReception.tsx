@@ -57,7 +57,7 @@ export default function PbxReception() {
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · maximaal 60 seconden inclusief wachtrij"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · bellers kunnen blijven wachten"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010 en 0181">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>

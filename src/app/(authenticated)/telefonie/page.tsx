@@ -1120,7 +1120,8 @@ export default function TelefoniePage() {
                 <ul className="space-y-3">
                   {automatic201 && (
                     <li className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-gray-800">
-                      <p className="mb-1 font-semibold">Automatisch concept · 201</p>
+                      <p className="mb-1 font-semibold">{automatic201.note.startsWith("Codex · rechtstreeks beluisterd") ? "Codex · concept 201" :
+                        automatic201.note.includes("Selectie uit spraakherkenning. Controleer afspraken vóór gebruik.") ? "Lokale spraakherkenning · concept 201" : "Automatisch concept · 201"}</p>
                       <p className="whitespace-pre-wrap">{automatic201.note}</p>
                     </li>
                   )}

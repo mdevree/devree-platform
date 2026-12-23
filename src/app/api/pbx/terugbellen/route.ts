@@ -3,7 +3,8 @@ import {auth} from "@/lib/auth";
 import {prisma} from "@/lib/prisma";
 import {deskAllowed} from "@/lib/pbx/phone";
 import {callbackSource} from "@/lib/pbx/manualCallback";
-import {choice,devices,preference,slot,target,type Job} from "@/lib/pbx/terugbellen";
+import {normalizePbxPhone} from "@/lib/pbx/core";
+import {allowedProbe,probeKey,probeNumber,choice,devices,preference,slot,target,type Job} from "@/lib/pbx/terugbellen";
 
 function reply(data:unknown,status=200){
   return Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -27,7 +28,10 @@ export async function GET(req:Request){
   const who=await account();
   if(!who)return reply(null,403);
   const id=new URL(req.url).searchParams.get("id");
-  if(!id)return reply({device:who.device});
+  if(!id){
+    const grant=who.employee==="602"?await prisma.appSetting.findUnique({where:{key:probeKey}}):null;
+    return reply({device:who.device,probe:allowedProbe(grant?.value,who.employee,Date.now())});
+  }
   const data=await prisma.appSetting.findUnique({where:{key:slot(who.employee)}});
   const job=data?.value as Job|undefined;
   if(!job || job.id!==id)return reply(null,404);
@@ -47,14 +51,22 @@ export async function POST(req:Request){
   if(b?.device!==device)return reply({error:"Je toestelkeuze is gewijzigd. Vernieuw de pagina."},409);
   if(typeof b.id!=="string"||!/^[a-zA-Z0-9_-]{1,90}$/.test(b.id))return reply(null,400);
   let number:string|null=null;
-  if(b.source==="request"){
+  let grantVersion:Date|null=null;
+  if(b.source==="request" && b.probe===true && employee==="602" && device==="auto" && normalizePbxPhone(b.visible)==="+31103076134"){
+    const grant=await prisma.appSetting.findUnique({where:{key:probeKey}});
+    if(!grant || allowedProbe(grant.value,employee,Date.now())!==b.id)return reply({error:"Deze proef is niet meer beschikbaar."},409);
+    const test=await prisma.pbxRequest.findFirst({where:{id:b.id,kind:"manual",phone:"+31103076134",callId:{startsWith:"test:"},
+      task:{assigneeId:process.env.WEBPHONE_USER_ID,status:"open"}},select:{id:true}});
+    if(!test)return reply(null,403);
+    number=probeNumber;grantVersion=grant.updatedAt;
+  }else if(b.source==="request"){
     const r=await prisma.pbxRequest.findUnique({where:{id:b.id},select:{phone:true}});
     number=target(r?.phone);
   }else if(b.source==="call"){
     const c=await prisma.call.findUnique({where:{id:b.id},select:{id:true,reason:true,status:true,direction:true,callerNumber:true}});
     if(c?.status==="ended")number=target(callbackSource(c)?.phone);
   }
-  if(!number || target(b.visible)!==number)return reply({error:"Dit nummer kan niet via de centrale worden teruggebeld."},400);
+  if(!number || (!grantVersion && target(b.visible)!==number))return reply({error:"Dit nummer kan niet via de centrale worden teruggebeld."},400);
   const key=slot(employee),id=randomBytes(16).toString("hex"),at=Date.now();
   const secret=process.env.PBX_SERVICE_SECRET;
   if(!secret || secret.length<32)return reply(null,503);
@@ -62,6 +74,14 @@ export async function POST(req:Request){
   const value={employee,device,id,number,at,mac,state:"pending"};
   // A fixed slot per employee and an atomic cool-down protect against double clicks across tabs.
   await prisma.appSetting.createMany({data:[{key,value:{state:"new"},updatedAt:new Date(0)}],skipDuplicates:true});
-  const saved=await prisma.appSetting.updateMany({where:{key,updatedAt:{lt:new Date(at-40000)}},data:{value}});
+  const where={key,updatedAt:{lt:new Date(at-40000)}};
+  const version=grantVersion;
+  const saved=version ? await prisma.$transaction(async tx=>{
+    const consumed=await tx.appSetting.updateMany({where:{key:probeKey,updatedAt:version},data:{value:{used:true}}});
+    if(consumed.count!==1)throw Error("Proef gesloten");
+    const result=await tx.appSetting.updateMany({where,data:{value}});
+    if(result.count!==1)throw Error("Bezig");
+    return result;
+  }).catch(()=>({count:0})) : await prisma.appSetting.updateMany({where,data:{value}});
   return saved.count===1 ? reply({id},202) : reply({error:"Er is net al een belpoging gestart. Wacht even."},409);
 }

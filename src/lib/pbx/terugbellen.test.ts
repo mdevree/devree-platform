@@ -26,3 +26,16 @@ test("Eigen keuze boven rooster, geen interne, eigen of betaalnummers, geen oude
   const job:Job={employee:"604",state:"pending",device:"mobiel",id:"a".repeat(32),number:"0612345678",at:100};
   assert.ok(valid(job,500));assert.ok(!valid({...job,state:"claimed"},500));assert.ok(!valid(job,10100));
 });
+
+import {allowedProbe,probeNumber} from "./terugbellen";
+test("010 blijft geblokkeerd, proef vereist apart en tijdig vrijgegeven verzoek van eigenaar",()=>{
+  const grant={requestId:"uniek",expires:123456};
+  assert.equal(allowedProbe(grant,"602",1000),"uniek");
+  assert.equal(allowedProbe(grant,"605",1000),null);
+  assert.equal(allowedProbe(grant,"602",123456),null);
+  assert.equal(allowedProbe({used:true},"602",1000),null);
+  const job:Job={employee:"602",state:"pending",device:"auto",id:"a".repeat(32),number:probeNumber,at:100};
+  assert.ok(valid(job,500));assert.ok(!valid({...job,employee:"604",device:"mobiel"},500));
+  assert.ok(!valid({...job,number:"0103076134"},500));
+  assert.equal(target(probeNumber),null);
+});
