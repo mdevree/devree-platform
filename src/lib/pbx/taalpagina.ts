@@ -1,7 +1,7 @@
 import {languages,shortList} from './taallink';
 const names=(tag:string)=>new Intl.DisplayNames([tag],{type:'language',languageDisplay:'dialect'});
 const rows=languages.map(tag=>({tag,native:names(tag).of(tag),nl:names('nl').of(tag),en:names('en').of(tag)}));
-export function page(){
+export function page(proof=""){
  return String.raw`<!doctype html>
 <html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 
@@ -129,10 +129,18 @@ footer div{margin:auto;max-width:1072px}
     <div class="search"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="q" type="search" dir="auto" autocomplete="off" placeholder="العربية, Deutsch, Français…"></div>
     <div id="buttons"></div><button id="more">Alle talen bekijken · All languages</button>
    </section>
-   <section id="confirm" hidden><h2 id="label" tabindex="-1"></h2><p id="subtitle"></p><p id="preview"></p><button id="submit" lang="en">Request a callback</button><button id="back">Andere taal · Change language</button></section>
+   <section id="confirm" hidden><h2 id="label" tabindex="-1"></h2><p id="subtitle"></p><p id="preview"></p>
+    <div id="numberFields" hidden>
+      <label id="numberLabel" for="number">Op welk nummer mogen we u bellen?</label>
+      <input id="number" style="padding-left:12px" type="tel" autocomplete="tel" maxlength="28" dir="ltr" placeholder="+31 6 12 34 56 78" aria-describedby="check consent" required>
+      <div aria-hidden="true" style="position:absolute;left:-10000px"><label for="website">Website</label><input id="website" tabindex="-1" autocomplete="off"></div>
+      <p id="check" style="margin-top:8px;color:#972921" role="alert"></p>
+      <p id="consent" style="margin:12px 0 18px;font-size:16px"></p>
+    </div>
+    <button id="submit" lang="en">Request a callback</button><button id="back">Andere taal · Change language</button></section>
    <noscript>Schakel JavaScript in of bel 0181 611 919. · Please enable JavaScript or call 0181 611 919.</noscript>
   </div>
-  <aside><h2>Goed om te weten</h2><p>Uw taalkeuze geldt alleen voor dit terugbelverzoek. Pas na uw bevestiging ontvangen wij uw aanvraag.</p><p lang="en">Your choice applies to this callback only. We receive your request once you confirm it.</p><a href="tel:+31181611919">0181 611 919</a></aside>
+  <aside><h2>Goed om te weten</h2>${proof?'<p>We controleren uw nummer en taalvoorkeur als we u bellen. Daarna bewaren we uw voorkeur voor een volgend contact.</p><p lang="en">We’ll check your number and language when we call, then save your preference for future contact.</p>':'<p>Uw taalkeuze geldt alleen voor dit terugbelverzoek. Pas na uw bevestiging ontvangen wij uw aanvraag.</p><p lang="en">Your choice applies to this callback only. We receive your request once you confirm it.</p>'}<a href="tel:+31181611919">0181 611 919</a></aside>
  </div>
 </main>
 <footer><div><strong>De Vree Makelaardij B.V.</strong><span> &nbsp; · &nbsp; </span>De Zoom 3-5, Spijkenisse</div></footer>
@@ -141,7 +149,8 @@ const rows=${JSON.stringify(rows)},first=${JSON.stringify(shortList)};
 const el=id=>document.getElementById(id);
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/ł/g,'l').replace(/ı/g,'i').trim();
 let full=false,selected='',busy=false;
-const token=location.hash.slice(1);
+const proof=${JSON.stringify(proof)};
+const token=proof?'':location.hash.slice(1);
 if(token)history.replaceState(null,'',location.pathname);
 const notice=el('notice');
 const menu=el('toggle');
@@ -152,11 +161,17 @@ document.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu()});
 const labels={en:'Request a callback',pl:'Proszę o telefon',tr:'Beni arayın',uk:'Передзвоніть мені'};
 const destination=el('destination');
 const destLabels={en:'We will call you on',pl:'Oddzwonimy na numer',tr:'Aranacak numara',uk:'Ми зателефонуємо вам за номером'};
+const nums={
+ en:['What number should we call?','We will save your preferred language once we have verified your number.','Please check your phone number.'],
+ pl:['Na jaki numer mamy oddzwonić?','Po zweryfikowaniu numeru zapiszemy preferowany język.','Sprawdź numer telefonu.'],
+ tr:['Hangi numarayı arayalım?','Numaranızı doğruladıktan sonra dil tercihinizi kaydedeceğiz.','Telefon numaranızı kontrol edin.'],
+ uk:['На який номер вам зателефонувати?','Після перевірки номера ми збережемо вашу мовну перевагу.','Перевірте номер телефону.']
+};
 function finish(message){
  el('choose').hidden=true;el('confirm').hidden=true;notice.textContent=message;notice.focus()
 }
 function request(data){
- return fetch(location.pathname,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,...data})});
+ return fetch(location.pathname,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(proof?data:{token,...data})});
 }
 async function loadNumber(){
  el('retry').hidden=true;
@@ -174,29 +189,57 @@ async function loadNumber(){
   el('retry').hidden=false;
  }
 }
+el('number').oninput=()=>{el('check').textContent='';notice.textContent=''};
+el('number').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();el('submit').click()}};
 el('retry').onclick=loadNumber;
 el('submit').onclick=async()=>{
  if(!selected||busy)return;
- busy=true;el('submit').disabled=el('back').disabled=true;
+ const phone=el('number').value.trim();
+ const warning=()=>{el('check').textContent=(nums[selected]||nums.en)[2];el('number').focus()};
+ if(proof){
+  el('check').textContent='';
+  const digits=phone.replace(/[ ().-]/g,'').replace(/^00/,'+');
+  if(!/^(?:0[1-9][0-9]{8}|31[1-9][0-9]{8}|[+][1-9][0-9]{7,14})$/.test(digits))return warning();
+ }
+ busy=true;el('number').disabled=el('submit').disabled=el('back').disabled=true;
  notice.textContent='';
  try{
-  const result=await request({lang:selected});
+  const result=await request(proof?{proof,phone,lang:selected,website:el('website').value}:{lang:selected});
+  if(proof){
+   if(result.status===201){
+    el('number').value='';
+    return finish(({pl:'Dziękujemy. Otrzymaliśmy prośbę o telefon.',tr:'Teşekkürler. Talebinizi aldık.',uk:'Дякуємо. Ми отримали ваш запит.'})[selected]||'Uw verzoek is ontvangen. · Callback requested. ✓');
+   }
+   busy=false;el('number').disabled=el('submit').disabled=el('back').disabled=false;
+   if(result.status===400){
+    warning();notice.textContent='Controleer het nummer of vernieuw de pagina. · Check the number or reload the page.';return
+   }
+   if(result.status===409)return finish('Dit formulier is al gebruikt. Open de pagina opnieuw voor een nieuwe aanvraag. · Please reload the page to make a new request.');
+   if(result.status===429){notice.textContent='Probeer het over 10 minuten opnieuw. · Try again in 10 minutes.';return}
+   throw Error()
+  }
   if(result.status===201)return finish('Uw verzoek is ontvangen. · Callback requested. ✓');
   if(result.status===409)return finish('Dit verzoek is al ontvangen. · Already requested. ✓');
   if([400,404].includes(result.status))return finish('Deze link is verlopen of ongeldig. · Link expired or invalid. 0181 611 919');
   throw Error()
  }catch{
   notice.textContent='Probeer het opnieuw. · Please try again.';
-  busy=false;el('submit').disabled=el('back').disabled=false;
+  busy=false;el('number').disabled=el('submit').disabled=el('back').disabled=false;
  }
 };
 
 const phrases={en:'Your choice for this callback is English.',pl:'Wybrany język rozmowy telefonicznej to polski.',tr:'Geri arama için Türkçeyi seçtiniz.',uk:'Для зворотного дзвінка ви обрали українську мову.'};
 function select(row){
  selected=row.tag;
+ if(proof){
+  const [label,consent]=nums[row.tag]||nums.en;
+  el('numberFields').hidden=false;el('numberFields').lang=nums[row.tag]?row.tag:'en';
+  el('numberLabel').textContent=label;el('consent').textContent=consent;el('check').textContent='';
+ }else{
  el('destLabel').textContent=destLabels[row.tag]||destLabels.en;
  el('destLabel').lang=destLabels[row.tag]?row.tag:'en';
  el('submit').before(destination);
+ }
  el('submit').textContent=labels[row.tag]||'Request a callback';
  el('submit').lang=labels[row.tag]?row.tag:'en';
  el('choose').hidden=true;el('confirm').hidden=false;el('label').textContent=row.native;el('label').lang=row.tag;el('label').dir='auto';
@@ -221,7 +264,9 @@ el('back').onclick=()=>{
  el('destLabel').lang='nl';el('destLabel').textContent='We bellen u terug op · Callback number';
  el('choose').hidden=false;el('confirm').hidden=true;el('q').focus()
 };
-if(/^[a-zA-Z0-9_-]{80,240}$/.test(token)){
+if(proof){
+ destination.hidden=true;el('choose').hidden=false;render();
+}else if(/^[a-zA-Z0-9_-]{80,240}$/.test(token)){
  loadNumber();
 }else{
  finish('Open de persoonlijke link uit WhatsApp om uw taal te kiezen. De link is 30 minuten geldig.');

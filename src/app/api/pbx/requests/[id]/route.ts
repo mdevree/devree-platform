@@ -1,3 +1,5 @@
+import {withProfileLock} from "@/lib/contactProfileLock";
+import {requestedLanguage,intakeScope,websiteNumber} from "@/lib/pbx/websiteCallback";
 import { dutchNumber, readCards, sameChoice } from "@/lib/pbx/phoneCards";
 import { speechAccess } from "@/lib/pbx/spraakView";
 import { NextResponse } from "next/server";
@@ -28,6 +30,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     } });
   } else if (b.contactId !== undefined) {
     if (!Number.isSafeInteger(b.contactId) || b.contactId < 1) return new Response(null,{status:400});
+    if(requestedLanguage(row.callId)&&row.phone){
+      const number=row.phone;
+      if(!(await speechAccess(session.user?.id,true)).shared)return new Response(null,{status:403});
+      try{
+        return await withProfileLock(intakeScope("save",number),async()=>{
+          if(await prisma.pbxEvent.findUnique({where:{id:"webtaal-saved:"+id}}))return NextResponse.json({error:"Taal al opgeslagen. Controleer de contactkaart."},{status:409});
+          const c=await getContact(b.contactId);
+          if(!c||c.id!==b.contactId||![c.phone,c.mobile].some(n=>websiteNumber(n)===number))
+            return NextResponse.json({error:"Het nummer komt niet overeen met de contactkaart."},{status:409});
+          if(b.fromPhone===true&&!sameChoice(await readCards(number),b.contactId,b.card))return new Response(null,{status:409});
+          const ok=await prisma.pbxRequest.updateMany({where:{id,updatedAt:row.updatedAt},data:{
+            contactId:c.id,contactName:[c.firstname,c.lastname].filter(Boolean).join(" ").trim()||null,contactCheckedAt:new Date()
+          }});
+          return new Response(null,{status:ok.count===1?204:409});
+        });
+      }catch{return NextResponse.json({error:"Controleer de contactkoppeling en probeer het opnieuw."},{status:409})}
+    }
     if (b.fromPhone === true) {
       const {shared} = await speechAccess(session.user?.id,true);
       if (!shared) return new Response(null,{status:403});
