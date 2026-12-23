@@ -29,3 +29,14 @@ test('Taalkeuze zonder automatische aanvraag',()=>{
  assert.match(page(),/history.replaceState/);
  assert(!page().includes('VOORBEELD'));
 });
+
+test('Taalpagina gebruikt de eigen huisstijl en houdt de keuze verborgen zonder persoonlijke link',()=>{
+ const html=page();
+ assert.match(html,/DEVREE-300x102.png/);
+ assert.match(html,/spijkenisse-lucht-1024x768.avif/);
+ assert.match(html,/<section id="choose" hidden>/);
+ assert.match(html,/persoonlijke link uit WhatsApp/);
+ assert.doesNotMatch(html,/<script[^>]+src=|<iframe|<form|https?:\/\//i);
+ assert.equal(html.split("fetch(").length,2);
+ assert.match(html,/credentials:'omit'/);
+});

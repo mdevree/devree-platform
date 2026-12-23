@@ -7,7 +7,7 @@ const headers={"Cache-Control":"private, no-store","X-Robots-Tag":"noindex, nofo
 const reply=(status:number)=>new Response(null,{status,headers});
 export function GET(){
  return new Response(page(),{headers:{...headers,"Content-Type":"text/html; charset=utf-8",
-  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
+  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://www.devreemakelaardij.nl/wp-content/uploads/; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
 }
 export async function POST(req:Request){
  if(req.headers.get("origin")!==base)return reply(403);
