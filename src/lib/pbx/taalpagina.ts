@@ -55,6 +55,10 @@ button:disabled{opacity:.6;cursor:default}
 #label{font-size:29px;overflow-wrap:anywhere;margin-bottom:2px;text-align:left}
 #subtitle{color:#39594e}
 #preview{margin:20px 0}
+#destination{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 14px;padding:12px 15px;background:#edf2f7;border-radius:4px;margin-bottom:20px;color:#143e32}
+#destLabel{font-size:15px}
+#phone{font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:.015em}
+#retry{margin-bottom:20px}
 footer{border-top:1px solid #d6e5df;padding:20px 24px;color:#295346;font-size:15px}
 footer div{margin:auto;max-width:1072px}
 @media(max-width:940px){
@@ -118,7 +122,9 @@ footer div{margin:auto;max-width:1072px}
  <div class="content">
   <div>
    <div id="notice" role="status" tabindex="-1"></div>
+   <button id="retry" hidden>Opnieuw proberen · Try again</button>
    <section id="choose" hidden>
+    <div id="destination"><span id="destLabel">We bellen u terug op · <span lang="en">Callback number</span></span><bdi id="phone" dir="ltr"></bdi></div>
     <label for="q">Zoek uw taal <span lang="en">· Search</span></label>
     <div class="search"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="q" type="search" dir="auto" autocomplete="off" placeholder="العربية, Deutsch, Français…"></div>
     <div id="buttons"></div><button id="more">Alle talen bekijken · All languages</button>
@@ -144,15 +150,37 @@ menu.onclick=()=>menu.setAttribute('aria-expanded',String(menu.getAttribute('ari
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu.getAttribute('aria-expanded')==='true'){closeMenu();menu.focus()}});
 document.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu()});
 const labels={en:'Request a callback',pl:'Proszę o telefon',tr:'Beni arayın',uk:'Передзвоніть мені'};
+const destination=el('destination');
+const destLabels={en:'We will call you on',pl:'Oddzwonimy na numer',tr:'Aranacak numara',uk:'Ми зателефонуємо вам за номером'};
 function finish(message){
  el('choose').hidden=true;el('confirm').hidden=true;notice.textContent=message;notice.focus()
 }
+function request(data){
+ return fetch(location.pathname,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,...data})});
+}
+async function loadNumber(){
+ el('retry').hidden=true;
+ notice.textContent='Even geduld… · Please wait…';
+ try{
+  const result=await request({action:'preview'});
+  if([400,404].includes(result.status))return finish('Deze link is verlopen of ongeldig. · Link expired or invalid. 0181 611 919');
+  if(result.status!==200)throw Error();
+  const {last4}=await result.json();
+  if(typeof last4!=='string'||!/^[0-9]{4}$/.test(last4))throw Error();
+  el('phone').textContent='06 •• •• '+last4.slice(0,2)+' '+last4.slice(2);
+  notice.textContent='';el('choose').hidden=false;render();
+ }catch{
+  notice.textContent='We kunnen uw nummer nu niet controleren. · We could not check your number.';
+  el('retry').hidden=false;
+ }
+}
+el('retry').onclick=loadNumber;
 el('submit').onclick=async()=>{
  if(!selected||busy)return;
  busy=true;el('submit').disabled=el('back').disabled=true;
  notice.textContent='';
  try{
-  const result=await fetch(location.pathname,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,lang:selected})});
+  const result=await request({lang:selected});
   if(result.status===201)return finish('Uw verzoek is ontvangen. · Callback requested. ✓');
   if(result.status===409)return finish('Dit verzoek is al ontvangen. · Already requested. ✓');
   if([400,404].includes(result.status))return finish('Deze link is verlopen of ongeldig. · Link expired or invalid. 0181 611 919');
@@ -166,6 +194,9 @@ el('submit').onclick=async()=>{
 const phrases={en:'Your choice for this callback is English.',pl:'Wybrany język rozmowy telefonicznej to polski.',tr:'Geri arama için Türkçeyi seçtiniz.',uk:'Для зворотного дзвінка ви обрали українську мову.'};
 function select(row){
  selected=row.tag;
+ el('destLabel').textContent=destLabels[row.tag]||destLabels.en;
+ el('destLabel').lang=destLabels[row.tag]?row.tag:'en';
+ el('submit').before(destination);
  el('submit').textContent=labels[row.tag]||'Request a callback';
  el('submit').lang=labels[row.tag]?row.tag:'en';
  el('choose').hidden=true;el('confirm').hidden=false;el('label').textContent=row.native;el('label').lang=row.tag;el('label').dir='auto';
@@ -185,9 +216,13 @@ function render(){
  }
 }
 el('q').oninput=render;el('more').onclick=()=>{full=!full;render();el('q').focus()};
-el('back').onclick=()=>{el('choose').hidden=false;el('confirm').hidden=true;el('q').focus()};
+el('back').onclick=()=>{
+ notice.textContent='';el('choose').prepend(destination);
+ el('destLabel').lang='nl';el('destLabel').textContent='We bellen u terug op · Callback number';
+ el('choose').hidden=false;el('confirm').hidden=true;el('q').focus()
+};
 if(/^[a-zA-Z0-9_-]{80,240}$/.test(token)){
- el('choose').hidden=false;render();
+ loadNumber();
 }else{
  finish('Open de persoonlijke link uit WhatsApp om uw taal te kiezen. De link is 30 minuten geldig.');
  const en=document.createElement('p');en.lang='en';en.textContent='Open the personal link in WhatsApp to choose your language. The link is valid for 30 minutes.';notice.append(en);

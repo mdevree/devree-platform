@@ -14,10 +14,15 @@ export async function POST(req:Request){
  try{
   const body=await jsonBody(req);
   const t=unseal(body?.token,Math.floor(Date.now()/1000));
-  if(!t||!languages.includes(body?.lang))return reply(400);
+  if(!t)return reply(400);
+  const preview=body.action==="preview";
+  if(preview ? Object.hasOwn(body,"lang") : Object.hasOwn(body,"action") || !languages.includes(body.lang))return reply(400);
   const callId=taskKey(t.id);
   const claimed=await prisma.pbxEvent.findUnique({where:{id:claimId(t.id)},select:{callId:true}});
   if(claimed?.callId!=="linklimiet:"+bucket(t.phone))return reply(404);
+  // Only release the last four digits of a verified, claimed mobile number.
+  // Never create a task or consume this link while displaying the destination.
+  if(preview)return Response.json({last4:t.phone.slice(-4)},{headers});
   const cfg=await getPbxConfig();
   const owners=await prisma.user.findMany({where:{active:true,...(cfg.ownerId?{id:cfg.ownerId}:{name:{startsWith:"Melvin"}})},select:{id:true}});
   if(owners.length!==1)return reply(503);
