@@ -1,4 +1,4 @@
-import {randomBytes} from "node:crypto";
+import {createHmac,randomBytes} from "node:crypto";
 import {auth} from "@/lib/auth";
 import {prisma} from "@/lib/prisma";
 import {deskAllowed} from "@/lib/pbx/phone";
@@ -56,7 +56,10 @@ export async function POST(req:Request){
   }
   if(!number || target(b.visible)!==number)return reply({error:"Dit nummer kan niet via de centrale worden teruggebeld."},400);
   const key=slot(employee),id=randomBytes(16).toString("hex"),at=Date.now();
-  const value={employee,device,id,number,at,state:"pending"};
+  const secret=process.env.PBX_SERVICE_SECRET;
+  if(!secret || secret.length<32)return reply(null,503);
+  const mac=createHmac("sha256",secret).update(JSON.stringify(["click-v1",employee,device,id,number,at])).digest("hex");
+  const value={employee,device,id,number,at,mac,state:"pending"};
   // A fixed slot per employee and an atomic cool-down protect against double clicks across tabs.
   await prisma.appSetting.createMany({data:[{key,value:{state:"new"},updatedAt:new Date(0)}],skipDuplicates:true});
   const saved=await prisma.appSetting.updateMany({where:{key,updatedAt:{lt:new Date(at-40000)}},data:{value}});

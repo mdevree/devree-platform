@@ -1,3 +1,4 @@
+import {createHmac} from "node:crypto";
 import type {Prisma} from "@prisma/client";
 import {prisma} from "@/lib/prisma";
 import {pbxServiceAuthorized} from "@/lib/pbx/auth";
@@ -23,7 +24,8 @@ export async function POST(req:Request){
     }
     const now=Date.now();
     if(job.state!=="pending")continue;
-    const ready=valid(job,now);
+    const ready=valid(job,now) && (job as Job & {mac?:string}).mac===createHmac("sha256",process.env.PBX_SERVICE_SECRET!)
+      .update(JSON.stringify(["click-v1",employee,device,id,job.number,at])).digest("hex");
     const changed=await prisma.appSetting.updateMany({where,data:{value:{id,employee,device,at,state:ready?"claimed":"expired"}}});
     if(ready && changed.count===1)return Response.json(job,{headers:{"Cache-Control":"no-store"}});
   }

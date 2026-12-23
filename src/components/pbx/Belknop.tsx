@@ -43,7 +43,7 @@ export function Toestel(){
       <select className="rounded border border-gray-300 bg-white px-2 py-1" value={current} disabled={busy} onChange={e=>void save(e.target.value)}>
         <option value="balie">Cisco balie</option><option value="mobiel">Mijn Voys-app</option>
       </select>}</label>
-    <span className="text-xs">Neem eerst zelf op. Daarna belt de centrale de klant.</span>
+    <span className="text-xs">{current==="balie"?"Neem de Cisco op om de klant te bellen.":current==="mobiel"?"Neem op en toets 1 om de klant te bellen.":"Neem zelf op. Alleen in de Voys-app toets je daarna 1."}</span>
     {error&&<span role="alert">Keuze niet opgeslagen.</span>}
   </div>;
 }
@@ -65,7 +65,7 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
         if(!res.ok)break;
         const {state,via}=await res.json();
         if(state==="started"){
-          setMessage("Belpoging gestart via "+(via==="202"?"de Cisco":via==="201"?"Zoiper":"je Voys-app")+". Neem zelf op.");return;
+          setMessage(via==="202"?"Neem de Cisco op.":via==="201"?"Neem op in Zoiper.":"Neem op in je Voys-app en toets 1.");return;
         }
         if(state==="busy"||state==="offline"||state==="refused"||state==="expired"){
           setMessage(state==="busy"?"Toestel of lijnen bezet.":"Niet gestart. Controleer je toestelkeuze.");return;
