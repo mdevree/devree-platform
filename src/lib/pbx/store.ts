@@ -17,6 +17,10 @@ export async function receivePbxEvent(e: PbxEventInput) {
         const duplicate = await tx.pbxEvent.findUnique({ where: { id: e.eventId } });
         if (duplicate && duplicate.callId !== e.callId) throw new Error("Gebeurtenis-ID hoort bij een ander gesprek");
         let row = await tx.pbxRequest.findUnique({ where: { callId: e.callId } });
+        if (e.kind==="callback" || e.kind==="viewing") {
+          await tx.pbxEvent.updateMany({where:{id:{startsWith:"desk-result:"},callId:"no-answer:"+e.callId},
+            data:{callId:"requested:"+e.callId}});
+        }
         if (duplicate) return row;
         if (row && (row.phone !== e.phone || row.kind !== e.kind)) throw new Error("Gespreksidentiteit kan niet wijzigen");
         if (!row) {

@@ -1,4 +1,5 @@
 "use client";
+import {Belknop} from "@/components/pbx/Belknop";
 import { useCallback, useEffect, useState } from "react";
 import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline";
 import { callbackUpdate } from "./CallbackDialog";
@@ -119,7 +120,7 @@ export default function PbxReception() {
         {r.kind==='manual' && r.notes && <p className="mt-2 whitespace-pre-wrap break-words text-gray-800">{r.notes}</p>}
         {r.messages.map((m,i)=><p key={i} className={m.status==='uncertain'||m.status==='failed'?'text-amber-800':'text-gray-600'}>WhatsApp: {messageLabels[m.delivery==='READ'||m.delivery==='DELIVERED'?m.delivery:m.status]||m.status}{m.error?` — ${m.error}`:''}</p>)}
         {r.kind==='manual'?null:r.recordingDeletedAt?<p className="text-gray-500">Opname verwijderd na bewaartermijn.</p>:r.recordingHash?<audio className="my-2 max-w-full" controls preload="none" src={`/api/pbx/requests/${r.id}/recording`}/>:<p className="text-gray-500">Geen opname beschikbaar.</p>}
-        <div className="my-2 flex flex-wrap gap-4">{r.phone&&<a className="text-primary underline" href={`tel:${r.phone}`}>Terugbellen</a>}{r.conversationId&&<a className="text-primary underline" href={`/whatsapp?conversation=${r.conversationId}`}>Open WhatsApp</a>}{r.contactId&&<a className="text-primary underline" href={`/contacten?contactId=${r.contactId}`}>Contact</a>}{calls.length>1&&<button disabled={busy} className="text-primary underline" onClick={()=>mutate(`/api/pbx/requests/${r.id}`,{split:true})}>Apart onderwerp maken</button>}</div>
+        <div className="my-2 flex flex-wrap gap-4">{r.phone&&<Belknop source="request" id={r.id} phone={r.phone}/>}{r.conversationId&&<a className="text-primary underline" href={`/whatsapp?conversation=${r.conversationId}`}>Open WhatsApp</a>}{r.contactId&&<a className="text-primary underline" href={`/contacten?contactId=${r.contactId}`}>Contact</a>}{calls.length>1&&<button disabled={busy} className="text-primary underline" onClick={()=>mutate(`/api/pbx/requests/${r.id}`,{split:true})}>Apart onderwerp maken</button>}</div>
         <details><summary className="cursor-pointer">Notitie en contactkoppeling</summary><textarea aria-label="Notitie terugbelverzoek" className={`mt-2 block w-full ${field}`} key={r.notes} defaultValue={r.notes||''} placeholder="Onderwerp of resultaat van het terugbellen" onBlur={e=>{if(e.target.value!==(r.notes||''))void mutate(`/api/pbx/requests/${r.id}`,{notes:e.target.value});}}/>
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void mutate(`/api/pbx/requests/${r.id}`,{contactId:Number(f.get('contactId'))});}}><input className={field} name="contactId" type="number" min="1" required placeholder="Mautic-contactnummer" aria-label="Mautic-contactnummer"/><button disabled={busy} className={field}>Contact koppelen</button></form></details>
       </div>)}

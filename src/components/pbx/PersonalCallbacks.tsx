@@ -1,4 +1,5 @@
 "use client";
+import {Belknop, Toestel} from "@/components/pbx/Belknop";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {PhoneArrowUpRightIcon,XMarkIcon} from "@heroicons/react/24/outline";
 import {callbackUpdate} from "./CallbackDialog";
@@ -70,6 +71,7 @@ export default function PersonalCallbacks(){
         <button aria-label="Sluiten" onClick={close} className="rounded-lg p-2 hover:bg-gray-100"><XMarkIcon className="size-5"/></button>
       </div>
       {error&&<p role="alert" className="px-4 pt-3 text-sm text-red-700">{error}</p>}
+      <div className="px-4"><Toestel /></div>
       {!items&&!error&&<p className="p-4">Verzoeken laden…</p>}
       {items?.length===0&&<p role="status" className="p-4">Alle terugbelverzoeken zijn afgehandeld.</p>}
       {items?.map(item=><article key={item.id} className="space-y-2 border-b border-gray-200 p-4 text-sm">
@@ -77,7 +79,7 @@ export default function PersonalCallbacks(){
         {item.pbxRequests.map(r=><div key={r.id}>
           <div className="flex flex-wrap gap-2 font-semibold">
             {r.contactName&&<span>{r.contactName}</span>}
-            {r.phone?<a className="text-primary underline" href={"tel:"+r.phone}>{r.phone}</a>:"Nummer ontbreekt"}
+            {r.phone?<>{r.phone}<Belknop source="request" id={r.id} phone={r.phone}/></>:"Nummer ontbreekt"}
           </div>
           <p className="text-xs text-gray-600">{time(r.receivedAt)} · {r.kind==="manual"?"Via een collega":"Via het keuzemenu"}</p>
           {r.notes&&<p className="mt-1 whitespace-pre-wrap break-words">{r.notes}</p>}

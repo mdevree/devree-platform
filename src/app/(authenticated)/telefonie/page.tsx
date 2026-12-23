@@ -1,5 +1,6 @@
 "use client";
 
+import {Belknop, Toestel} from "@/components/pbx/Belknop";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -109,7 +110,7 @@ interface Pagination {
 }
 
 type FilterDirection = "" | "inbound" | "outbound";
-type FilterReason = "" | "completed" | "no-answer" | "busy" | "cancelled";
+type FilterReason = "requested" | "" | "completed" | "no-answer" | "busy" | "cancelled";
 
 const MAUTIC_URL =
   process.env.NEXT_PUBLIC_MAUTIC_URL || "https://connect.devreemakelaardij.nl";
@@ -719,6 +720,7 @@ export default function TelefoniePage() {
         </span>
       );
     }
+    if (reason === "requested") return <span className="rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-900">Terugbelverzoek</span>;
     if (reason === "no-answer") {
       return (
         <span className="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">
@@ -766,6 +768,7 @@ export default function TelefoniePage() {
         </div>
       </div>
 
+      <Toestel />
       {/* Filters */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px]">
@@ -811,6 +814,7 @@ export default function TelefoniePage() {
             <option value="">Alle statussen</option>
             <option value="completed">Beantwoord</option>
             <option value="no-answer">Gemist</option>
+            <option value="requested">Terugbelverzoek</option>
             <option value="busy">In gesprek</option>
             <option value="cancelled">Geannuleerd</option>
           </select>
@@ -868,14 +872,15 @@ export default function TelefoniePage() {
                     {formatTime(call.timestamp)}
                   </td>
                   <td className="px-4 py-3">
-                    {callbackSource(call) ? (
+                    {callbackSource(call) ? (<>
                       <button type="button" onClick={()=>setCallback(call)}
                         title="Terugbelverzoek aanmaken of bekijken" aria-label="Inkomend · Terugbelverzoek aanmaken of bekijken"
                         className="inline-flex items-center gap-1 rounded-lg py-1 text-sm font-medium text-primary underline decoration-primary/30 underline-offset-4 hover:decoration-primary">
                         <PhoneArrowDownLeftIcon className="size-4" />
                         Inkomend
                       </button>
-                    ) : call.direction === "inbound" ? (
+                      {call.status==="ended" && <Belknop source="call" id={call.id} phone={call.callerNumber} />}
+                    </>) : call.direction === "inbound" ? (
                       <span className="inline-flex items-center gap-1 text-sm text-primary">
                         <PhoneArrowDownLeftIcon className="h-4 w-4" />
                         Inkomend

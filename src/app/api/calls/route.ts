@@ -1,3 +1,4 @@
+import {outcomes,prefix,reasonFilter} from "@/lib/pbx/uitkomst";
 import { missingPeer, phoneHints } from "@/lib/pbx/phoneCards";
 import { automaticSpeechIds, speechAccess, speechLinks } from "@/lib/pbx/spraakView";
 import { callNameFilter, resolveCallNames } from "@/lib/callContactNames";
@@ -32,7 +33,11 @@ export async function GET(request: NextRequest) {
   const { owner, shared } = await speechAccess(session?.user?.id, telephoneView && !webhook);
 
   if (direction) where.direction = direction;
-  if (reason) where.reason = reason;
+  const showDesk=telephoneView && !webhook;
+  const filtered=showDesk && reason ? outcomes(await prisma.pbxEvent.findMany({
+    where:{id:{startsWith:prefix}},select:{id:true,callId:true}
+  })) : null;
+  if (reason && !filtered) where.reason = reason;
   if (projectId) where.projectId = projectId;
 
   if (dateFrom || dateTo) {
@@ -61,7 +66,7 @@ export async function GET(request: NextRequest) {
     where.AND = [{OR:[{id:{in:visiblePairs.map(([id]) => id)}},{contactName:{contains:search}},
       {callerName:{contains:search}},await callNameFilter(search)]}];
   }
-  const effective = {AND:[where,...(hidden.length?[{id:{notIn:hidden}}]:[]),{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
+  const effective = {AND:[where,...(filtered && reason ? [reasonFilter(filtered,reason)] : []),...(hidden.length?[{id:{notIn:hidden}}]:[]),{OR:[{NOT:{id:{startsWith:"pbxspraak-"}}},
     ...(owner ? [{destinationUser:owner}] : []),
     ...(!owner && automaticIds.size ? [{id:{in:[...automaticIds]}}] : [])]}]};
   const [calls, total] = await Promise.all([
@@ -78,6 +83,10 @@ export async function GET(request: NextRequest) {
     prisma.call.count({where:effective}),
   ]);
 
+  const actual=filtered ?? (showDesk ? outcomes(await prisma.pbxEvent.findMany({
+    where:{id:{in:calls.map(c=>prefix+c.id)}},select:{id:true,callId:true}
+  })) : new Map<string,string>());
+  for(const c of calls) c.reason=actual.get(c.id) ?? c.reason;
   const numbers = calls.map(call => {
     if (!telephoneView || !shared || webhook) return null;
     const pair = attached?.get(call.id);
