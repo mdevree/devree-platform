@@ -27,6 +27,7 @@ import WebPhone from "@/components/pbx/WebPhone";
 import PbxReception from "@/components/pbx/PbxReception";
 import ProjectSelector from "@/components/projects/ProjectSelector";
 
+import NoteReview from "@/components/pbx/NoteReview";
 import PhoneCards from "@/components/pbx/PhoneCards";
 import type { PhoneCards as Options } from "@/lib/pbx/phoneCards";
 
@@ -1125,6 +1126,7 @@ export default function TelefoniePage() {
                       <p className="mb-1 font-semibold">{automatic201.note.startsWith("Codex · rechtstreeks beluisterd") ? "Codex · concept 201" :
                         automatic201.note.includes("Selectie uit spraakherkenning. Controleer afspraken vóór gebruik.") ? "Lokale spraakherkenning · concept 201" : "Automatisch concept · 201"}</p>
                       <p className="whitespace-pre-wrap">{automatic201.note}</p>
+                      {!notePrivate && noteMainCall?.mauticContactId && <NoteReview key={noteCallId} callId={noteCallId} note={automatic201.note} />}
                     </li>
                   )}
                   {notes.map((n) => (
