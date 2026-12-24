@@ -7,7 +7,7 @@ import {QueueListIcon} from "@heroicons/react/24/outline";
 type Caller = {key:string; number:string; name:string; until:number; since?:number};
 type Connection = "closed" | "connecting" | "open";
 const action="rounded-lg bg-primary px-4 py-2 font-medium text-white hover:bg-primary-dark disabled:opacity-50";
-const offline="Verbinding verbroken. Controleer de Cisco en open de wachtrij opnieuw.";
+const offline="De lijst wordt niet meer bijgewerkt. Open de lijst opnieuw.";
 
 export default function DeskQueue(){
   const [allowed,setAllowed]=useState(false);
@@ -90,23 +90,23 @@ export default function DeskQueue(){
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="flex items-center gap-2 text-base font-semibold">Balie · Cisco 202</h2>
-        <p className="mt-1 text-slate-600">{connected?"Zodra de balie ophangt, gaat lijn 3 vanzelf over.":"Bekijk wie er wacht en kies wie als volgende aan de beurt is."}</p>
+        <p className="mt-1 text-slate-600">{connected?"De volgende beller komt vanzelf aan de beurt zodra de Cisco vrij is.":"Bekijk wie er wacht en kies wie als volgende aan de beurt is."}</p>
       </div>
       <button type="button" className={status==="closed"?action:"rounded-lg border px-4 py-2"} onClick={()=>status==="closed"?open():close()}>
-        {connected?"Wachtrij sluiten":status==="connecting"?"Verbinden annuleren":"Wachtrij openen"}
+        {connected?"Lijst sluiten":status==="connecting"?"Verbinden annuleren":"Lijst openen"}
       </button>
     </div>
     <div role="status" aria-live="polite">
       {notice && <p className="mt-3 text-amber-800">{notice}</p>}
-      {connected && <p className="mt-3 font-medium">{rows.length===0?"Geen nieuwe wachtenden":rows.length===1?"1 beller wacht":rows.length+" bellers wachten"}</p>}
+      {connected && <p className="mt-3 font-medium">{rows.length===0?"Er wacht niemand":rows.length===1?"1 beller wacht":rows.length+" bellers wachten"}</p>}
     </div>
     {[...rows].sort((a,b)=>Number(b.key===priority)-Number(a.key===priority)).map(row=><div key={row.key} className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
       <div><strong>{row.name||row.number}</strong>{row.name && <span> · {row.number}</span>}
-        <p className="text-xs text-slate-600">{row.since ? "Wacht " + Math.max(0,Math.floor(now/1000-row.since)) + " s" : "Nog " + Math.max(0,Math.ceil(row.until-now/1000)) + " s voor het menu"}</p>
+        <p className="text-xs text-slate-600">{row.since ? "Wacht " + Math.max(0,Math.floor(now/1000-row.since)) + " s" : row.until>0 ? "Nog " + Math.max(0,Math.ceil(row.until-now/1000)) + " s voor het menu" : "In de wachtrij"}</p>
       </div>
       <button type="button" className={action} disabled={priority===row.key||busy||(row.until>0 && row.until*1000-now<1300)} onClick={()=>select(row.key)}>{priority===row.key?"Als volgende gekozen":"Als volgende"}</button>
     </div>)}
-    {connected && first && <p className="mt-3 text-xs text-slate-600" role="status">Als volgende op lijn 3 · {first.name||first.number}. De Mac kan een wachtende beller ook direct opnemen.</p>}
+    {connected && first && <p className="mt-3 text-xs text-slate-600" role="status">Volgende beller bij de balie · {first.name||first.number}. Via de webtelefoon kun je een wachtende beller ook direct opnemen.</p>}
     </div>
   </PhonePanel>;
 }

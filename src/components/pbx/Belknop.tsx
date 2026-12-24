@@ -43,12 +43,18 @@ export function Toestel(){
     finally{setBusy(false);}
   }
   if(!current||current==="off")return null;
-  return <div className="my-3 flex flex-wrap items-center gap-2 text-sm text-gray-700">
-    <label>Terugbellen via {current==="auto"?<strong>Zoiper 201 · offline via Voys 602</strong>:
-      <select className="rounded border border-gray-300 bg-white px-2 py-1" value={current} disabled={busy} onChange={e=>void save(e.target.value)}>
-        <option value="balie">Cisco balie</option><option value="mobiel">Mijn Voys-app</option>
-      </select>}</label>
-    <span className="text-xs">{current==="balie"?"Neem de Cisco op om de klant te bellen.":current==="mobiel"?"Neem op en toets 1 om de klant te bellen.":"Neem zelf op. Alleen in de Voys-app toets je daarna 1."}</span>
+  return <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-l-2 border-primary pl-3 text-sm text-gray-700">
+    {current==="auto"?<div>
+      <p className="font-medium text-gray-900">Terugbellen via Zoiper (201)</p>
+      <p>Is Zoiper niet aangemeld? Dan probeert de centrale je Voys-app (602). Neem daar op en toets 1.</p>
+    </div>:<>
+      <label>Terugbellen via{" "}
+        <select className="rounded border border-gray-300 bg-white px-2 py-1" value={current} disabled={busy} onChange={e=>void save(e.target.value)}>
+          <option value="balie">Cisco balie</option><option value="mobiel">Mijn Voys-app</option>
+        </select>
+      </label>
+      <span>{current==="balie"?"Neem de Cisco op om de klant te bellen.":"Neem op in je Voys-app en toets 1 om de klant te bellen."}</span>
+    </>}
     {error&&<span role="alert">Keuze niet opgeslagen.</span>}
   </div>;
 }
@@ -65,7 +71,7 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
   </span>;
   if(!current||current==="off")return source==="request"?<a className="text-primary underline" href={"tel:"+phone}>Via dit apparaat bellen</a>:null;
   async function call(){
-    setBusy(true);setMessage("Verbinding met de centrale…");
+    setBusy(true);setMessage("De centrale kiest je toestel…");
     try{
       const start=await post({id,source,visible:phone,device:current,probe});
       const result=await start.json();
@@ -77,11 +83,20 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
         if(!res.ok)break;
         const {state,via}=await res.json();
         if(state==="started"){
-          setMessage(via==="202"?"Neem de Cisco op.":via==="201"?"Neem op in Zoiper.":"Neem op in je Voys-app en toets 1.");return;
+          const time=new Date().toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"});
+          if(via==="201")setMessage(time+" · Belpoging via Zoiper (201). Neem op om de klant te bellen.");
+          else if(via==="202")setMessage(time+" · Belpoging via de Cisco. Neem op om de klant te bellen.");
+          else if(["602","604","605"].includes(via))setMessage(time+" · Belpoging via Voys ("+via+"). Neem op en toets 1 om de klant te bellen.");
+          else setMessage("Belpoging gestart. Controleer je toestel.");
+          return;
         }
-        if(state==="busy"||state==="offline"||state==="refused"||state==="expired"){
-          setMessage(state==="busy"?"Toestel of lijnen bezet.":"Niet gestart. Controleer je toestelkeuze.");return;
+        if(state==="offline"){
+          const hint=current==="auto"?"Open Zoiper of controleer of je Voys-app op Niet storen staat.":current==="mobiel"?"Controleer je beschikbaarheid in de Voys-app.":"Controleer de Cisco of kies je Voys-app.";
+          setMessage("Je toestel was niet bereikbaar. "+hint+" De klant is niet gebeld.");return;
         }
+        if(state==="busy"){setMessage("De centrale is bezet of je hebt net al gebeld. Probeer het straks opnieuw.");return;}
+        if(state==="expired"){setMessage("De opdracht is verlopen. Er is geen oproep gestart.");return;}
+        if(state==="refused"){setMessage("De centrale heeft deze belopdracht geweigerd. De klant is niet gebeld.");return;}
       }
       setMessage("Geen bevestiging. Controleer je toestel voor je opnieuw belt.");
     }catch{setMessage("Status onbekend. Controleer je toestel.");}
@@ -90,6 +105,6 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
   return <span className="block text-sm">
     <button type="button" disabled={busy||used} onClick={()=>void call()} className="text-primary underline underline-offset-2 disabled:opacity-50">{probe?"Terugbellen · proef 010":"Terugbellen"}</button>
     {probe&&<span className="block text-xs">Eenmalig via Voys naar de echte wachtrij en balie.</span>}
-    {message&&<span className="block max-w-56 whitespace-normal text-xs font-normal" role="status">{message}</span>}
+    {message&&<span className="block max-w-xs whitespace-normal text-xs font-normal" role="status">{message}</span>}
   </span>;
 }

@@ -61,12 +61,12 @@ export default function PbxReception() {
     : data?.agenda?.unavailable ? "Agenda niet beschikbaar" : "");
   return <PhonePanel title="PBX-opvang" icon={<AdjustmentsHorizontalIcon className="size-4"/>} order="order-3"
     warning={warning} count={tab==="active" ? total : 0} countLabel={total===1?"oproep om terug te bellen":"oproepen om terug te bellen"}>
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">PBX-opvang</h2><span className={`rounded-full px-3 py-1 text-sm ${healthy?'bg-green-50 text-green-800':'bg-amber-50 text-amber-800'}`}>{healthy?"PBX verbonden":hb&&hb.appliedVersion!==data?.config.version?"Nieuwe stand nog niet bevestigd":"PBX controleren"}{hb?` · ${hb.pending} wachtend`:" · nog geen terugmelding"}</span></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">PBX-opvang</h2><span className={`rounded-full px-3 py-1 text-sm ${healthy?'bg-green-50 text-green-800':'bg-amber-50 text-amber-800'}`}>{healthy?"PBX verbonden":hb&&hb.appliedVersion!==data?.config.version?"Nieuwe stand nog niet bevestigd":"PBX controleren"}{hb ? hb.pending>0 && ` · Nog te synchroniseren: ${hb.pending}` : " · nog geen terugmelding"}</span></div>
     {(error||loadError)&&<p role="alert" className="my-3 text-sm text-red-700">{error||loadError}</p>}
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Balie bereikbaar · bellers kunnen blijven wachten"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Wachtrij open · bellers kunnen blijven wachten"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010 en 0181">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
@@ -93,7 +93,7 @@ export default function PbxReception() {
         <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Bij een recente terugbelpoging kan 0181 eerst bij toestel 201 uitkomen.</p>
         <p className="my-2 text-gray-600">Bij een open wachtrij hoort de beller muziek. Na 30 seconden en daarna iedere minuut biedt Marleen aan om terug te bellen. Met toets 1 kan de beller dat op elk moment aanvragen. Wie niets kiest, houdt zijn plek in de wachtrij.</p>
         <p className="my-2 text-gray-600">In het keuzemenu kan de beller met toets 2 een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Een WhatsApp-bevestiging volgt alleen na een aparte keuze van de beller.</p>
-        <p className="my-2 text-gray-600">Zodra de balie vrij is, rinkelt lijn 3 voor de volgende wachtende. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
+        <p className="my-2 text-gray-600">Zodra de balie vrij is, gaat de Cisco over voor de volgende beller. Neem op met de knipperende Balie-toets. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
         <fieldset className="my-4 space-y-2 rounded-lg border border-gray-200 p-3">
           <legend className="px-1 font-medium">Feestdagen en andere sluitingsdagen</legend>
           <p>Op een opgeslagen datum gaat de hele dag direct het menu aan, ook voor terugbellers naar 201. Op 25 en 26 december, 31 december en 1 januari klinkt een eigen feestdagtekst. Andere datums krijgen de algemene sluitingstekst.</p>
@@ -142,6 +142,6 @@ export default function PbxReception() {
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void mutate(`/api/pbx/requests/${r.id}`,{contactId:Number(f.get('contactId'))});}}><input className={field} name="contactId" type="number" min="1" required placeholder="Mautic-contactnummer" aria-label="Mautic-contactnummer"/><button disabled={busy} className={field}>Contact koppelen</button></form></details>
       </div>)}
     </article>;})}{rows.length===0&&<p className="py-4 text-sm text-gray-500">Geen verzoeken in dit overzicht.</p>}</div>
-    {(page>1||total>50)&&<div className="mt-4 flex flex-wrap items-center gap-3 text-sm"><button className={field} disabled={page===1} onClick={()=>setPage(page-1)}>Vorige</button><span>{total} oproepen · pagina {page}</span><button className={field} disabled={page*50>=total} onClick={()=>setPage(page+1)}>Volgende</button></div>}
+    {(page>1||total>50)&&<div className="mt-4 flex flex-wrap items-center gap-3 text-sm"><button className={field} disabled={page===1} onClick={()=>setPage(page-1)}>Vorige</button><span>{total} {total===1?"oproep":"oproepen"} · pagina {page}</span><button className={field} disabled={page*50>=total} onClick={()=>setPage(page+1)}>Volgende</button></div>}
   </PhonePanel>;
 }
