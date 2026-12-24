@@ -14,7 +14,7 @@ export async function GET() {
     return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
   }
 
-  const settings = await prisma.appSetting.findMany({ where: { NOT: [{ key: PROPOSAL_MAIL_KEY },{key:SWEEP_KEY},{key:{startsWith:STAGE}},{key:{startsWith:CHECK}},{key:{startsWith:"pbx.click."}}] } });
+  const settings = await prisma.appSetting.findMany({ where: { NOT: [{ key: PROPOSAL_MAIL_KEY },{key:SWEEP_KEY},{key:{startsWith:STAGE}},{key:{startsWith:CHECK}},{key:{startsWith:"pbx.click."}},{key:{startsWith:"wa_preference"}},{key:{startsWith:"profile_lock:"}}] } });
 
   // Zet om naar key-value object
   const result: Record<string, unknown> = {};
@@ -63,10 +63,10 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "Ongeldige instelling" }, { status: 400 });
   }
   const reserved = await prisma.appSetting.findFirst({
-    where: { AND: [{OR:[{ key: PROPOSAL_MAIL_KEY },{key:SWEEP_KEY},{key:{startsWith:STAGE}},{key:{startsWith:CHECK}},{key:{startsWith:"pbx.click."}}]}, { key: { in: keys } }] },
+    where: { AND: [{OR:[{ key: PROPOSAL_MAIL_KEY },{key:SWEEP_KEY},{key:{startsWith:STAGE}},{key:{startsWith:CHECK}},{key:{startsWith:"pbx.click."}},{key:{startsWith:"wa_preference"}},{key:{startsWith:"profile_lock:"}}]}, { key: { in: keys } }] },
     select: { id: true },
   });
-  if (reserved || keys.some(k => [PROPOSAL_MAIL_KEY,SWEEP_KEY].includes(k.trim().toLowerCase())||[CHECK,STAGE,"pbx.click."].some(prefix=>k.trim().toLowerCase().startsWith(prefix)))) {
+  if (reserved || keys.some(k => [PROPOSAL_MAIL_KEY,SWEEP_KEY].includes(k.trim().toLowerCase())||[CHECK,STAGE,"pbx.click.","wa_preference","profile_lock:"].some(prefix=>k.trim().toLowerCase().startsWith(prefix)))) {
     return NextResponse.json({ error: "Gereserveerde instelling" }, { status: 400 });
   }
 

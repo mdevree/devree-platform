@@ -1,51 +1,74 @@
-import { callEmitter, type CallEvent } from "@/lib/callStream";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { deskAllowed, webPhoneAllowed } from "@/lib/pbx/phone";
+import { callEmitter } from "@/lib/callStream";
 
-/**
- * GET /api/calls/stream
- * Server-Sent Events (SSE) endpoint voor live call meldingen
- * Clients verbinden hiermee en ontvangen real-time call events
- */
-export async function GET() {
+export async function GET(req: Request) {
+  const session = await auth();
+  const id = session?.user?.id;
+  if (!id) return new Response(null, { status: 401 });
+  const allowed = async () =>
+    !!(
+      await prisma.user.findUnique({ where: { id }, select: { active: true } })
+    )?.active;
+  if (!(await allowed())) return new Response(null, { status: 403 });
+  const preview =
+    webPhoneAllowed(id, process.env.WEBPHONE_USER_ID) ||
+    deskAllowed(id, process.env.WEBPHONE_DESK_USER_IDS);
   const encoder = new TextEncoder();
-
+  let stop: () => void = () => {};
   const stream = new ReadableStream({
     start(controller) {
-      // Stuur initieel connected bericht
-      controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ type: "connected" })}\n\n`)
-      );
-
-      // Luister naar call events
-      const unsubscribe = callEmitter.subscribe((event: CallEvent) => {
+      let closed = false;
+      const send = (line: string) => {
+        if (closed) return;
         try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
-          );
+          controller.enqueue(encoder.encode(line + "\n\n"));
         } catch {
-          // Client is disconnected
-          unsubscribe();
+          stop();
         }
+      };
+      const unsubscribe = callEmitter.subscribe((event) => {
+        if (
+          (event.type === "call-preview" || event.type === "call-withdraw") &&
+          !preview
+        )
+          return;
+        send("data: " + JSON.stringify(event));
       });
-
-      // Heartbeat elke 30 seconden om de verbinding open te houden
-      const heartbeat = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(": heartbeat\n\n"));
-        } catch {
-          clearInterval(heartbeat);
-          unsubscribe();
-        }
+      const heartbeat = setInterval(async () => {
+        if (
+          Date.now() >= Date.parse(session.expires) ||
+          !(await allowed().catch(() => false))
+        )
+          return stop();
+        send(": heartbeat");
       }, 30000);
-
-      // Cleanup bij afsluiten
-      // Note: ReadableStream cancel wordt aangeroepen als client disconnect
+      stop = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(heartbeat);
+        unsubscribe();
+        req.signal.removeEventListener("abort", stop);
+        try {
+          controller.close();
+        } catch {
+          /* stream already cancelled */
+        }
+      };
+      if (req.signal.aborted) return stop();
+      req.signal.addEventListener("abort", stop, { once: true });
+      send('data: {"type":"connected"}');
+    },
+    cancel() {
+      stop();
     },
   });
-
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "private, no-store",
+      "X-Accel-Buffering": "no",
       Connection: "keep-alive",
     },
   });

@@ -4,7 +4,7 @@
  */
 
 export interface CallEvent {
-  type: "call-ringing" | "call-ended" | "call-update";
+  type: "call-ringing" | "call-ended" | "call-update" | "call-preview" | "call-withdraw";
   data: {
     id?: string;
     callId: string;
@@ -53,4 +53,5 @@ class CallEventEmitter {
 }
 
 // Singleton event emitter - gedeeld door alle API routes
-export const callEmitter = new CallEventEmitter();
+const shared = globalThis as typeof globalThis & {dvCallEmitter?: CallEventEmitter};
+export const callEmitter = shared.dvCallEmitter ??= new CallEventEmitter();

@@ -15,6 +15,7 @@ import CallbackDialog, { type Incoming } from "@/components/pbx/CallbackDialog";
 import { callbackSource } from "@/lib/pbx/manualCallback";
 
 interface CallEventData {
+  preview?: boolean;
   id?: string;
   callId: string;
   timestamp: string;
@@ -49,61 +50,133 @@ function buildProjectLink(call: CallEventData, displayNumber: string) {
 }
 
 export default function CallNotification() {
-  const [callback,setCallback] = useState<Incoming|null>(null);
-  const [activeCall, setActiveCall] = useState<CallEventData | null>(null);
-  const [isVisible, setIsVisible] = useState(false);
-
-  const dismissCall = useCallback(() => {
-    setIsVisible(false);
-    setTimeout(() => setActiveCall(null), 300);
-  }, []);
-
+  const [callback, setCallback] = useState<Incoming | null>(null);
+  const [calls, setCalls] = useState<CallEventData[]>([]);
+  const close = useCallback(
+    (id: string) => setCalls((list) => list.filter((c) => c.callId !== id)),
+    [],
+  );
   useEffect(() => {
-    const eventSource = new EventSource("/api/calls/stream");
-
-    eventSource.onmessage = (event) => {
+    const source = new EventSource("/api/calls/stream");
+    const dismissed = new Set<string>();
+    source.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(event.data);
-
-        if (parsed.type === "call-ringing") {
-          setActiveCall(parsed.data);
-          setIsVisible(true);
-        } else if (parsed.type === "call-ended") {
-          // Update actieve call als het dezelfde is
-          if (activeCall?.callId === parsed.data.callId) {
-            setActiveCall(parsed.data);
-            // Auto-dismiss na 8 seconden bij ended
-            setTimeout(dismissCall, 8000);
-          }
+        const { type, data } = JSON.parse(event.data);
+        if (!data?.callId) return;
+        const same = (c: CallEventData) => c.callId === data.callId;
+        if (type === "call-withdraw") {
+          setCalls((list) => list.filter((c) => !same(c) || !c.preview));
+          return;
+        }
+        if (type === "call-ended") {
+          dismissed.delete(data.callId);
+          setCalls((list) => list.map((c) => (same(c) ? data : c)));
+        } else if (type === "call-ringing" || type === "call-preview") {
+          if (dismissed.has(data.callId)) return;
+          const row = { ...data, preview: type === "call-preview" };
+          setCalls((list) =>
+            list.some(same)
+              ? list.map((c) =>
+                  same(c) && !row.preview && c.status !== "ended" ? row : c,
+                )
+              : [row, ...list].slice(0, 5),
+          );
         }
       } catch {
-        // Negeer parse fouten (bijv. heartbeat)
+        /* Ignore unrelated notifications. */
       }
     };
-
-    eventSource.onerror = () => {
-      // Automatisch herverbinden wordt door EventSource afgehandeld
-      console.log("SSE verbinding verbroken, herverbinden...");
+    const dismiss = (evt: Event) => {
+      if (dismissed.size > 100) dismissed.clear();
+      dismissed.add((evt as CustomEvent<string>).detail);
     };
-
+    window.addEventListener("dv-close-ring", dismiss);
     return () => {
-      eventSource.close();
+      source.close();
+      window.removeEventListener("dv-close-ring", dismiss);
     };
-  }, [activeCall?.callId, dismissCall]);
+  }, []);
+  return (
+    <>
+      {callback && (
+        <CallbackDialog call={callback} close={() => setCallback(null)} />
+      )}
+      {calls.length > 0 && (
+        <div className="fixed right-3 top-20 z-50 grid max-h-[80vh] w-80 max-w-[94vw] gap-3 overflow-y-auto md:right-6 print:hidden">
+          {calls.map((c) => (
+            <Notification
+              key={c.callId}
+              activeCall={c}
+              close={close}
+              setCallback={setCallback}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
-  // Auto-dismiss na 30 seconden
+function Notification({
+  activeCall,
+  close,
+  setCallback,
+}: {
+  activeCall: CallEventData;
+  close: (id: string) => void;
+  setCallback: (call: Incoming) => void;
+}) {
+  const [card, setCard] = useState<{
+    lines: string[];
+    contactId?: number;
+    shared: boolean;
+    phone: string;
+  } | null>(null);
+  const phone = activeCall.callerNumber;
+  const conflict =
+    card &&
+    (card.shared ||
+      card.phone !== phone ||
+      (!activeCall.preview && card.contactId !== activeCall.mauticContactId));
+  const lines =
+    activeCall.direction !== "inbound"
+      ? []
+      : conflict
+        ? ["Controleer wie er belt voordat je een klantkaart kiest."]
+        : card?.lines || [];
+  const ended = activeCall.status === "ended";
+  const { callId, direction } = activeCall;
+  const dismissCall = () => {
+    if (!ended)
+      window.dispatchEvent(
+        new CustomEvent("dv-close-ring", { detail: callId }),
+      );
+    close(callId);
+  };
   useEffect(() => {
-    if (isVisible) {
-      const timeout = setTimeout(dismissCall, 30000);
-      return () => clearTimeout(timeout);
-    }
-  }, [isVisible, dismissCall]);
-
-  if (callback) return <CallbackDialog call={callback} close={()=>setCallback(null)}/>;
-  if (!activeCall) return null;
-
+    const timer = setTimeout(() => close(callId), ended ? 8000 : 30000);
+    return () => clearTimeout(timer);
+  }, [callId, ended, close]);
+  useEffect(() => {
+    if (ended || direction !== "inbound") return;
+    const controller = new AbortController();
+    fetch("/api/calls/briefing?callId=" + encodeURIComponent(callId), {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && Array.isArray(data?.lines))
+          setCard({ ...data, phone, lines: data.lines.slice(0, 3) });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [callId, ended, direction, phone]);
   const isInbound = activeCall.direction === "inbound";
-  const isRinging = activeCall.status === "ringing" || activeCall.status === "in-progress";
+  const isRinging =
+    activeCall.status === "created" ||
+    activeCall.status === "ringing" ||
+    activeCall.status === "in-progress";
   const displayNumber = isInbound
     ? activeCall.callerNumber
     : activeCall.destinationNumber;
@@ -113,24 +186,16 @@ export default function CallNotification() {
       ? "Inkomend gesprek..."
       : "Uitgaand gesprek..."
     : activeCall.reason === "completed" || activeCall.reason === "answered"
-    ? "Gesprek beëindigd"
-    : isInbound
-    ? "Gemist gesprek"
-    : "Niet opgenomen";
+      ? "Gesprek beëindigd"
+      : isInbound
+        ? "Gemist gesprek"
+        : "Niet opgenomen";
 
   return (
-    <div
-      className={`fixed right-6 top-20 z-50 w-80 transition-all duration-300 ${
-        isVisible
-          ? "translate-x-0 opacity-100"
-          : "translate-x-full opacity-0"
-      }`}
-    >
+    <div>
       <div
         className={`overflow-hidden rounded-xl shadow-2xl border ${
-          isRinging
-            ? "border-primary/30 bg-white animate-pulse"
-            : "border-gray-200 bg-white"
+          isRinging ? "border-primary/30 bg-white" : "border-gray-200 bg-white"
         }`}
       >
         {/* Header */}
@@ -145,9 +210,7 @@ export default function CallNotification() {
             ) : (
               <PhoneArrowUpRightIcon className="h-5 w-5" />
             )}
-            <span className="text-sm font-medium">
-              {callStatusText}
-            </span>
+            <span className="text-sm font-medium">{callStatusText}</span>
           </div>
           <button
             onClick={dismissCall}
@@ -161,9 +224,9 @@ export default function CallNotification() {
         <div className="p-4">
           {/* Telefoonnummer */}
           <p className="text-lg font-semibold text-gray-900">
-            {activeCall.callerName || displayNumber}
+            {(!conflict && activeCall.callerName) || displayNumber}
           </p>
-          {activeCall.callerName && (
+          {!conflict && activeCall.callerName && (
             <p className="text-sm text-gray-500">{displayNumber}</p>
           )}
 
@@ -173,20 +236,52 @@ export default function CallNotification() {
               {formatCallTime(activeCall.timestamp)}
             </div>
             {activeCall.destinationUser && (
-              <div className="truncate text-right" title={activeCall.destinationUser}>
+              <div
+                className="truncate text-right"
+                title={activeCall.destinationUser}
+              >
                 {activeCall.destinationUser}
               </div>
             )}
           </div>
 
-          {activeCall.id && callbackSource({...activeCall,id:activeCall.id}) &&
-            <button type="button" className="mt-3 w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary-dark"
-              onClick={()=>{if(activeCall.id)setCallback({...activeCall,id:activeCall.id});}}>
-              Terugbelverzoek
-            </button>}
+          {activeCall.id &&
+            callbackSource({ ...activeCall, id: activeCall.id }) && (
+              <button
+                type="button"
+                className="mt-3 w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary-dark"
+                onClick={() => {
+                  if (activeCall.id)
+                    setCallback({
+                      ...activeCall,
+                      id: activeCall.id,
+                      contactName: conflict ? null : activeCall.contactName,
+                    });
+                }}
+              >
+                Terugbelverzoek
+              </button>
+            )}
 
+          {!ended && lines.length > 0 && (
+            <div
+              aria-live="polite"
+              className="mt-3 space-y-1 rounded-lg bg-slate-50 p-3 text-sm text-slate-800"
+            >
+              <p className="text-xs font-semibold text-slate-600">
+                Bij dit nummer
+              </p>
+              {lines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
+          )}
           {/* Contact info */}
-          {activeCall.contactFound ? (
+          {conflict ? null : activeCall.preview ? (
+            <p className="mt-2 text-xs text-gray-500">
+              Contact wordt gecontroleerd…
+            </p>
+          ) : activeCall.contactFound ? (
             <div className="mt-3 rounded-lg bg-green-50 p-3">
               <div className="flex items-center gap-2">
                 <UserIcon className="h-4 w-4 text-green-600" />
@@ -209,9 +304,7 @@ export default function CallNotification() {
             <div className="mt-3 rounded-lg bg-amber-50 p-3">
               <div className="flex items-center gap-2">
                 <UserPlusIcon className="h-4 w-4 text-amber-600" />
-                <span className="text-sm text-amber-800">
-                  Onbekend contact
-                </span>
+                <span className="text-sm text-amber-800">Onbekend contact</span>
               </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 <a
@@ -231,15 +324,19 @@ export default function CallNotification() {
             </div>
           )}
 
-          {activeCall.projectId && activeCall.projectName && (
+          {!conflict && activeCall.projectId && activeCall.projectName && (
             <div className="mt-3 rounded-lg bg-gray-50 p-3">
               <a
                 href={`/projecten/${activeCall.projectId}`}
                 className="flex items-center gap-2 text-sm font-medium text-gray-800 transition-colors hover:text-primary"
               >
                 <FolderIcon className="h-4 w-4 text-gray-500" />
-                <span className="min-w-0 flex-1 truncate">{activeCall.projectName}</span>
-                <span className="text-xs font-normal text-gray-500">Project</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {activeCall.projectName}
+                </span>
+                <span className="text-xs font-normal text-gray-500">
+                  Project
+                </span>
               </a>
               {activeCall.id && (
                 <a
@@ -252,7 +349,7 @@ export default function CallNotification() {
             </div>
           )}
 
-          {!activeCall.projectId && activeCall.id && (
+          {!conflict && !activeCall.projectId && activeCall.id && (
             <a
               href={projectLink}
               className="mt-3 flex items-center gap-2 rounded-lg bg-gray-50 p-3 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-primary"

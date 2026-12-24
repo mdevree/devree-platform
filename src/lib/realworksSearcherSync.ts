@@ -124,7 +124,7 @@ async function syncProfile(contactId: number) {
   );
   return mirrorSearchProfile(contactId, contact, realworks, active, {
     read: getContactFull,
-    write: updateContact,
+    write: (id, fields, signal) => updateContact(id,fields,signal,{search:contact.zoekerData}),
   });
 }
 

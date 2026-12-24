@@ -1,3 +1,5 @@
+import {createHash as profileHash} from "node:crypto";
+function profileDigest(value:string|null){return profileHash("sha256").update(value??"").digest("hex");}
 import { acceptsSearcherEmailIdentity } from "./searcherIdentity";
 /**
  * Mautic CRM API wrapper
@@ -1044,15 +1046,20 @@ export async function upsertBuurtdataLead(data: {
 export async function updateContact(
   contactId: number,
   data: Record<string, string | number | null>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  base?: {ai?:string|null;search?:string|null}
 ): Promise<MauticContact | null> {
   const response = await mauticFetch(`/api/contacts/${contactId}/edit`, {
     method: "PATCH", signal,
+    headers: base ? {
+      ...(base.ai!==undefined?{"X-DV-Base-AI":profileDigest(base.ai)}:{}),
+      ...(base.search!==undefined?{"X-DV-Base-Search":profileDigest(base.search)}:{}),
+    } : {},
     body: JSON.stringify(data),
   });
 
   if (!response.ok) {
-    console.error("Mautic update fout:", response.status, await response.text());
+    console.error("Mautic update fout:", response.status);
     return null;
   }
 

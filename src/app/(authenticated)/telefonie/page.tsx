@@ -1,4 +1,5 @@
 "use client";
+import {editorValue,newField} from "@/lib/profile/editor";
 
 import {Belknop, Toestel} from "@/components/pbx/Belknop";
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -538,13 +539,13 @@ export default function TelefoniePage() {
     setAiProfileMessage("");
 
     // Zorg dat alle raw-velden definitief geparsed zijn voor opslaan
-    const finalData: AiProfileData = { ...aiProfileData };
-    for (const [key, rawText] of Object.entries(aiProfileRaw)) {
-      try {
-        finalData[key] = JSON.parse(rawText);
-      } catch {
-        finalData[key] = rawText; // bewaar als string als JSON ongeldig
-      }
+    let finalData: AiProfileData;
+    try {
+      finalData=editorValue(contactDetail.aiProfile,aiProfileData,aiProfileRaw);
+    } catch {
+      setAiProfileMessage("Controleer de structuur. Bestaande velden moeten behouden blijven.");
+      setAiProfileSaving(false);
+      return;
     }
 
     try {
@@ -553,6 +554,7 @@ export default function TelefoniePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: contactDetail.id,
+          baseProfile: contactDetail.aiProfile ?? null,
           fields: { ai_profiel_data: JSON.stringify(finalData, null, 0) },
         }),
       });
@@ -567,7 +569,7 @@ export default function TelefoniePage() {
         );
         setTimeout(() => setAiProfileMessage(""), 3000);
       } else {
-        setAiProfileMessage("Fout bij opslaan");
+        setAiProfileMessage(data.error || "Fout bij opslaan");
       }
     } catch {
       setAiProfileMessage("Netwerkfout");
@@ -1432,7 +1434,7 @@ export default function TelefoniePage() {
                           <div key={key} className="px-4 py-2.5 text-sm">
                             <div className="flex items-start justify-between gap-2 mb-1">
                               <span className="font-semibold text-xs text-gray-500 uppercase tracking-wide">{key}</span>
-                              {editingAiProfile && (
+                              {editingAiProfile && newField(contactDetail.aiProfile,key) && (
                                 <button
                                   onClick={() => handleRemoveProfileField(key)}
                                   className="shrink-0 text-gray-300 hover:text-red-500 mt-0.5"
