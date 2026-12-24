@@ -66,7 +66,7 @@ export default function PbxReception() {
     {data&&<>
       <div className="mt-4 space-y-3">
         <p className="text-sm font-medium" aria-live="polite">
-          Planning 010 en 0181 · {({closed:"Gesloten · direct keuzemenu",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Wachtrij open · bellers kunnen blijven wachten"})[data.effectiveMode] ?? "Stand controleren"}
+          Planning 010 en 0181 · {({closed:"Gesloten · keuzemenu met uitzondering voor recente terugbellers op 0181",away:"Buiten de deur · direct keuzemenu",busy:"Afspraak · direct keuzemenu",unknown:"Agenda niet beschikbaar · direct keuzemenu",available:"Wachtrij open · bellers kunnen blijven wachten"})[data.effectiveMode] ?? "Stand controleren"}
         </p>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Bezetting 010 en 0181">
           {([["available","Normale bezetting"],["solo","Alleen Melvin"]] as const).map(([mode,label])=>
@@ -90,13 +90,13 @@ export default function PbxReception() {
       </div>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer">Openingstijden, feestdagen en opvolging</summary>
-        <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Bij een recente terugbelpoging kan 0181 eerst bij toestel 201 uitkomen.</p>
+        <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Belt iemand binnen 30 minuten na een oproep van Zoiper (201) terug naar 0181? Dan gaat Zoiper eerst maximaal 15 seconden over. Bij een afspraak, Buiten de deur of een onbereikbaar toestel geldt direct het gewone belplan.</p>
         <p className="my-2 text-gray-600">Bij een open wachtrij hoort de beller muziek. Na 30 seconden en daarna iedere minuut biedt Marleen aan om terug te bellen. Met toets 1 kan de beller dat op elk moment aanvragen. Wie niets kiest, houdt zijn plek in de wachtrij.</p>
         <p className="my-2 text-gray-600">In het keuzemenu kan de beller met toets 2 een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Een WhatsApp-bevestiging volgt alleen na een aparte keuze van de beller.</p>
         <p className="my-2 text-gray-600">Zodra de balie vrij is, gaat de Cisco over voor de volgende beller. Neem op met de knipperende Balie-toets. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
         <fieldset className="my-4 space-y-2 rounded-lg border border-gray-200 p-3">
           <legend className="px-1 font-medium">Feestdagen en andere sluitingsdagen</legend>
-          <p>Op een opgeslagen datum gaat de hele dag direct het menu aan, ook voor terugbellers naar 201. Op 25 en 26 december, 31 december en 1 januari klinkt een eigen feestdagtekst. Andere datums krijgen de algemene sluitingstekst.</p>
+          <p>Op een sluitingsdag blijft de balie dicht. De uitzondering voor recente terugbellers op 0181 blijft gelden. Op 25 en 26 december, 31 december en 1 januari klinkt een eigen feestdagtekst. Andere datums krijgen de algemene sluitingstekst.</p>
           <p className="text-gray-600">Elke datum geldt één keer voor beide lijnen. Wijzigingen gelden zodra de centrale ze bevestigt.</p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1">Hele dag gesloten op

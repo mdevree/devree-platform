@@ -67,7 +67,18 @@ test("201 kan na sluiting teruggebeld worden, maar niet bij afwezigheid of afspr
     assert.deepEqual(plan.routing.return201,[[+now,+later]]);
     assert.deepEqual(receptionPlan(config,[appointment],later).routing.return201,[]);
     assert.deepEqual(receptionPlan(config,null,now).routing.return201,[]);
-    assert.deepEqual(receptionPlan({...config,closedDates:["2026-12-22"]},[],now).routing.return201,[]);
+    const closed={...config,closedDates:["2026-12-22"]};
+    assert.deepEqual(receptionPlan(closed,[],now).routing.return201,[[+now,+now+120000]]);
+    const daytime=at("10:30");
+    const dayPlan=receptionPlan(closed,[],daytime);
+    assert.equal(dayPlan.effectiveMode,"closed");
+    assert.deepEqual(dayPlan.routing.ring,[]);
+    assert.deepEqual(dayPlan.routing.return201,[[+daytime,+daytime+120000]]);
+    for (const rows of [[slot],null,[{...slot,agend:null}]]) {
+      assert.deepEqual(receptionPlan(closed,rows,daytime).routing.return201,[]);
+    }
+    const blocked=validateConfig({mode:"away",awayUntil:at("11:30").toISOString()},closed,daytime);
+    assert.deepEqual(receptionPlan(blocked,[],daytime).routing.return201,[]);
     const away=validateConfig({mode:"away",awayUntil:at("20:00").toISOString()},config,now);
     assert.deepEqual(receptionPlan(away,[],now).routing.return201,[]);
   }

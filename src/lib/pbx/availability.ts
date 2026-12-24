@@ -57,10 +57,10 @@ export function receptionPlan(input: PbxConfig, rows: Slot[] | null, now: Date) 
     }
     if (start < stop) ring.push([start, stop]);
   }
-  // Only 201 may bypass regular hours for a recent return call. The PBX
+  // Only 201 may bypass hours and closing dates for a recent return call. The PBX
   // also needs local proof of the previous call and a reachable endpoint.
   const return201: Interval[] = [];
-  if (calendar && !config.closedDates.includes(local.day)) {
+  if (calendar) {
     let start = Math.max(issued, config.awayUntil ? Date.parse(config.awayUntil) : 0);
     const stop = Math.min(issued+120000, +amsterdamTime(local.day,1440));
     for (const [from,to] of calendar) {
