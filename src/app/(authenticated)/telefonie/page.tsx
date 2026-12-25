@@ -1,4 +1,5 @@
 "use client";
+import SearchProgress from "@/components/pbx/SearchProgress";
 import {editorValue,newField} from "@/lib/profile/editor";
 
 import {Belknop, Toestel} from "@/components/pbx/Belknop";
@@ -1341,6 +1342,8 @@ export default function TelefoniePage() {
                     </div>
                   )}
                 </div>
+
+                <SearchProgress key={contactDetail.id} contactId={contactDetail.id} />
 
                 {/* AI Data Profiel */}
                 <div className="rounded-lg border border-gray-200">

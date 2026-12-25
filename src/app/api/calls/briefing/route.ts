@@ -1,10 +1,10 @@
+import { loadProgress } from "@/lib/profile/loadProgress";
 import { speechAccess } from "@/lib/pbx/spraakView";
 import { conceptView } from "@/lib/profile/review";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { deskAllowed, webPhoneAllowed } from "@/lib/pbx/phone";
 import { officeCallKey } from "@/lib/officeCall";
-import { CHECK, SWEEP_KEY } from "@/lib/zoekerProtocol";
 import {
   numberKey,
   ringing,
@@ -150,16 +150,11 @@ export async function GET(req: Request) {
         select: { createdAt: true },
         orderBy: { createdAt: "desc" },
       }),
-      prisma.realworksSearcher.findMany({
-        where: {
-          ...base,
-          type: "BUYING",
-          status: "LOPEND",
-          lastSyncedAt: { gte: new Date(+now - day) },
-        },
-        select: { id: true, searcherId: true },
-        take: 2,
-      }),
+      prisma.$queryRaw<
+        { ok: number }[]
+      >`SELECT 1 AS ok FROM dv_search_registration s JOIN dv_search_identity i ON i.contact_id=s.contact_id AND i.relation_key=s.relation_key WHERE s.contact_id=${contact} AND s.confirmed=1 AND i.restricted=0 LIMIT 1`.catch(
+        () => [],
+      ),
       prisma.$queryRaw<
         { happened: Date }[]
       >`SELECT happened FROM dv_profile_mail WHERE contact_id=${contact} LIMIT 1`.catch(
@@ -179,6 +174,20 @@ export async function GET(req: Request) {
       note?: string;
       destinationUser?: string;
     };
+    // Start both reads together. Always fall back to the existing briefing on slow reads.
+    let budget: ReturnType<typeof setTimeout> | undefined;
+    const progressTask =
+      call && sameNumber && !detail && !Number(rows[0].restricted)
+        ? Promise.race([
+            loadProgress(contact, {
+              id: call.id,
+              project: call.projectId,
+            }).catch(() => null),
+            new Promise<null>((resolve) => {
+              budget = setTimeout(() => resolve(null), 520);
+            }),
+          ]).finally(() => clearTimeout(budget))
+        : null;
     const summaries =
       call && sameNumber
         ? await (
@@ -192,28 +201,8 @@ export async function GET(req: Request) {
           ).catch(() => [])
         : [];
     const summary = summaries.length === 1 ? summaries[0] : null;
-    let searching = false;
-    if (search.length === 1) {
-      const [check, sweep] = await Promise.all([
-        prisma.appSetting.findUnique({
-          where: { key: CHECK + search[0].id },
-          select: { id: true },
-        }),
-        prisma.appSetting.findUnique({
-          where: { key: SWEEP_KEY },
-          select: { value: true },
-        }),
-      ]);
-      const state = sweep?.value as
-        | { reviewIds?: string[]; lastReviewIds?: string[] }
-        | undefined;
-      searching =
-        !check &&
-        !!state &&
-        ![...(state.reviewIds || []), ...(state.lastReviewIds || [])].includes(
-          search[0].searcherId,
-        );
-    }
+    const searching = Number(search[0]?.ok) === 1;
+    const progress = summary ? await progressTask : null;
     const access = detail ? await speechAccess(id, true) : null;
     const stored = await prisma.call.findUnique({
       where: { callId },
@@ -253,6 +242,10 @@ export async function GET(req: Request) {
           mail[0]?.happened instanceof Date && mail[0].happened < recent.lt
             ? mail[0].happened
             : null,
+        progress:
+          consistentProject && progress && (stored || !call?.projectId)
+            ? progress.lines
+            : undefined,
         reviewed:
           consistentProject && summary
             ? { topic: summary.topic, check: Number(summary.needs_check) === 1 }

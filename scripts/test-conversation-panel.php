@@ -12,10 +12,12 @@ function ensure(bool $ok):void { if (!$ok) throw new Exception('controle mislukt
 $db=new class extends Connection {
     public array $rows=[];
     public int $calls=0;
+    public array $progress=[];
     public bool $broken=false;
     public function __construct(){}
     public function fetchAllAssociative(string $query,array $params=[],array $types=[]):array {
         ++$this->calls;
+        if (str_contains($query,'dv_search_summary')) {ensure($params===[98]);return $this->progress;}
         ensure($params===[98,98,98]);
         if ($this->broken) throw new Exception('fout in bron');
         return $this->rows;
@@ -50,6 +52,17 @@ ensure(str_contains(show(),'Geen contactmomenten'));
 $db->rows=[['topic'=>'Bieding','needs_check'=>1,'happened'=>'2026-12-24 23:30:00'],['topic'=>'<tag>','needs_check'=>0,'happened'=>'2026-12-24 12:00:00']];
 $body=show();
 ensure(str_contains($body,'25-12-2026 00:30') && str_contains($body,'destijds') && !str_contains($body,'<tag>'));
+$db->progress=[['stage'=>'waiting','happened'=>'2026-12-24 23:30:00','relaxed'=>1,'same_area'=>1,'linked_project'=>0,'similar'=>1,'priority_promise'=>1]];
+ensure(str_contains(show(),'zonder haast in dezelfde omgeving')&&str_contains(show(),'bij welke woning'));
+$db->progress[0]['linked_project']=1;
+ensure(str_contains(show(),'bij welke woning'));
+$db->progress[0]['stage']='active_review';
+ensure(str_contains(show(),'meest recente woonwensen'));
+$db->progress[0]['stage']='registered';
+$db->progress[0]['checked_at']='2026-12-25 01:00:00';
+ensure(str_contains(show(),'Actieve inschrijving')&&!str_contains(show(),'nog niet bevestigd'));
+$db->progress[0]['stage']='restriction';
+ensure(!str_contains(show(),'vergelijkbaar aanbod')&&str_contains(show(),'contactbeperkingen'));
 $db->broken=true;
 ensure(str_contains(show(),'tijdelijk niet beschikbaar'));
 echo "Geslaagd. Rechten, tijdzone, controlepunt, tekst en uitval.\n";

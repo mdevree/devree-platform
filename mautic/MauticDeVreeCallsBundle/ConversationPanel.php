@@ -29,6 +29,47 @@ SQL;
         return [CoreEvents::VIEW_INJECT_CUSTOM_CONTENT => ['inject', 0]];
     }
 
+    /** Display fixed labels only. The view drops stale and revoked evidence at read time. */
+    private function searchProgress(int $id): string
+    {
+        try {
+            $rows=$this->db->fetchAllAssociative(<<<'SQL'
+SET STATEMENT max_statement_time=0.9 FOR
+SELECT happened,stage,received_via,latest,checked_at,relaxed,same_area,priority_promise,similar,linked_project
+FROM DeVreeMakelaardij_platform.dv_search_summary WHERE contact_id=? ORDER BY happened DESC LIMIT 2
+SQL, [$id]);
+            if (!$rows || (isset($rows[1]) && $rows[0]['happened']===$rows[1]['happened'])) return '';
+            $r=$rows[0];
+            $date=static fn(string $at):string=>(new \DateTimeImmutable($at,new \DateTimeZone('UTC')))
+                ->setTimezone(new \DateTimeZone('Europe/Amsterdam'))->format('d-m-Y');
+            $caption=match ($r['stage']) {
+                'waiting'=>'Afgesproken dat de klant woonwensen stuurt. Ontvangst nog niet bevestigd. Kantoor verzorgt daarna de inschrijving.',
+                'verify_reply'=>'Nieuw bericht op '.$date($r['latest']).'. Controleer eerst of de woonwensen binnen zijn.',
+                'received'=>'Woonwensen ontvangen via '.($r['received_via']==='mail'?'e-mail':'WhatsApp').' op '.$date($r['latest']).'. Kantoor controleert de inschrijving.',
+                'verify_registration'=>'Controleer de bestaande zoekopdracht en klantkoppeling in Realworks.',
+                'active_review'=>'Al actief in Realworks. Controleer of de meest recente woonwensen in de bestaande zoekopdracht staan.',
+                'registered'=>'Actieve inschrijving in Realworks bevestigd bij de synchronisatie van '.$date($r['checked_at']).'.',
+                'restriction'=>'Controleer de contactbeperkingen en de laatste instructie van de klant.',
+                'recheck'=>'Later gesprek gevonden. Controleer de afspraak vóór verdere opvolging.',
+                default=>'',
+            };
+            if ($caption==='') return '';
+            $lines=[$caption];
+            if (!in_array($r['stage'],['recheck','restriction','verify_reply'],true)) {
+                if ($r['relaxed'] || $r['same_area']) {
+                    $lines[]='De klant zocht toen'.($r['relaxed']?' zonder haast':'').($r['same_area']?' in dezelfde omgeving':'').'.';
+                }
+                if ($r['priority_promise']) {
+                    $lines[]='Als eerste informeren als de verkoop niet doorgaat. Controleer eerst bij welke woning dit is toegezegd.';
+                }
+                if ($r['similar']) $lines[]='Contact toegezegd bij vergelijkbaar aanbod.';
+            }
+            return '<h4>Zoekafspraak · '.$date($r['happened']).'</h4><p>'.implode('</p><p>',$lines).'</p>';
+        } catch (\Throwable) {
+            return '<p>Zoekafspraak tijdelijk niet beschikbaar.</p>';
+        }
+    }
+
     public function inject(CustomContentEvent $event): void
     {
         $tab=$event->checkContext(self::VIEW,'tabs');
@@ -61,7 +102,7 @@ SQL;
             $body='<p>Contactoverzicht tijdelijk niet beschikbaar.</p>';
         }
         $event->addContent('<div class="tab-pane fade" id="dv-contacten" role="tabpanel">'.
-            '<h4>Laatste dertig dagen</h4>'.$body.
+            $this->searchProgress($id).'<h4>Laatste dertig dagen</h4>'.$body.
             '<p class="text-muted">Maximaal vijf beoordeelde telefoongesprekken, de laatste ontvangen WhatsApp en de laatste e-mailregistratie. Controleer actuele afspraken in het dossier.</p></div>');
     }
 }

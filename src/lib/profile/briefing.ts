@@ -43,6 +43,7 @@ export type Evidence = {
   lastMessage: Date | null;
   lastCall: Date | null;
   mail?: Date | null;
+  progress?: string[];
   reviewed?: { topic: string; check: boolean } | null;
 };
 const labels = new Map([
@@ -77,6 +78,8 @@ export function renderBriefing(e: Evidence) {
         time.format(next.agbegin) +
         ".",
     );
+  if (!e.restricted && e.progress?.length)
+    return [...lines, ...e.progress].slice(0, 3);
   const topic = e.reviewed?.topic;
   const reviewed =
     e.lastCall &&

@@ -1,4 +1,5 @@
 "use client";
+import SearchProgress from "@/components/pbx/SearchProgress";
 import {editorValue,newField} from "@/lib/profile/editor";
 
 import TeamDraftButton from "@/components/whatsapp/TeamDraftButton";
@@ -920,6 +921,8 @@ export default function ContactenPage() {
                     </div>
                   )}
                 </div>
+
+                <SearchProgress key={panelContact.id} contactId={panelContact.id} />
 
                 {/* AI Data Profiel */}
                 <div className="rounded-lg border border-gray-200">

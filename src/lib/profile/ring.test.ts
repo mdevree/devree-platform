@@ -12,6 +12,7 @@ function stub(path: string, exports: unknown) {
 let who = "desk";
 let matches = 1;
 let existing = false;
+let progress = "off";
 let permitted = true;
 let projectId: string | null = null;
 stub("../pbx/spraakView", {
@@ -61,12 +62,30 @@ stub("../prisma", {
             }
           : null,
     },
-    realworksSearcher: { findMany: async () => [] },
     agendaAfspraak: {
       findFirst: async () => ({ agbegin: new Date(), agtype: "Taxatie" }),
     },
     waMessage: { findFirst: empty },
     $queryRaw: async (sql: string[]) => {
+      if (sql[0].includes("dv_search_registration")) return [];
+      if (sql[0].includes("dv_search_flow")) {
+        if (progress === "timeout") return new Promise(() => {});
+        if (progress === "off") return [];
+        return [
+          {
+            call_ref: "old",
+            project_id: null,
+            happened: new Date(Date.now() - 100000),
+            latest: new Date(),
+            stage: progress,
+            received_via: "mail",
+            relaxed: 1,
+            same_area: 1,
+            similar: 1,
+            priority_promise: 1,
+          },
+        ];
+      }
       if (sql[0].includes("dv_profile_mail")) return [];
       if (sql[0].includes("dv_reviewed_calls"))
         return [
@@ -145,7 +164,22 @@ test(
     const expanded = await (await details()).json();
     assert.equal(expanded.detail.next, "Kantoor belt.");
     assert.doesNotMatch(JSON.stringify(expanded), /Oude tekst|Voorwaardelijk/);
+    progress = "timeout";
+    assert.match((await (await get()).json()).lines.join(" "), /Bieding/);
+    progress = "received";
+    const next = await (await get()).json();
+    assert.match(next.lines[0], /Taxatie/);
+    assert.match(next.lines[1], /Woonwensen ontvangen/);
+    assert.match(next.lines[2], /Controleer de woning/);
+    assert.doesNotMatch(
+      JSON.stringify(next),
+      /call_ref|Kantoor belt|Oude tekst/,
+    );
     projectId = "ander";
+    assert.doesNotMatch(
+      (await (await get()).json()).lines.join(" "),
+      /Woonwensen/,
+    );
     assert.equal((await details()).status, 404);
     assert.equal((await (await get()).json()).hasContext, false);
     projectId = null;
