@@ -7,6 +7,7 @@ import {
   type Rating,
 } from "@/lib/profile/review";
 type Review = {
+  linked: boolean;
   version: string;
   revision: string | null;
   rating: Rating | null;
@@ -96,6 +97,11 @@ export default function NoteReview({
           ))}
         </select>
       </label>
+      <p className="mt-1">
+        {record.linked
+          ? "Bij ‘Klopt’ kan dit gesprek tot 30 dagen na de beldatum op de klantkaart en bij terugbellen verschijnen."
+          : "Alleen beoordeling van de tekst. Geen klant gekoppeld."}
+      </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -112,7 +118,7 @@ export default function NoteReview({
               ? "Bezig…"
               : choice && choice === record.rating
                 ? "Opgeslagen"
-                : "Alleen voor de proef. Het klantprofiel blijft gelijk."}
+                : ""}
         </span>
       </div>
     </div>

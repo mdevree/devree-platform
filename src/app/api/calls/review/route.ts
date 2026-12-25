@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { digest } from "@/lib/pbx/spraak";
 import { automaticNote, speechAccess, speechLinks } from "@/lib/pbx/spraakView";
-import { splitConcept, isRating, type Rating } from "@/lib/profile/review";
+import { conceptView, isRating, type Rating } from "@/lib/profile/review";
 import {
   numberKey,
   resolveCaller,
@@ -23,6 +23,8 @@ type Feedback = {
   followup: boolean;
   uncertain: boolean;
   reviewer: string;
+  format: string;
+  linked: boolean;
 };
 async function source(req: Request) {
   const user = (await auth())?.user?.id;
@@ -48,8 +50,7 @@ async function source(req: Request) {
       destinationNumber: true,
     },
   });
-  if (!call || !call.mauticContactId || call.direction !== pbx.direction)
-    return;
+  if (!call || call.direction !== pbx.direction) return;
   const key = numberKey(
     call.direction === "inbound" ? call.callerNumber : call.destinationNumber,
   );
@@ -57,12 +58,17 @@ async function source(req: Request) {
   const rows = await prisma.$queryRaw<
     Identity[]
   >`SELECT contact_id, restricted, IF((phone_key=${key} AND phone_valid=1) OR (mobile_key=${key} AND mobile_valid=1),1,0) AS valid FROM dv_profile_identity WHERE phone_key=${key} OR mobile_key=${key} LIMIT 2`;
-  if (resolveCaller(rows, call.mauticContactId) !== call.mauticContactId)
+  if (
+    call.mauticContactId === null
+      ? rows.length !== 0
+      : resolveCaller(rows, call.mauticContactId) !== call.mauticContactId
+  )
     return;
   const note = await automaticNote(pbx, owner);
   if (!note) return;
-  const parts = splitConcept(note.note);
-  if (!parts) return;
+  const view = conceptView(note.note);
+  if (!view) return;
+  const { parts } = view;
   const version = digest(
     JSON.stringify([
       pbx.id,
@@ -79,6 +85,12 @@ async function source(req: Request) {
     followup: !!parts.next,
     uncertain: !!parts.check,
     reviewer: digest(user),
+    format: view.topic
+      ? "profiel-20261225"
+      : view.history
+        ? "direct-met-historie"
+        : "direct",
+    linked: !!call.mauticContactId,
     note: digest(note.note),
   };
 }
@@ -89,6 +101,7 @@ export async function GET(req: Request) {
   const item = row?.value as Feedback | undefined;
   return reply({
     version: s.version,
+    linked: s.linked,
     note: s.note,
     rating: item?.version === s.version ? item.rating : null,
     revision: row?.updatedAt.toISOString() ?? null,
@@ -111,6 +124,8 @@ export async function POST(req: Request) {
     followup,
     uncertain,
     reviewer,
+    linked: s.linked,
+    format: s.format,
     rating: data.rating,
     at: new Date().toISOString(),
   };

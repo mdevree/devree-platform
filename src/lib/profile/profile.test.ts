@@ -118,3 +118,24 @@ test("Editor retains strings, nulls and full nested structures", () => {
   for (const data of ["text", "{}", "[]", "null"])
     assert.throws(() => editorValue(base, JSON.parse(base), { ...raw, data }));
 });
+test("Gecontroleerd onderwerp met datum, later e-mailcontact en geen vrije tekst", () => {
+  const e = {
+    upcoming: null,
+    previous: null,
+    searching: false,
+    restricted: false,
+    lastMessage: null,
+    lastCall: new Date(now),
+    mail: new Date(now + 10000),
+    reviewed: { topic: "Bieding", check: true },
+  };
+  assert.match(renderBriefing(e)[0], /Bieding.*controlepunt/);
+  assert.match(renderBriefing(e)[1], /E-mail geregistreerd/);
+  for (const topic of ["Meerdere dossiers", "Vrije tekst", "Overig"]) {
+    assert.ok(
+      !renderBriefing({ ...e, reviewed: { topic, check: true } })
+        .join(" ")
+        .includes(topic),
+    );
+  }
+});

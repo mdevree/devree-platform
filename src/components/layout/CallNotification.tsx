@@ -130,6 +130,7 @@ function Notification({
     lines: string[];
     contactId?: number;
     shared: boolean;
+    hasContext: boolean;
     phone: string;
   } | null>(null);
   const phone = activeCall.callerNumber;
@@ -276,6 +277,19 @@ function Notification({
               ))}
             </div>
           )}
+          {!ended &&
+            isInbound &&
+            !activeCall.preview &&
+            !conflict &&
+            activeCall.contactFound &&
+            card?.contactId &&
+            card.hasContext && (
+              <LastConversation
+                key={callId + ":" + card.contactId}
+                callId={callId}
+                contact={card.contactId}
+              />
+            )}
           {/* Contact info */}
           {conflict ? null : activeCall.preview ? (
             <p className="mt-2 text-xs text-gray-500">
@@ -360,6 +374,88 @@ function Notification({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+type Detail = { next: string; check: string; wish: string; when: string };
+function LastConversation({
+  callId,
+  contact,
+}: {
+  callId: string;
+  contact: number;
+}) {
+  const [state, setState] = useState<null | "busy" | "missing" | Detail>(null);
+  async function show() {
+    if (state) {
+      setState(null);
+      return;
+    }
+    setState("busy");
+    try {
+      const r = await fetch(
+        "/api/calls/briefing?detail=1&callId=" + encodeURIComponent(callId),
+        { cache: "no-store" },
+      );
+      const data = r.ok ? await r.json() : null;
+      if (data?.contactId !== contact || !data.detail) throw Error();
+      setState(data.detail);
+    } catch {
+      setState("missing");
+    }
+  }
+  return (
+    <div className="mt-2 text-sm text-slate-800">
+      <button
+        className="py-1 font-medium text-primary underline"
+        type="button"
+        onClick={show}
+        disabled={state === "busy"}
+        aria-expanded={!!state && state !== "busy"}
+      >
+        {state === "busy"
+          ? "Ophalen…"
+          : state
+            ? "Details sluiten"
+            : "Vorig gesprek bekijken"}
+      </button>
+      {state === "missing" && (
+        <p role="status">
+          Niet meer beschikbaar. Controleer de notitie in Telefonie.
+        </p>
+      )}
+      {state && typeof state === "object" && (
+        <div className="mt-1 space-y-2 border-l-2 border-primary pl-3">
+          <p className="text-xs text-slate-600">
+            Besproken op{" "}
+            {new Date(state.when).toLocaleDateString("nl-NL", {
+              day: "numeric",
+              month: "long",
+              timeZone: "Europe/Amsterdam",
+            })}
+            . Controleer of dit nog actueel is.
+          </p>
+          {state.wish && (
+            <p>
+              <strong>Woonwens</strong> — {state.wish}
+            </p>
+          )}
+          {state.next && (
+            <p>
+              <strong>Vervolg toen</strong> — {state.next}
+            </p>
+          )}
+          {state.check && (
+            <p>
+              <strong>Te controleren</strong> — {state.check}
+            </p>
+          )}
+          {!state.next && !state.check && !state.wish && (
+            <p>Geen apart vervolg genoemd.</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

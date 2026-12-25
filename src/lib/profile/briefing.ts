@@ -1,3 +1,4 @@
+import { topics } from "./review";
 import { createHash } from "node:crypto";
 
 export function numberKey(value: string) {
@@ -41,6 +42,8 @@ export type Evidence = {
   restricted: boolean;
   lastMessage: Date | null;
   lastCall: Date | null;
+  mail?: Date | null;
+  reviewed?: { topic: string; check: boolean } | null;
 };
 const labels = new Map([
   ["Bezichtiging", "Bezichtiging"],
@@ -74,11 +77,31 @@ export function renderBriefing(e: Evidence) {
         time.format(next.agbegin) +
         ".",
     );
+  const topic = e.reviewed?.topic;
+  const reviewed =
+    e.lastCall &&
+    topic &&
+    topics.includes(topic) &&
+    !["Overig", "Meerdere dossiers"].includes(topic);
+  if (reviewed && e.lastCall)
+    lines.push(
+      day.format(e.lastCall) +
+        " · " +
+        topic +
+        (e.reviewed?.check ? " (toen nog een controlepunt)" : ""),
+    );
+  const events: [Date, string][] = [];
+  if (e.lastMessage) events.push([e.lastMessage, "WhatsApp ontvangen op "]);
+  if (e.mail) events.push([e.mail, "E-mail geregistreerd op "]);
+  if (e.lastCall && !reviewed)
+    events.push([e.lastCall, "Vorige beantwoorde oproep op "]);
+  events.sort((a, b) => +b[0] - +a[0]);
+  if (events.length && (!reviewed || +events[0][0] > +e.lastCall!)) {
+    const [at, label] = events.shift()!;
+    lines.push(label + day.format(at) + ".");
+  }
   if (e.searching) lines.push("Actief als woningzoekende in Realworks.");
-  if (e.lastMessage && (!e.lastCall || e.lastMessage > e.lastCall))
-    lines.push("WhatsApp ontvangen op " + day.format(e.lastMessage) + ".");
-  else if (e.lastCall)
-    lines.push("Vorige beantwoorde oproep op " + day.format(e.lastCall) + ".");
+  for (const [at, label] of events) lines.push(label + day.format(at) + ".");
   if (prev?.agbegin)
     lines.push(
       "In de agenda op " +

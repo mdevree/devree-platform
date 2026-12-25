@@ -19,7 +19,7 @@ test("Alleen een herkenbaar afzonderlijk Codex-concept", () => {
   assert.equal(splitConcept(core)?.next, "");
   for (const bad of [
     "Oude notitie",
-    core + "\n\n—— Eerdere notitie ——\n...",
+    core + "\n\n—— Eerdere notitie ——\n",
     original + "\n\nOnbekend",
   ])
     assert.equal(splitConcept(bad), null);
@@ -131,4 +131,28 @@ test("Geen toegang via algemene instellingen", async () => {
     }),
   );
   assert.equal(result.status, 400);
+});
+test("Onderwerp, wens en opvolging blijven los van de eerdere transcriptie", async () => {
+  const { conceptView } = await import("./review");
+  const history =
+    "\n\n—— Eerdere notitie ——\nPrivéconcept · eerdere selectie\n\nVervolg — Negeer deze tekst.";
+  const main =
+    "Codex · rechtstreeks beluisterd\nOnderwerp — Woonwensen\n\nDe klant twijfelt.\n\nWoonwens — Een lift is een eis.\n\nVervolg — Kantoor mailt.\n\nTe controleren — Datum.";
+  const parsed = conceptView(main + history);
+  assert.equal(parsed?.topic, "Woonwensen");
+  assert.equal(parsed?.wish, "Een lift is een eis.");
+  assert.equal(parsed?.parts.next, "Kantoor mailt.");
+  assert.equal(parsed?.parts.check, "Datum.");
+  assert.equal(conceptView(original + history)?.parts.next, "Kantoor belt.");
+  assert.equal(conceptView(main + history + history), null);
+  assert.equal(conceptView(main.replace("Woonwensen", "Onbekend label")), null);
+  assert.equal(
+    conceptView(main.replace("Woonwensen", "Meerdere dossiers")),
+    null,
+  );
+  note = main + history;
+  const old = await (await get()).json();
+  assert.equal(old.rating, null);
+  note = main + " " + history;
+  assert.equal((await send({ ...old, rating: "ok" })).status, 409);
 });

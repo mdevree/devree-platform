@@ -1,3 +1,5 @@
+import { speechAccess } from "@/lib/pbx/spraakView";
+import { conceptView } from "@/lib/profile/review";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { deskAllowed, webPhoneAllowed } from "@/lib/pbx/phone";
@@ -16,9 +18,11 @@ const reply = (
   status = 200,
   contactId?: number,
   shared = false,
+  hasContext = false,
+  detail?: { next: string; check: string; wish: string; when: string },
 ) =>
   Response.json(
-    { lines, contactId, shared },
+    { lines, contactId, shared, hasContext, detail },
     { status, headers: { "Cache-Control": "private, no-store" } },
   );
 export async function GET(req: Request) {
@@ -96,7 +100,8 @@ export async function GET(req: Request) {
       gte: new Date(+now - 30 * day),
       lt: new Date(ring.timestamp),
     };
-    const [upcoming, previous, call, wa, search] = await Promise.all([
+    const detail = new URL(req.url).searchParams.get("detail") === "1";
+    const [upcoming, previous, call, wa, search, mail] = await Promise.all([
       prisma.agendaAfspraak.findFirst({
         where: {
           ...meeting,
@@ -118,11 +123,30 @@ export async function GET(req: Request) {
           reason: { in: ["completed", "answered"] },
           callId: { not: callId },
         },
-        select: { timestamp: true },
+        select: {
+          id: true,
+          timestamp: true,
+          projectId: true,
+          direction: true,
+          callerNumber: true,
+          destinationNumber: true,
+        },
         orderBy: { timestamp: "desc" },
       }),
       prisma.waMessage.findFirst({
-        where: { conversation: base, direction: "INBOUND", createdAt: recent },
+        where: {
+          conversation: {
+            ...base,
+            waPhone:
+              "31" +
+              ring.callerNumber.replace(/[^0-9]/g, "").slice(-9) +
+              "@s.whatsapp.net",
+          },
+          direction: "INBOUND",
+          evolutionMsgId: { not: null },
+          NOT: { evolutionMsgId: "" },
+          createdAt: recent,
+        },
         select: { createdAt: true },
         orderBy: { createdAt: "desc" },
       }),
@@ -136,7 +160,38 @@ export async function GET(req: Request) {
         select: { id: true, searcherId: true },
         take: 2,
       }),
+      prisma.$queryRaw<
+        { happened: Date }[]
+      >`SELECT happened FROM dv_profile_mail WHERE contact_id=${contact} LIMIT 1`.catch(
+        () => [],
+      ),
     ]);
+    const sameNumber =
+      call &&
+      numberKey(
+        call.direction === "inbound"
+          ? call.callerNumber
+          : call.destinationNumber,
+      ) === key;
+    type Summary = {
+      topic: string;
+      needs_check: number | bigint;
+      note?: string;
+      destinationUser?: string;
+    };
+    const summaries =
+      call && sameNumber
+        ? await (
+            detail
+              ? prisma.$queryRaw<
+                  Summary[]
+                >`SELECT r.topic,r.needs_check,n.note,c.destinationUser FROM dv_reviewed_calls r JOIN pbx_events p ON p.id=CONCAT('spraak/201/v1/',r.call_ref) JOIN calls c ON c.id=p.callId JOIN call_notes n ON n.id=CONCAT(c.id,'-note') WHERE r.contact_id=${contact} AND r.call_ref=${call.id} LIMIT 2`
+              : prisma.$queryRaw<
+                  Summary[]
+                >`SELECT topic,needs_check FROM dv_reviewed_calls WHERE contact_id=${contact} AND call_ref=${call.id} LIMIT 2`
+          ).catch(() => [])
+        : [];
+    const summary = summaries.length === 1 ? summaries[0] : null;
     let searching = false;
     if (search.length === 1) {
       const [check, sweep] = await Promise.all([
@@ -159,6 +214,7 @@ export async function GET(req: Request) {
           search[0].searcherId,
         );
     }
+    const access = detail ? await speechAccess(id, true) : null;
     const stored = await prisma.call.findUnique({
       where: { callId },
       select: {
@@ -166,6 +222,7 @@ export async function GET(req: Request) {
         status: true,
         callerNumber: true,
         mauticContactId: true,
+        projectId: true,
       },
     });
     if (
@@ -177,8 +234,29 @@ export async function GET(req: Request) {
           (stored.mauticContactId !== contact && stored.status !== "unknown")))
     )
       return reply();
+    const consistentProject =
+      !!call &&
+      (!stored ? !call.projectId : stored.projectId === call.projectId);
+    const parsed =
+      consistentProject &&
+      detail &&
+      summary?.note &&
+      access?.shared &&
+      access.shared === summary.destinationUser &&
+      stored?.mauticContactId === contact
+        ? conceptView(summary.note)
+        : null;
+    if (detail && (!parsed || !call)) return reply([], 404);
     return reply(
       renderBriefing({
+        mail:
+          mail[0]?.happened instanceof Date && mail[0].happened < recent.lt
+            ? mail[0].happened
+            : null,
+        reviewed:
+          consistentProject && summary
+            ? { topic: summary.topic, check: Number(summary.needs_check) === 1 }
+            : null,
         upcoming,
         previous,
         searching,
@@ -188,6 +266,16 @@ export async function GET(req: Request) {
       }),
       200,
       contact,
+      false,
+      !!summary && consistentProject,
+      parsed && call
+        ? {
+            when: call.timestamp.toISOString(),
+            next: parsed.parts.next,
+            check: parsed.parts.check,
+            wish: parsed.wish,
+          }
+        : undefined,
     );
   } catch {
     return reply([], 503);
