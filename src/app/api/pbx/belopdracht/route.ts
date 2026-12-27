@@ -16,7 +16,7 @@ export async function POST(req:Request){
     const {id,employee,device,at}=job;
     if(body.action==="result"){
       if(body.id===id && job.state==="claimed" && ["started","busy","offline","refused"].includes(body.state)
-        && ["201","202","602","604","605",""].includes(body.via)){
+        && (["201","202","602","604","605",""].includes(body.via) || (body.via==="204" && employee==="602" && device==="auto"))){
         await prisma.appSetting.updateMany({where,data:{value:{id,employee,device,at,state:body.state,via:body.via}}});
         return empty();
       }

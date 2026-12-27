@@ -45,8 +45,9 @@ export function Toestel(){
   if(!current||current==="off")return null;
   return <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-l-2 border-primary pl-3 text-sm text-gray-700">
     {current==="auto"?<div>
-      <p className="font-medium text-gray-900">Terugbellen via Zoiper (201)</p>
-      <p>Is Zoiper niet aangemeld? Dan probeert de centrale je Voys-app (602). Neem daar op en toets 1.</p>
+      <p className="font-medium text-gray-900">Terugbellen via Groundwire (204)</p>
+      <p>Als Groundwire offline is, gebruikt de centrale Zoiper (201). Zijn beide offline, dan belt ze je Voys-app (602). Alleen daar toets je na opnemen een 1.</p>
+      <p>Bel *78 in Groundwire voor Niet storen en *79 om weer bereikbaar te zijn. Niet storen blokkeert ook de terugbelknop.</p>
     </div>:<>
       <label>Terugbellen via{" "}
         <select className="rounded border border-gray-300 bg-white px-2 py-1" value={current} disabled={busy} onChange={e=>void save(e.target.value)}>
@@ -84,14 +85,15 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
         const {state,via}=await res.json();
         if(state==="started"){
           const time=new Date().toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"});
-          if(via==="201")setMessage(time+" · Belpoging via Zoiper (201). Neem op om de klant te bellen.");
+          if(via==="204")setMessage(time+" · Belpoging via Groundwire (204). Neem op om de klant te bellen.");
+          else if(via==="201")setMessage(time+" · Belpoging via Zoiper (201). Neem op om de klant te bellen.");
           else if(via==="202")setMessage(time+" · Belpoging via de Cisco. Neem op om de klant te bellen.");
           else if(["602","604","605"].includes(via))setMessage(time+" · Belpoging via Voys ("+via+"). Neem op en toets 1 om de klant te bellen.");
           else setMessage("Belpoging gestart. Controleer je toestel.");
           return;
         }
         if(state==="offline"){
-          const hint=current==="auto"?"Open Zoiper of controleer of je Voys-app op Niet storen staat.":current==="mobiel"?"Controleer je beschikbaarheid in de Voys-app.":"Controleer de Cisco of kies je Voys-app.";
+          const hint=current==="auto"?"Controleer je bereikbaarheid en de centrale stand Niet storen. Met *79 zet je die stand uit.":current==="mobiel"?"Controleer je beschikbaarheid in de Voys-app.":"Controleer de Cisco of kies je Voys-app.";
           setMessage("Je toestel was niet bereikbaar. "+hint+" De klant is niet gebeld.");return;
         }
         if(state==="busy"){setMessage("De centrale is bezet of je hebt net al gebeld. Probeer het straks opnieuw.");return;}

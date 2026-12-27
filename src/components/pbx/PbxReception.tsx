@@ -90,7 +90,7 @@ export default function PbxReception() {
       </div>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer">Openingstijden, feestdagen en opvolging</summary>
-        <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Belt iemand binnen 30 minuten na een oproep van Zoiper (201) terug naar 0181? Dan gaat Zoiper eerst maximaal 15 seconden over. Bij een afspraak, Buiten de deur of een onbereikbaar toestel geldt direct het gewone belplan.</p>
+        <p className="my-2 text-gray-600">Ma–vr 09.00–17.30 · za 10.00–13.00 · zo gesloten. Voor 010 en 0181 via de PBX geldt dezelfde planning. Belt iemand binnen 30 minuten terug naar 0181 nadat Melvin zelf vanuit Groundwire of Zoiper heeft gebeld? Dan gaat eerst Groundwire over, of Zoiper als Groundwire offline is. Na maximaal 15 seconden gaat het gewone belplan verder. Bij Niet storen, een afspraak of Buiten de deur geldt direct het gewone belplan.</p>
         <p className="my-2 text-gray-600">Bij een open wachtrij hoort de beller muziek. Na 30 seconden en daarna iedere minuut biedt Marleen aan om terug te bellen. Met toets 1 kan de beller dat op elk moment aanvragen. Wie niets kiest, houdt zijn plek in de wachtrij.</p>
         <p className="my-2 text-gray-600">In het keuzemenu kan de beller met toets 2 een bezichtigingsvraag inspreken. Die staat bij Terugbellen. Een WhatsApp-bevestiging volgt alleen na een aparte keuze van de beller.</p>
         <p className="my-2 text-gray-600">Zodra de balie vrij is, gaat de Cisco over voor de volgende beller. Neem op met de knipperende Balie-toets. Voys kan alleen uitwijken zolang de centrale nog niet heeft opgenomen.</p>
