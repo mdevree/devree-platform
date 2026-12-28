@@ -2298,3 +2298,53 @@ model BuurtVerhaal {
   beoordeeld DateTime @db.DateTime(3)
   @@map("buurt_verhaal")
 }
+
+model MoveSource {
+  fingerprint String   @id
+  caseId      String
+  sourceKey   String
+  address     String
+  city        String
+  moments     Json
+  received    DateTime
+  due         DateTime
+  emailHash   String
+  createdAt   DateTime @default(now())
+
+  @@index([caseId, createdAt])
+  @@index([sourceKey])
+  @@map("move_sources")
+}
+
+model MoveCase {
+  notBefore   DateTime?
+  id          String    @id
+  contactId   Int?      @unique
+  state       String
+  version     Int       @default(1)
+  due         DateTime
+  reason      String    @db.Text
+  subject     String?
+  body        String?   @db.Text
+  feedback    String?   @db.Text
+  contextHash String?
+  until       DateTime?
+  notice      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([state, due])
+  @@map("move_cases")
+}
+
+model MoveChange {
+  caseId    String
+  version   Int
+  actor     String
+  action    String
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  @@id([caseId, version])
+  @@map("move_changes")
+}

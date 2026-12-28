@@ -1,0 +1,21 @@
+[Unit]
+Description=Lees Move-kopieën en gecontroleerde antwoorden uit de kantoorinbox
+After=network.target
+[Service]
+Type=oneshot
+User=DeVreeMakelaardij
+Group=DeVreeMakelaardij
+SupplementaryGroups=adm
+EnvironmentFile=/etc/devree-move/inbox
+ExecStart=/usr/bin/python3 -IB /opt/devree-move/inbox.py --run
+UMask=0077
+TimeoutStartSec=180
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+Nice=10

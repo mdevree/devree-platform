@@ -1,0 +1,36 @@
+[Unit]
+Description=Maak één intern Move-concept met de bestaande Codex-keten
+After=network-online.target
+[Service]
+Type=oneshot
+User=umbrel
+Group=umbrel
+LoadCredential=editor:/etc/devree-move/editor
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/devree-move/editor.py
+WorkingDirectory=/tmp
+Environment=HOME=/tmp CODEX_HOME=/tmp
+UMask=0077
+TimeoutStartSec=220
+LimitCORE=0
+MemoryMax=610M
+MemorySwapMax=0
+Nice=17
+CPUQuota=50%
+TasksMax=100
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+SocketBindDeny=tcp
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/umbrel/.codex/auth.json:/tmp/auth.json
+InaccessiblePaths=-/run/devree-spraak -/run/devree-spraak-queue -/etc/devree-spraak -/srv -/run/docker.sock -/run/containerd -/var/lib/devree-201-proef -/etc/devree-concept
+TemporaryFileSystem=/tmp:rw,size=64M,mode=1777,nosuid,nodev
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
