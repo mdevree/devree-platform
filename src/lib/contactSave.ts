@@ -1,3 +1,4 @@
+import { phoneCandidates } from "./phoneContactSave";
 import { mauticFetch } from "./mautic";
 import {
   contactWrite,
@@ -17,7 +18,7 @@ import { isCompleteEmail } from "./realworksSync";
 export function mappedContact(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const fields: Record<string, string> = {};
-  for (const k of [...allowed, "_mauticContactId"]) {
+  for (const k of [...allowed, "_mauticContactId", "_homePhone"]) {
     const v = (input as Record<string, unknown>)[k];
     if (v == null || v === "") continue;
     if (typeof v !== "string" && typeof v !== "number") return null;
@@ -71,12 +72,24 @@ export async function saveMappedContact(
     }
     const plan = await lookup();
     if (plan.status === "error") return plan;
+    if (plan.homeField) {
+      const owners = await phoneCandidates({
+        firstname: "", lastname: "", phone: plan.fields[plan.homeField],
+      }).catch(() => null);
+      if (!owners || owners.some(card => card.id !== plan.mauticContactId)) {
+        plan.homeSkipped = owners ? "shared" : "lookup_failed";
+        delete plan.fields[plan.homeField];
+        delete plan.homeField;
+      }
+    }
     if (preview)
       return {
         status: "preview",
         method: plan.method,
         mauticContactId: plan.mauticContactId,
         matchStrategy: plan.matchStrategy,
+        homeField: plan.homeField,
+        homeSkipped: plan.homeSkipped,
       } as const;
     const taskWhere = {
       realworksRelationId: fields.systemid,
@@ -133,6 +146,6 @@ export async function saveMappedContact(
         await tx.realworksTask.create({ data: { ...taskWhere, fieldValue } });
     }
     await confirmedCreation(tx, keys);
-    return { ...verified, needsWriteBack: false };
+    return { ...verified, needsWriteBack: false, homeField: plan.homeField, homeSkipped: plan.homeSkipped };
   });
 }

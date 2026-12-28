@@ -3,8 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { applyReceipt, receiveReceipt } from "@/lib/pbx/receipts";
 import { reconcilePbxOutgoing } from "@/lib/pbx/outbox";
 import { prisma } from "@/lib/prisma";
-import { searchContactByPhone, createContact, addContactPoints } from "@/lib/mautic";
-import { normalizePhoneNumber } from "@/lib/phone";
+import { addContactPoints } from "@/lib/mautic";
+import { phoneCandidates } from "@/lib/phoneContactSave";
+import { officeChatIdentity } from "@/lib/whatsappIdentity";
 import { normalizeWhatsAppMessageId } from "@/lib/whatsapp-message-id";
 import { processWahaReplyEvent } from "@/lib/whatsappReplies";
 import { getWahaOfficeChatId, getWahaReplyEvent, isWhatsAppReplyEnabled } from "@/lib/whatsappReplyEvents";
@@ -104,7 +105,7 @@ function getWahaMessage(body: unknown): NormalizedWhatsAppMessage | null {
 
   return {
     waPhone: toStorageJid(chatId),
-    waName:
+    waName: payload.fromMe !== false ? undefined :
       data && getStringValue(data, "pushName")
         ? getStringValue(data, "pushName") ?? undefined
         : data && getStringValue(data, "notifyName")
@@ -140,7 +141,7 @@ function normalizeWebhookMessage(
 
   return {
     waPhone: msg.key?.remoteJid ?? "",
-    waName: msg.pushName ?? undefined,
+    waName: msg.key?.fromMe === false ? msg.pushName : undefined,
     body: getMessageText(msg),
     providerMsgId: msg.key?.id ?? undefined,
     fromMe: msg.key?.fromMe === true,
@@ -200,7 +201,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  const waName = msg.waName;
   const bodyText = msg.body;
   const providerMsgId = msg.providerMsgId;
 
@@ -209,37 +209,24 @@ export async function POST(req: NextRequest) {
     orderBy: { createdAt: "desc" },
   });
 
-  if (!conversation || conversation.status === "CLOSED") {
-    // Zoek of maak Mautic contact — strip @s.whatsapp.net en normaliseer
-    const rawNumber = waPhone.replace("@s.whatsapp.net", "");
-    const { plus31 } = normalizePhoneNumber(rawNumber.startsWith("31") ? `+${rawNumber}` : rawNumber);
-    let mauticContactId: number | null = null;
-
-    try {
-      const existing = await searchContactByPhone(plus31);
-      if (existing) {
-        mauticContactId = existing.id;
-      } else {
-        const nameParts = (waName ?? "").split(" ");
-        const created = await createContact({
-          firstname: nameParts[0] ?? "",
-          lastname: nameParts.slice(1).join(" ") ?? "",
-          phone: plus31,
-        });
-        mauticContactId = created?.id ?? null;
-      }
-    } catch (err) {
-      console.error("Mautic contact fout:", err);
-    }
-
+  const open = conversation?.status === "OPEN" ? conversation : null;
+  const identity = await officeChatIdentity(msg, open, phone =>
+    phoneCandidates({ firstname: "", lastname: "", phone }),
+  );
+  if (!open) {
     conversation = await prisma.waConversation.create({
-      data: { waPhone, waName, mauticContactId, status: "OPEN" },
+      data: { waPhone, ...identity, status: "OPEN" },
     });
-  } else if (waName && !conversation.waName) {
-    await prisma.waConversation.update({
-      where: { id: conversation.id },
-      data: { waName },
-    });
+  } else {
+    conversation = open;
+    if (identity.waName !== open.waName || identity.mauticContactId !== open.mauticContactId) {
+      // A manual link made while looking up the number takes precedence.
+      await prisma.waConversation.updateMany({
+        where: { id: open.id, status: "OPEN", mauticContactId: open.mauticContactId, waName: open.waName },
+        data: identity,
+      });
+      conversation = await prisma.waConversation.findUniqueOrThrow({ where: { id: open.id } });
+    }
   }
 
   const existing = providerMsgId

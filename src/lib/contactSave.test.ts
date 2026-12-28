@@ -132,6 +132,12 @@ test("twee Realworks-vensters, verlies van antwoord, telefonie en gedeeld nummer
   assert.equal(tasks.length, 1);
   assert.equal(tasks[0].fieldValue, "1");
   assert.equal(cards[0].fields.all.otd_aanhef, "Mw.");
+  const otherHome = mappedContact({ systemid: "999", lastname: "Ander", _homePhone: "0612345678" });
+  assert.ok(otherHome);
+  assert.deepEqual(await saveMappedContact(otherHome, true), {
+    status: "preview", method: "POST", mauticContactId: null, matchStrategy: "new",
+    homeSkipped: "shared", homeField: undefined,
+  });
   const phone = {
     firstname: "Anna",
     lastname: "Proef",

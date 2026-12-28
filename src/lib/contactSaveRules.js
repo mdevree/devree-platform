@@ -13,6 +13,14 @@ const fail = (code, reason, statusCode = 409) => ({
 });
 const fields = (contact) => contact?.fields?.all || {};
 
+// Tel. thuis can contain a Dutch mobile number. It may fill an empty
+// compatible field, never replace an explicit number or identify a person.
+function phoneKey(value) {
+  return text(value).replace(/[\s().-]/g, "").replace(/^00/, "+")
+    .replace(/^\+310/, "+31")
+    .replace(/^0([1-9]\d{8})$/, "+31$1").replace(/^31([1-9]\d{8})$/, "+31$1");
+}
+
 function identityConflict(mapped, contact) {
   const existing = fields(contact);
   return ["realworks_code", "systemid"].some(
@@ -204,7 +212,24 @@ function resolveContact(mapped, responses, allowedFields) {
     writeFields[key] =
       key === "email" ? text(mapped[key]).toLowerCase() : mapped[key];
   }
+  let homeField, homeSkipped;
+  const home = phoneKey(mapped._homePhone);
+  if (text(mapped._homePhone) && !/^\+31[1-9]\d{8}$/.test(home) && !/^\+(?!31)[1-9]\d{7,14}$/.test(home)) {
+    homeSkipped = "invalid";
+  } else if (home) {
+    const stored = fields(target);
+    const numbers = ["mobile", "phone"].map(k => phoneKey(writeFields[k] || stored[k]));
+    if (!numbers.includes(home)) {
+      const field = home.startsWith("+316") && !numbers[0] ? "mobile" : "phone";
+      if (!writeFields[field] && !text(stored[field])) {
+        homeField = field;
+        writeFields[field] = home;
+      } else homeSkipped = "occupied";
+    }
+  }
   return {
+    homeField,
+    homeSkipped,
     status: "ready",
     statusCode: 200,
     matchStrategy: strategy,
@@ -264,6 +289,10 @@ function verifyContact(response, written) {
     );
   }
   const actual = fields(response.body.contact);
+  for (const key of ["mobile", "phone"]) {
+    if (text(written.fields[key]) && phoneKey(actual[key]) !== phoneKey(written.fields[key]))
+      return fail("phone_verification_failed", "Telefoonnummer niet bevestigd na opslag.", 502);
+  }
   for (const key of [
     "realworks_code",
     "systemid",

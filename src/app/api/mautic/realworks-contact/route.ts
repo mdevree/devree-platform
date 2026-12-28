@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
           systemid: fields?.systemid,
           matchStrategy: result.status === "ok" ? result.matchStrategy : null,
           payload: {
+            homePhone: result.status === "ok" ? result.homeSkipped ?? result.homeField ?? null : null,
             durationMs: Date.now() - started,
             contactId: result.status === "ok" ? result.mauticContactId : null,
           },

@@ -68,6 +68,7 @@ return [{
     email:                 pick(body.email),
     mobile:                pick(body.mobile),
     phone:                 pick(body.tel1, body.phone),
+    _homePhone:            pick(body.tel2),
     address1:              [body.hstreet, body.hhouseno, body.hhousenoext].filter(Boolean).join(' ').trim(),
     address2:              [body.hzipcode, body.hcity].filter(Boolean).join(' ').trim(),
     zipcode:               pick(body.hzipcode),

@@ -8,6 +8,8 @@ type Failure = {
 };
 type Plan = {
   status: "ready";
+  homeSkipped?: "invalid" | "occupied" | "shared" | "lookup_failed";
+  homeField?: "mobile" | "phone";
   matchStrategy: string;
   fields: Fields;
   mauticContactId: number | null;
