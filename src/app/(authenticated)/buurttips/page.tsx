@@ -3,6 +3,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   bijzonder,
+  klassen,
+  volgorde,
   fases,
   past,
   type Fase,
@@ -55,12 +57,51 @@ function Redactie({ tip, bewaar }: { tip: Tip; bewaar: (t: Tip) => void }) {
       <p className="mt-2 text-sm">
         {tip.details || "Alleen een plaatsaanduiding. Verken de locatie."}
       </p>
-      {!tip.notitie && tip.details.includes("bever genoemd") && (
-        <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm">
-          Video-idee · Welke sporen van een bever kun je hier vinden? Controleer
-          de melding en film de wandeling. Houd een eventuele verblijfplaats
-          buiten beeld.
-        </p>
+      {tip.verhaal && (
+        <div className="mt-3 space-y-2 rounded-lg bg-emerald-50 p-3 text-sm text-slate-800">
+          <div className="text-xs font-semibold text-primary">
+            {tip.verhaal.klasse}
+            {tip.verhaal.soort && " · " + tip.verhaal.soort}
+          </div>
+          {tip.verhaal.vraag && (
+            <h3 className="text-base font-bold">{tip.verhaal.vraag}</h3>
+          )}
+          <p>{tip.verhaal.aanleiding}</p>
+          {tip.verhaal.controle && (
+            <div>
+              <h4 className="font-semibold">Voor de opname</h4>
+              <p>{tip.verhaal.controle}</p>
+            </div>
+          )}
+          {tip.verhaal.eerdereBron?.startsWith("https://") && (
+            <a
+              className="block text-amber-800 underline"
+              href={tip.verhaal.eerdereBron}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Tip gewijzigd · controleer de bron van de vorige beoordeling ↗
+            </a>
+          )}
+          {tip.verhaal.bron.startsWith("https://") && (
+            <a
+              className="block font-medium text-primary underline"
+              href={tip.verhaal.bron}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Bekijk de aanvullende bron ↗
+            </a>
+          )}
+          <p className="text-xs text-slate-600">
+            {tip.verhaal.toelichting ? "Titel en toelichting" : "Alleen titel"}{" "}
+            ·{" "}
+            {tip.verhaal.methode.startsWith("Regels")
+              ? "Automatische voorselectie"
+              : "Redactieronde"}{" "}
+            · {datum(tip.verhaal.beoordeeld)}
+          </p>
+        </div>
       )}
       <p className="my-3 text-xs text-gray-500">
         Move · Laatst gezien op {datum(tip.gezien)}. Controleer de plek en de
@@ -120,6 +161,7 @@ export default function Buurttips() {
     [fase, setFase] = useState(""),
     [selectie, kies] = useState("");
   const [limiet, meer] = useState(40);
+  const [klasse, kiesKlasse] = useState("");
   const [verhaal, markeer] = useState(false);
   const vers = useRef(0);
   const init = useRef(false);
@@ -134,6 +176,9 @@ export default function Buurttips() {
         init.current = true;
         const opties = new URLSearchParams(location.search);
         const p = opties.get("plaats");
+        const selectie = opties.get("selectie");
+        if (selectie && klassen.some((k) => k === selectie))
+          kiesKlasse(selectie);
         const gekozenFase = opties.get("fase");
         if (fases.some((f) => f === gekozenFase)) setFase(gekozenFase!);
         if (opties.get("opvallend") === "1") markeer(true);
@@ -155,16 +200,32 @@ export default function Buurttips() {
       clearInterval(interval);
     };
   }, [laden]);
-  const tips = useMemo(
+  const gevonden = useMemo(
     () =>
-      data?.tips.filter(
-        (t) =>
-          (!verhaal || bijzonder(t)) && past(t, zoek, stad, wijk, thema, fase),
-      ) ?? [],
+      data?.tips
+        .filter(
+          (t) =>
+            (!verhaal || bijzonder(t)) &&
+            past(t, zoek, stad, wijk, thema, fase),
+        )
+        .sort(volgorde) ?? [],
     [data, zoek, stad, wijk, thema, fase, verhaal],
   );
+  const tips = useMemo(
+    () =>
+      klasse ? gevonden.filter((t) => t.verhaal?.klasse === klasse) : gevonden,
+    [gevonden, klasse],
+  );
   const actief = tips.find((t) => t.id === selectie);
-  const filter = JSON.stringify([zoek, stad, wijk, thema, fase, verhaal]);
+  const filter = JSON.stringify([
+    zoek,
+    stad,
+    wijk,
+    thema,
+    fase,
+    verhaal,
+    klasse,
+  ]);
   function reset() {
     kies("");
     meer(40);
@@ -269,6 +330,55 @@ export default function Buurttips() {
               </table>
             </div>
           </details>
+          <section
+            aria-label="Selectie voor buurtvideo’s"
+            className="rounded-xl border border-emerald-200 bg-white p-4"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-bold">Verhalen voor buurtvideo’s</h2>
+              <span className="text-xs text-slate-600">
+                {data.tips.filter((t) => t.verhaal).length} van{" "}
+                {data.tips.length} beoordeeld ·{" "}
+                {data.tips.filter((t) => t.verhaal?.toelichting).length} met
+                toelichting
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {["", ...klassen].map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={klasse === k}
+                  onClick={() => {
+                    reset();
+                    kiesKlasse(k);
+                    const url = new URL(location.href);
+                    if (k) url.searchParams.set("selectie", k);
+                    else url.searchParams.delete("selectie");
+                    window.history.replaceState(null, "", url);
+                  }}
+                  className={
+                    "rounded-full border px-3 py-1.5 text-sm font-medium " +
+                    (klasse === k
+                      ? "border-primary bg-primary text-white"
+                      : "border-slate-200 hover:bg-slate-50")
+                  }
+                >
+                  {k === "Verhaal" ? "Verhalen" : k || "Alles"} ·{" "}
+                  {k
+                    ? gevonden.filter((t) => t.verhaal?.klasse === k).length
+                    : gevonden.length}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-sm text-slate-600">
+              {klasse === "Verkennen"
+                ? "Een aanwijzing die nog een gesprek, proef of bezoek nodig heeft."
+                : klasse === "Achtergrond"
+                  ? "Losse plekken en voorzieningen die je kunt gebruiken als extra beeld."
+                  : "Open een tip voor de kijkersvraag en de controle vóór opname. De selectie is een voorstel. Je eigen status en notities blijven apart."}
+            </p>
+          </section>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
             <input
               aria-label="Zoeken"
@@ -328,6 +438,7 @@ export default function Buurttips() {
               onClick={() => {
                 reset();
                 markeer(false);
+                kiesKlasse("");
                 setZoek("");
                 setStad("");
                 setWijk("");
@@ -414,11 +525,18 @@ export default function Buurttips() {
                       <span>{t.thema}</span>
                     </span>
                     <strong className="my-1 block break-words">
-                      {t.titel}
+                      {t.verhaal?.vraag || t.titel}
                     </strong>
                     <span className="block text-sm text-slate-600">
-                      {t.details || t.buurt}
+                      {t.verhaal?.vraag
+                        ? t.titel + " · " + t.verhaal.soort
+                        : t.details || t.buurt}
                     </span>
+                    {t.verhaal?.vraag && (
+                      <span className="mt-2 mr-2 inline-block rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
+                        {t.verhaal.klasse}
+                      </span>
+                    )}
                     {t.fase !== "Nieuw" && (
                       <span className="mt-2 inline-block rounded bg-emerald-100 px-2 py-1 text-xs text-primary">
                         {t.fase}

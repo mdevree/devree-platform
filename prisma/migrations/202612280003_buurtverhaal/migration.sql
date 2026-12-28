@@ -1,0 +1,14 @@
+CREATE TABLE IF NOT EXISTS buurt_verhaal (
+  id VARCHAR(64) CHARACTER SET ascii PRIMARY KEY,
+  revisie CHAR(16) CHARACTER SET ascii NOT NULL,
+  toelichting BOOLEAN NOT NULL,
+  methode VARCHAR(32) NOT NULL,
+  klasse VARCHAR(24) NOT NULL,
+  soort VARCHAR(64) NOT NULL,
+  vraag VARCHAR(200) NOT NULL,
+  aanleiding VARCHAR(500) NOT NULL,
+  controle VARCHAR(500) NOT NULL,
+  bron VARCHAR(350) NOT NULL,
+  eerdereBron VARCHAR(350) NOT NULL DEFAULT '',
+  beoordeeld DATETIME(3) NOT NULL
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

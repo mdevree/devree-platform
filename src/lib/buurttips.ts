@@ -6,7 +6,31 @@ export const fases = [
   "Terzijde",
 ] as const;
 export type Fase = (typeof fases)[number];
+export const klassen = ["Verhaal", "Verkennen", "Achtergrond"] as const;
+export type Verhaal = {
+  klasse: string;
+  toelichting: boolean;
+  methode: string;
+  beoordeeld: string;
+  soort: string;
+  vraag: string;
+  aanleiding: string;
+  controle: string;
+  bron: string;
+  eerdereBron?: string;
+};
+export function volgorde(a: Tip, b: Tip) {
+  const rang = (t: Tip) => {
+    const index = klassen.findIndex((k) => k === t.verhaal?.klasse);
+    return index < 0 ? klassen.length : index;
+  };
+  return (
+    rang(a) - rang(b) ||
+    (b.verhaal?.beoordeeld ?? "").localeCompare(a.verhaal?.beoordeeld ?? "")
+  );
+}
 export type Tip = {
+  verhaal?: Verhaal | null;
   id: string;
   titel: string;
   plaats: string;
@@ -60,9 +84,19 @@ export function past(
   )
     return false;
   const tekst = normaliseer(
-    [t.titel, t.plaats, t.wijk, t.buurt, t.thema, t.details, t.notitie].join(
-      " ",
-    ),
+    [
+      t.titel,
+      t.plaats,
+      t.wijk,
+      t.buurt,
+      t.thema,
+      t.details,
+      t.notitie,
+      t.verhaal?.soort,
+      t.verhaal?.vraag,
+      t.verhaal?.aanleiding,
+      t.verhaal?.controle,
+    ].join(" "),
   );
   return normaliseer(zoek)
     .split(/\s+/)

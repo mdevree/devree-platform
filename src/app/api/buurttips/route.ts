@@ -22,19 +22,28 @@ export async function GET(req: NextRequest) {
     );
   }
   if (!(await auth())?.user?.id) return fout(401);
-  const [tips, keuzes, scan] = await Promise.all([
+  const [tips, keuzes, scan, verhalen] = await Promise.all([
     prisma.buurtTip.findMany({
       orderBy: [{ plaats: "asc" }, { titel: "asc" }, { id: "asc" }],
     }),
     prisma.buurtRedactie.findMany(),
     prisma.buurtScan.findUnique({ where: { naam: "move" } }),
+    prisma.buurtVerhaal.findMany({ omit: { revisie: true } }),
   ]);
+  const beoordelingen = new Map(
+    verhalen.map(({ id, ...verhaal }) => [id, verhaal]),
+  );
   const redactie = new Map(keuzes.map((k) => [k.id, k]));
   return Response.json(
     {
       tips: tips.map((t) => {
         const k = redactie.get(t.id);
-        return { ...t, fase: k?.fase ?? "Nieuw", notitie: k?.notitie ?? "" };
+        return {
+          ...t,
+          verhaal: beoordelingen.get(t.id) ?? null,
+          fase: k?.fase ?? "Nieuw",
+          notitie: k?.notitie ?? "",
+        };
       }),
       stand: scan ? JSON.parse(scan.stand) : null,
       bijgewerkt: scan?.bijgewerkt ?? null,

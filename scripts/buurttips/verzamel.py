@@ -13,6 +13,7 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from gebied import vind
+from verhalen import analyse, opslaan
 
 BASIS='https://move.nl/'
 STEDEN=('spijkenisse oostvoorne hellevoetsluis hoogvliet pernis rozenburg brielle '
@@ -142,12 +143,13 @@ def sql(s):
 def schrijf(queries):
     subprocess.run(['mariadb','--no-defaults','--protocol=socket','--database=DeVreeMakelaardij_platform','--default-character-set=utf8mb4'],
         input=('START TRANSACTION;\n'+';\n'.join(queries)+';\nCOMMIT;').encode(),check=True,stderr=subprocess.DEVNULL)
-def bewaar(status,tips):
+def bewaar(status,tips,verhalen=()):
     q=[]
     if tips:
         q.append('INSERT INTO buurt_tip(id,plaats,wijk,buurt,titel,thema,details,lat,lon,gezien,eerste) VALUES '+
           ','.join('('+','.join(map(sql,t))+',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))' for t in tips)+
           ' ON DUPLICATE KEY UPDATE '+','.join(k+'=VALUES('+k+')' for k in 'plaats wijk buurt titel thema details lat lon gezien'.split()))
+    if verhalen: q.append(opslaan(verhalen,sql))
     q.append("INSERT INTO buurt_scan VALUES ('move',"+sql(json.dumps(status))+",UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE stand=VALUES(stand),bijgewerkt=VALUES(bijgewerkt)")
     schrijf(q)
 def main():
@@ -171,6 +173,7 @@ def main():
             if not url: continue
             s=stats[plaats]
             nieuw=[]
+            verhalen=[]
             try:
                 onleesbaar=[]
                 items=pins(client.lees(url),onleesbaar)
@@ -182,6 +185,7 @@ def main():
                         continue
                     if t is None: buiten.add(nummer)
                     elif t[0] not in gezien:
+                        verhalen.append(analyse(t[0],p,t[1:4]))
                         nieuw.append(t)
                         gezien.add(t[0])
                 status['onleesbaar']+=len(onleesbaar)
@@ -197,7 +201,7 @@ def main():
                     bewaar(status,[])
                     raise SystemExit(2)
             status.update(uniek=len(gezien),buiten=len(buiten))
-            bewaar(status,nieuw)
+            bewaar(status,nieuw,verhalen)
     status['status']='Deels gelezen' if status['onleesbaar'] or any(s['fout'] for s in stats.values()) else 'Voltooid'
     bewaar(status,[])
     print(status['status'],len(gezien),flush=True)

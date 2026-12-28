@@ -53,3 +53,33 @@ test("straatnaam Beverveen is geen beverwaarneming", async () => {
     false,
   );
 });
+
+test("verhalen vóór losse tips, ook vindbaar op de nieuwe kijkersvraag", async () => {
+  const { volgorde } = await import("./buurttips");
+  const met = (klasse: string) => ({
+    ...tip,
+    verhaal: {
+      klasse,
+      toelichting: true,
+      methode: "Regels 1",
+      beoordeeld: "2026-12-28",
+      vraag: "Wie versiert de straat?",
+      soort: "Traditie",
+      aanleiding: "Kerst",
+      controle: "Navragen",
+      bron: "",
+    },
+  });
+  const selectie = [
+    tip,
+    met("Achtergrond"),
+    met("Verkennen"),
+    met("Verhaal"),
+  ].sort(volgorde);
+  assert.deepEqual(
+    selectie.map((t) => t.verhaal?.klasse),
+    ["Verhaal", "Verkennen", "Achtergrond", undefined],
+  );
+  assert.ok(past(selectie[0], "kerst versiert", "", "", "", ""));
+  assert.equal(past(tip, "kerst", "", "", "", ""), false);
+});

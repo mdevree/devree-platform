@@ -2282,3 +2282,19 @@ model BuurtRedactie {
   bijgewerkt DateTime @updatedAt @db.DateTime(3)
   @@map("buurt_redactie")
 }
+
+model BuurtVerhaal {
+  id String @id @db.VarChar(64)
+  revisie String @db.Char(16)
+  toelichting Boolean
+  methode String @db.VarChar(32)
+  klasse String @db.VarChar(24)
+  soort String @db.VarChar(64)
+  vraag String @db.VarChar(200)
+  aanleiding String @db.VarChar(500)
+  controle String @db.VarChar(500)
+  bron String @db.VarChar(350)
+  eerdereBron String @default("") @db.VarChar(350)
+  beoordeeld DateTime @db.DateTime(3)
+  @@map("buurt_verhaal")
+}
