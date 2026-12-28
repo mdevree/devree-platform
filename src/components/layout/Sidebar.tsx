@@ -45,6 +45,7 @@ const navigation = [
   { name: "Pipeline", href: "/pipeline", icon: ChartBarIcon },
   { name: "Agenda", href: "/agenda", icon: CalendarDaysIcon },
   { name: "Taken", href: "/taken", icon: ClipboardDocumentListIcon },
+  { name: "Buurttips", href: "/buurttips", icon: SparklesIcon },
   { name: "Buurtdata", href: "/buurtdata", icon: MapPinIcon },
   { name: "Contacten en leads", href: "/leads", icon: UserGroupIcon },
   { name: "Samenwerkingen", href: "/samenwerkingen", icon: BuildingOfficeIcon },

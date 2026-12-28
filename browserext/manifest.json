@@ -1,12 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Realworks → n8n Sync",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "description": "Synchroniseert contacten, taxaties, woningen, verkoopprojecten en kadasterdata van Realworks naar het De Vree platform.",
   "permissions": [
     "alarms",
     "storage",
-    "webRequest"
+    "webRequest",
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "https://crm.realworks.nl/*",
@@ -16,6 +18,10 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "buurttips.html",
+    "default_title": "Buurttips en Realworks-instellingen"
   },
   "options_ui": {
     "page": "options.html",

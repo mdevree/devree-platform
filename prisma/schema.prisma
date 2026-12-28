@@ -2250,3 +2250,35 @@ model CallCard {
   @@index([expires], map: "dv_cards_expiry")
   @@map("dv_call_cards")
 }
+
+model BuurtTip {
+  id String @id @db.VarChar(64)
+  plaats String @db.VarChar(80)
+  wijk String @db.VarChar(120)
+  buurt String @db.VarChar(160)
+  titel String @db.VarChar(150)
+  thema String @db.VarChar(64)
+  details String @db.VarChar(600)
+  lat Float
+  lon Float
+  gezien DateTime @db.DateTime(3)
+  eerste DateTime @db.DateTime(3)
+  @@index([gezien], map: "buurt_tip_gezien")
+  @@index([plaats], map: "buurt_tip_plaats")
+  @@map("buurt_tip")
+}
+
+model BuurtScan {
+  naam String @id @db.VarChar(32)
+  stand String @db.Text
+  bijgewerkt DateTime @db.DateTime(3)
+  @@map("buurt_scan")
+}
+
+model BuurtRedactie {
+  id String @id @db.VarChar(64)
+  fase String @db.VarChar(30)
+  notitie String @db.VarChar(800)
+  bijgewerkt DateTime @updatedAt @db.DateTime(3)
+  @@map("buurt_redactie")
+}

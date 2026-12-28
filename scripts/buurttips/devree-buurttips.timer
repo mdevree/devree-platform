@@ -1,0 +1,8 @@
+[Unit]
+Description=De Vree wekelijkse controle buurttips
+[Timer]
+OnCalendar=Sun *-*-* 04:10:00 Europe/Amsterdam
+RandomizedDelaySec=15min
+Persistent=true
+[Install]
+WantedBy=timers.target

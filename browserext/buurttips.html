@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Buurttips · De Vree</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        width: 334px;
+        margin: 0;
+        padding: 18px;
+        background: #f5f8f6;
+        color: #123629;
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 5px;
+      }
+      p {
+        margin: 0 0 12px;
+        color: #425950;
+      }
+      a,
+      button,
+      select {
+        display: block;
+        width: 100%;
+        padding: 10px;
+        font: inherit;
+        border: 1px solid #c5d6cf;
+        border-radius: 8px;
+        background: white;
+        color: #114c37;
+        text-align: center;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      a {
+        background: #03543d;
+        color: white;
+        margin: 10px 0;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+        color: #546a5e;
+        margin-top: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Buurttips</h1>
+    <p id="info" role="status">Interne buurtkaart laden…</p>
+    <label for="plaats">Plaats</label>
+    <select id="plaats">
+      <option value="">Hele werkgebied</option>
+    </select>
+    <a
+      id="kaart"
+      href="https://kantoor.devreemakelaardij.nl/buurttips"
+      target="_blank"
+      rel="noreferrer"
+      >Open de buurtkaart</a
+    >
+    <button id="beheer">Realworks-instellingen</button>
+    <small
+      >De server verzamelt openbare tips automatisch. Deze knop deelt geen
+      dossiergegevens. Alleen voor de redactie.</small
+    >
+    <script src="buurttips.js"></script>
+  </body>
+</html>
