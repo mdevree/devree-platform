@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { pbxServiceAuthorized } from "@/lib/pbx/auth";
-import { saveRecording, readRecording } from "@/lib/pbx/recordings";
+import { maxRecordingBytes, saveRecording, readRecording } from "@/lib/pbx/recordings";
 export async function POST(req: Request, { params }: { params: Promise<{ id:string }> }) {
   if (!pbxServiceAuthorized(req)) return new Response(null,{status:401});
   const length = Number(req.headers.get("content-length"));
-  if (!length || length > 2100000) return new Response(null,{status:413});
+  if (!length || length > maxRecordingBytes) return new Response(null,{status:413});
   try { return NextResponse.json(await saveRecording((await params).id, Buffer.from(await req.arrayBuffer()), req.headers.get("x-content-sha256") || "")); }
   catch { return NextResponse.json({error:"Opname niet opgeslagen"},{status:400}); }
 }

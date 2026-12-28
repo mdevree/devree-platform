@@ -1,3 +1,5 @@
+import { speechAccess } from "@/lib/pbx/spraakView";
+import { voiceFields } from "@/lib/pbx/voiceMessage";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -13,10 +15,11 @@ export async function GET(req:Request) {
   if(new URL(req.url).searchParams.get("details")!=="1") {
     return NextResponse.json({count:await prisma.task.count({where})},{headers});
   }
+  const {shared}=await speechAccess(id,true);
   const tasks=await prisma.task.findMany({
     where,orderBy:[{dueDate:"asc"},{createdAt:"asc"}],
     select:{id:true,dueDate:true,status:true,updatedAt:true,
-      pbxRequests:{orderBy:{receivedAt:"desc"},select:{id:true,updatedAt:true,kind:true,contactName:true,phone:true,receivedAt:true,notes:true}}},
+      pbxRequests:{orderBy:{receivedAt:"desc"},select:{id:true,updatedAt:true,kind:true,contactName:true,phone:true,receivedAt:true,notes:true,voiceMessage:shared?{select:voiceFields}:false}}},
   });
   return NextResponse.json({tasks},{headers});
 }

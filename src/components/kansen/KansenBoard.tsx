@@ -1,5 +1,6 @@
 "use client";
 
+import { opportunityLabels } from "@/lib/pbx/voiceMessage";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowPathIcon,
@@ -78,6 +79,8 @@ export default function KansenBoard() {
   const [focus, setFocus] = useState("");
   const [status, setStatus] = useState("open");
   const [data, setData] = useState<ApiResponse>({ opportunities: [], counts: {} });
+  const [calls,setCalls]=useState<{id:string;opportunity:string;assigned:string;receivedAt:string;due:string|null}[]>([]);
+  const [callError,setCallError]=useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +89,12 @@ export default function KansenBoard() {
     setLoading(true);
     setError(null);
     try {
+      void fetch("/api/pbx/inspreek",{cache:"no-store"}).then(async response=>{
+          if(response.status===403) return {items:[]};
+          if(!response.ok) throw Error();
+          return response.json();
+        }).then(result=>{setCalls(result.items);setCallError(false);})
+          .catch(()=>{setCalls([]);setCallError(true);});
       const res = await fetch(`/api/kansen/actions?status=${nextStatus}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Kon kansen niet laden");
@@ -212,13 +221,17 @@ export default function KansenBoard() {
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Nieuw</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Nieuw uit overige bronnen</p>
           <p className="mt-1 text-2xl font-semibold text-gray-900">{totals.open}</p>
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-400">Opgepakt</p>
           <p className="mt-1 text-2xl font-semibold text-gray-900">{totals.picked}</p>
         </div>
+        <button type="button" className="rounded-lg border border-gray-200 bg-white p-4 text-left hover:bg-emerald-50" onClick={()=>setStatus("open")}>
+          <span className="block text-xs font-medium uppercase tracking-wide text-gray-500">Telefonisch op te volgen</span>
+          <span className="mt-1 block text-2xl font-semibold text-gray-900">{callError?"–":calls.length}</span>
+        </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -238,6 +251,18 @@ export default function KansenBoard() {
         ))}
       </div>
 
+      {status==="open" && callError && <p role="status">Telefonische kansen konden niet worden geladen.</p>}
+      {status==="open" && calls.length>0 && <section className="rounded-xl border border-emerald-200 bg-white p-4">
+        <h2 className="font-semibold text-emerald-950">Telefonische kansen ({calls.length})</h2>
+        <p className="mt-1 text-sm text-gray-600">Herkend door Codex in openstaande terugbelverzoeken.</p>
+        <ul className="mt-2 divide-y divide-gray-100">{calls.map(call=><li key={call.id}>
+          <a className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm hover:bg-gray-50" href={"/telefonie?verzoek="+encodeURIComponent(call.id)}>
+            <span><strong>{opportunityLabels[call.opportunity]}</strong> · {new Date(call.receivedAt).toLocaleString("nl-NL",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})} · {call.assigned}</span>
+            <span className="font-medium text-primary underline">Bekijk terugbelverzoek</span>
+          </a>
+        </li>)}</ul>
+      </section>}
+
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
@@ -251,7 +276,7 @@ export default function KansenBoard() {
       ) : data.opportunities.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 bg-white p-8 text-center">
           <CheckCircleIcon className="mx-auto h-8 w-8 text-gray-300" />
-          <p className="mt-2 text-sm font-medium text-gray-700">Geen kansen in deze selectie</p>
+          <p className="mt-2 text-sm font-medium text-gray-700">Geen overige kansen in deze selectie</p>
           <p className="mt-1 text-sm text-gray-400">
             Nieuwe Realworks matches verschijnen hier zodra mutaties en zoekersdata samenkomen.
           </p>

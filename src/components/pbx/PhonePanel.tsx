@@ -4,6 +4,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "@heroicons/react/24/outline";
 
 type Props = {
+  initiallyOpen?: boolean;
   title: string;
   icon: ReactNode;
   children: ReactNode;
@@ -19,9 +20,9 @@ type Props = {
 
 // Only hide the panel. The phone, its stream and the desk socket stay mounted.
 export default function PhonePanel({
-  title, icon, children, count, countLabel, connected, warning, onExpand, liveControls, callers, order,
+  initiallyOpen=false, title, icon, children, count, countLabel, connected, warning, onExpand, liveControls, callers, order,
 }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyOpen);
   const id = useId();
   const panel = useRef<HTMLElement>(null);
 

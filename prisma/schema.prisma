@@ -1350,7 +1350,21 @@ enum WaDeliveryStatus {
   READ
 }
 
+model PbxVoiceMessage {
+  requestId     String @id
+  request       PbxRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  recordingHash String @db.Char(64)
+  topic         String @db.VarChar(24)
+  opportunity   String @db.VarChar(24)
+  evidence      String @db.Text
+  transcript    String @db.Text
+  createdAt     DateTime @default(now())
+
+  @@map("pbx_voice_messages")
+}
+
 model PbxRequest {
+  voiceMessage      PbxVoiceMessage?
   id               String   @id @default(cuid())
   callId           String   @unique @db.VarChar(100)
   kind             String   @db.VarChar(20)

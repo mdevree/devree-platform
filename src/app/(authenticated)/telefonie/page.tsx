@@ -758,7 +758,7 @@ export default function TelefoniePage() {
       <div className="@container mb-5">
         <div className="grid grid-cols-2 items-center gap-2 @2xl:flex @2xl:flex-wrap">
           <h1 className="col-span-full mr-auto text-2xl font-bold text-gray-900">Telefonie</h1>
-          <PbxReception />
+          <PbxReception key={searchParams.get("verzoek")||"overzicht"} focus={searchParams.get("verzoek")} open={searchParams.get("opvang")==="1"} />
           <DeskQueue />
           <WebPhone />
           <button

@@ -1,10 +1,12 @@
 "use client";
+import VoiceMessageCard from "./VoiceMessageCard";
+import type {VoiceMessage} from "@/lib/pbx/voiceMessage";
 import {Belknop, Toestel} from "@/components/pbx/Belknop";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {PhoneArrowUpRightIcon,XMarkIcon} from "@heroicons/react/24/outline";
 import {callbackUpdate} from "./CallbackDialog";
 
-type RequestRow={id:string;updatedAt:string;kind:string;contactName:string|null;phone:string|null;receivedAt:string;notes:string|null};
+type RequestRow={voiceMessage?:VoiceMessage|null;id:string;updatedAt:string;kind:string;contactName:string|null;phone:string|null;receivedAt:string;notes:string|null};
 type Item={id:string;dueDate:string|null;updatedAt:string;pbxRequests:RequestRow[]};
 const endpoint="/api/pbx/requests/personal";
 const time=(iso:string)=>new Date(iso).toLocaleString("nl-NL",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
@@ -82,6 +84,7 @@ export default function PersonalCallbacks(){
             {r.phone?<>{r.phone}<Belknop source="request" id={r.id} phone={r.phone}/></>:"Nummer ontbreekt"}
           </div>
           <p className="text-xs text-gray-600">{time(r.receivedAt)} · {r.kind==="manual"?"Via een collega":"Via het keuzemenu"}</p>
+          <VoiceMessageCard message={r.voiceMessage}/>
           {r.notes&&<p className="mt-1 whitespace-pre-wrap break-words">{r.notes}</p>}
         </div>)}
         <button type="button" disabled={busy} onClick={()=>complete(item)} className="rounded-lg bg-primary px-3 py-2 font-medium text-white disabled:opacity-50">
