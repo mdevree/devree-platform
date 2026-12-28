@@ -1,3 +1,4 @@
+import { readCard, type Personal } from "@/lib/profile/card";
 import { loadProgress } from "@/lib/profile/loadProgress";
 import { speechAccess } from "@/lib/pbx/spraakView";
 import { conceptView } from "@/lib/profile/review";
@@ -20,9 +21,10 @@ const reply = (
   shared = false,
   hasContext = false,
   detail?: { next: string; check: string; wish: string; when: string },
+  personal?: Personal,
 ) =>
   Response.json(
-    { lines, contactId, shared, hasContext, detail },
+    { lines, contactId, shared, hasContext, detail, personal },
     { status, headers: { "Cache-Control": "private, no-store" } },
   );
 export async function GET(req: Request) {
@@ -118,7 +120,7 @@ export async function GET(req: Request) {
       prisma.call.findFirst({
         where: {
           ...base,
-          timestamp: recent,
+          timestamp: { ...recent, gte: new Date(+now - 44 * day) },
           status: "ended",
           reason: { in: ["completed", "answered"] },
           callId: { not: callId },
@@ -188,6 +190,21 @@ export async function GET(req: Request) {
             }),
           ]).finally(() => clearTimeout(budget))
         : null;
+    const mayRead = !!call && sameNumber && Number(rows[0].restricted) === 0;
+    const accessTask =
+      detail || mayRead ? speechAccess(id, true).catch(() => null) : null;
+    const personalTask = (async () => {
+      if (detail || !mayRead || !call) return;
+      const owner = (await accessTask)?.shared;
+      if (!owner) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        readCard(prisma, contact, call.id, owner).catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 430);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    })();
     const summaries =
       call && sameNumber
         ? await (
@@ -203,7 +220,8 @@ export async function GET(req: Request) {
     const summary = summaries.length === 1 ? summaries[0] : null;
     const searching = Number(search[0]?.ok) === 1;
     const progress = summary ? await progressTask : null;
-    const access = detail ? await speechAccess(id, true) : null;
+    const access = detail ? await accessTask : null;
+    const personal = await personalTask;
     const stored = await prisma.call.findUnique({
       where: { callId },
       select: {
@@ -255,7 +273,7 @@ export async function GET(req: Request) {
         searching,
         restricted: Number(rows[0].restricted) === 1,
         lastMessage: wa?.createdAt ?? null,
-        lastCall: call?.timestamp ?? null,
+        lastCall: call && call.timestamp >= recent.gte ? call.timestamp : null,
       }),
       200,
       contact,
@@ -268,6 +286,9 @@ export async function GET(req: Request) {
             check: parsed.parts.check,
             wish: parsed.wish,
           }
+        : undefined,
+      consistentProject && stored?.mauticContactId === contact
+        ? personal
         : undefined,
     );
   } catch {

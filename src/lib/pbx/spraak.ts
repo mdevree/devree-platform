@@ -9,7 +9,7 @@ export function approvedNote(body:string, signature:string, key:string|undefined
     const pub=createPublicKey({key:Buffer.from(key,"base64"),format:"der",type:"spki"});
     if (pub.asymmetricKeyType!=="ed25519" || !verify(null,Buffer.from(body),pub,Buffer.from(signature,"base64"))) return null;
     const d:Record<string,unknown>=JSON.parse(body);
-    if(Object.keys(d).sort().join(",")!=="at,direction,end,ext,id,note,peer,sent,test,v" ||
+    if(Object.keys(d).filter(k=>k!=="kaart").sort().join(",")!=="at,direction,end,ext,id,note,peer,sent,test,v" ||
        d.v!==1 || d.ext!=="201" || typeof d.test!=="boolean" ||
        typeof d.sent!=="number" || !Number.isInteger(d.sent) || Math.abs(d.sent-time/1000)>120 ||
        typeof d.at!=="number" || !Number.isInteger(d.at) || typeof d.end!=="number" || !Number.isInteger(d.end) ||

@@ -2234,3 +2234,19 @@ model RealworksBidObservation {
   @@index([receivedAt])
   @@map("realworks_bid_observations")
 }
+
+model CallCard {
+  source_id  String    @id
+  contact_id Int
+  phone_key  String    @db.Char(64)
+  note_sha   String    @db.Char(64)
+  gist       String    @db.VarChar(180)
+  occasion   String?   @db.VarChar(85)
+  event_day  DateTime? @db.Date
+  tip_from   DateTime?
+  expires    DateTime
+
+  @@index([contact_id, expires], map: "dv_cards_contact")
+  @@index([expires], map: "dv_cards_expiry")
+  @@map("dv_call_cards")
+}

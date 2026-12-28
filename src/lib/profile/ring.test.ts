@@ -86,6 +86,18 @@ stub("../prisma", {
           },
         ];
       }
+      if (sql[0].includes("dv_live_cards"))
+        return [
+          {
+            owner_key: "owner",
+            happened: new Date(Date.now() - 100000),
+            gist: "Zoekt een andere woning.",
+            event_day: null,
+            occasion: null,
+            ask_now: 0,
+            expires: new Date(Date.now() + 300000),
+          },
+        ];
       if (sql[0].includes("dv_profile_mail")) return [];
       if (sql[0].includes("dv_reviewed_calls"))
         return [
@@ -146,6 +158,7 @@ test(
     await ready;
     const card = await (await get()).json();
     assert.equal(card.contactId, 42);
+    assert.equal(card.personal, undefined);
     assert.match(card.lines[0], /Taxatie/);
     const details = () =>
       GET(
@@ -157,6 +170,7 @@ test(
     existing = true;
     const brief = await (await get()).json();
     assert.match(brief.lines.join(" "), /Bieding/);
+    assert.equal(brief.personal.gist, "Zoekt een andere woning.");
     assert.doesNotMatch(
       JSON.stringify(brief),
       /Kantoor belt|Voorwaardelijk|Oude tekst/,
@@ -176,6 +190,7 @@ test(
       /call_ref|Kantoor belt|Oude tekst/,
     );
     projectId = "ander";
+    assert.equal((await (await get()).json()).personal, undefined);
     assert.doesNotMatch(
       (await (await get()).json()).lines.join(" "),
       /Woonwensen/,
@@ -184,6 +199,7 @@ test(
     assert.equal((await (await get()).json()).hasContext, false);
     projectId = null;
     permitted = false;
+    assert.equal((await (await get()).json()).personal, undefined);
     assert.equal((await details()).status, 404);
     existing = false;
     who = "other";

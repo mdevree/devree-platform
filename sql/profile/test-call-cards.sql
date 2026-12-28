@@ -1,0 +1,40 @@
+-- Run only in an empty disposable fixture database with call-cards.sql (test definer, no GRANT).
+CREATE TABLE calls(id varchar(191),callId varchar(191),timestamp datetime(3),status varchar(32),reason varchar(32),direction varchar(32),callerNumber varchar(32),destinationNumber varchar(32),contactName varchar(80),destinationUser varchar(191),mauticContactId int,projectId varchar(191));
+CREATE TABLE call_notes(id varchar(191),callId varchar(191),note text,createdBy varchar(191));
+CREATE TABLE users(id varchar(191),active int);
+CREATE TABLE app_settings(`key` varchar(191),value text);
+CREATE TABLE pbx_events(id varchar(191),callId varchar(191));
+CREATE TABLE dv_profile_identity(contact_id int,phone_key varchar(64),mobile_key varchar(64),phone_valid int,mobile_valid int,restricted int);
+-- INSERT SCHEMA
+SET @id=CONCAT('pbxspraak-',repeat('a',32)), @at=UTC_TIMESTAMP()-interval 2 day, @peer=SHA2('611111111',256), @note=CONCAT('Codex · rechtstreeks beluisterd',CHAR(10),'Fictief');
+INSERT INTO users VALUES('test',1);
+INSERT INTO calls VALUES(@id,@id,@at,'ended','pbx-201','outbound','201','0611111111','PBX 201 · eigen centrale',CONCAT('pbx-owner-',SHA2('test',256)),NULL,NULL),
+('one','one',@at,'ended','completed','outbound','0181611919','+31611111111','','',7,NULL);
+INSERT INTO call_notes VALUES(CONCAT(@id,'-note'),@id,@note,'Umbrel · 201');
+INSERT INTO pbx_events VALUES('spraak/201/v1/one',@id);
+INSERT INTO dv_profile_identity VALUES(7,NULL,@peer,0,1,0);
+INSERT INTO dv_call_cards VALUES(@id,7,@peer,SHA2(@note,256),'Zoekt een andere woning.','Buurtfeest',CURRENT_DATE(),UTC_TIMESTAMP()+interval 5 hour,UTC_TIMESTAMP()+interval 9 day);
+SELECT COUNT(*)=1 AND MAX(ask_now)=0 FROM dv_live_cards;
+UPDATE dv_call_cards SET tip_from=UTC_TIMESTAMP()-interval 1 hour;
+SELECT COUNT(*)=1 AND MAX(ask_now)=1 FROM dv_live_cards;
+UPDATE dv_profile_identity SET restricted=1;
+SELECT COUNT(*)=0 FROM dv_live_cards;
+UPDATE dv_profile_identity SET restricted=0;
+INSERT INTO dv_profile_identity VALUES(8,@peer,NULL,1,0,0);
+SELECT COUNT(*)=0 FROM dv_live_cards;
+DELETE FROM dv_profile_identity WHERE contact_id=8;
+UPDATE call_notes SET note='Gewijzigd';
+SELECT COUNT(*)=0 FROM dv_live_cards;
+UPDATE call_notes SET note=@note;
+INSERT INTO app_settings VALUES(CONCAT('profile_review:',SHA2(@id,256)),'{"rating":"wrong"}');
+SELECT COUNT(*)=0 FROM dv_live_cards;
+DELETE FROM app_settings WHERE value='{"rating":"wrong"}';
+UPDATE calls SET mauticContactId=8 WHERE id='one';
+SELECT COUNT(*)=0 FROM dv_live_cards;
+UPDATE calls SET mauticContactId=7 WHERE id='one';
+SELECT COUNT(*)=1 FROM dv_live_cards;
+INSERT INTO calls SELECT 'two','two',UTC_TIMESTAMP(),'ended','answered','inbound','0611111111','0181611919','','',7,NULL;
+SELECT COUNT(*)=0 FROM dv_live_cards;
+DELETE FROM calls WHERE id='two';
+UPDATE dv_call_cards SET expires=UTC_TIMESTAMP()-interval 1 day;
+SELECT COUNT(*)=0 FROM dv_live_cards;

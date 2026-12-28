@@ -22,3 +22,9 @@ test("alleen ondertekende spraaknotities voor toegestane toestellen",()=>{
   assert.equal(a.destinationNumber,"201");
   assert.equal(check({test:false,peer:"202",direction:"outbound"})?.destinationNumber,"202");
 });
+test("Ondertekening omvat de optionele belkaart zonder wijziging van de notitie",()=>{
+  const kaart={kern:"Zoekt een andere woning.",moment:"Buurtborrel",datum:"2027-01-08"};
+  const raw=JSON.stringify({...data,test:false,peer:"+31611111111",kaart});
+  assert.equal(approvedNote(raw,sig(raw),key)?.note.note,data.note);
+  assert.equal(approvedNote(raw.replace("Buurtborrel","Buurtdag"),sig(raw),key),null);
+});

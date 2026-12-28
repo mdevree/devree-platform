@@ -131,6 +131,8 @@ function Notification({
     contactId?: number;
     shared: boolean;
     hasContext: boolean;
+    personal?: import("@/lib/profile/card").Personal;
+    project?: string;
     phone: string;
   } | null>(null);
   const phone = activeCall.callerNumber;
@@ -168,11 +170,33 @@ function Notification({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!controller.signal.aborted && Array.isArray(data?.lines))
-          setCard({ ...data, phone, lines: data.lines.slice(0, 3) });
+          setCard({
+            ...data,
+            phone,
+            project: activeCall.projectId,
+            lines: data.lines.slice(0, 3),
+          });
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [callId, ended, direction, phone]);
+  }, [
+    callId,
+    ended,
+    direction,
+    phone,
+    activeCall.preview,
+    activeCall.mauticContactId,
+    activeCall.projectId,
+  ]);
+  const personal =
+    !ended &&
+    direction === "inbound" &&
+    !activeCall.preview &&
+    !conflict &&
+    activeCall.contactFound &&
+    card?.project === activeCall.projectId
+      ? card?.personal
+      : undefined;
   const isInbound = activeCall.direction === "inbound";
   const isRinging =
     activeCall.status === "created" ||
@@ -290,6 +314,32 @@ function Notification({
                 contact={card.contactId}
               />
             )}
+          {personal && (
+            <section
+              aria-label="Vorig gesprek"
+              className="mt-3 rounded-lg border border-emerald-100 bg-emerald-50 p-3 text-sm text-emerald-950"
+            >
+              <p className="mb-1 text-xs font-semibold">
+                Gesprek van{" "}
+                {new Date(personal.when).toLocaleDateString("nl-NL", {
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "Europe/Amsterdam",
+                })}{" "}
+                · Codex
+              </p>
+              <p>{personal.gist}</p>
+              {personal.tip && (
+                <div className="mt-2 border-t border-emerald-200 pt-2">
+                  <p className="text-xs font-semibold">
+                    Gesprekstip t/m {personal.until}
+                  </p>
+                  <p>{personal.tip}</p>
+                </div>
+              )}
+            </section>
+          )}
           {/* Contact info */}
           {conflict ? null : activeCall.preview ? (
             <p className="mt-2 text-xs text-gray-500">

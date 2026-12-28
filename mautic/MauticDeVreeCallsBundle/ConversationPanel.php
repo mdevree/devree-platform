@@ -70,6 +70,38 @@ SQL, [$id]);
         }
     }
 
+    private function attention(int $id): string
+    {
+        try {
+            $rows=$this->db->fetchAllAssociative(<<<'SQL'
+SET STATEMENT max_statement_time=0.6 FOR
+SELECT happened,gist,occasion,event_day,ask_now,expires
+FROM DeVreeMakelaardij_platform.dv_live_cards WHERE contact_id=? LIMIT 2
+SQL, [$id]);
+            if (count($rows)!==1) return '';
+            $r=$rows[0];
+            $zone=new \DateTimeZone('Europe/Amsterdam');
+            $local=static fn(string $at)=>(new \DateTimeImmutable($at,new \DateTimeZone('UTC')))->setTimezone($zone);
+            $escape=static fn(string $s)=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            $end=$local($r['expires']);
+            $now=new \DateTimeImmutable('now',$zone);
+            if ($end<=$now || $local($r['happened'])>$now) return '';
+            $out='<h4>Persoonlijke aandachtspunten</h4><p class="text-muted">Telefoongesprek van '.
+                $local($r['happened'])->format('d-m-Y').' · Codex</p><p>'.$escape($r['gist']).'</p>';
+            if ($r['event_day'] && $r['occasion']) {
+                $event=new \DateTimeImmutable($r['event_day'],$zone);
+                $label=$event->format('d-m-Y').' · '.$escape($r['occasion']);
+                if ($now>=$event->modify('+1 day') && (int)$r['ask_now']===1 && $now<$event->modify('+15 days')) {
+                    $out.='<p><strong>Gesprekstip t/m '.$end->modify('-1 second')->format('d-m-Y').'</strong><br>'.
+                        $label.'. Vraag eventueel hoe het is gegaan.</p>';
+                }
+            }
+            return $out;
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
     public function inject(CustomContentEvent $event): void
     {
         $tab=$event->checkContext(self::VIEW,'tabs');
@@ -102,7 +134,7 @@ SQL, [$id]);
             $body='<p>Contactoverzicht tijdelijk niet beschikbaar.</p>';
         }
         $event->addContent('<div class="tab-pane fade" id="dv-contacten" role="tabpanel">'.
-            $this->searchProgress($id).'<h4>Laatste dertig dagen</h4>'.$body.
+            $this->attention($id).$this->searchProgress($id).'<h4>Laatste dertig dagen</h4>'.$body.
             '<p class="text-muted">Maximaal vijf beoordeelde telefoongesprekken, de laatste ontvangen WhatsApp en de laatste e-mailregistratie. Controleer actuele afspraken in het dossier.</p></div>');
     }
 }

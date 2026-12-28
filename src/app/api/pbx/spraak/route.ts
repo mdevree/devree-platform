@@ -1,3 +1,4 @@
+import { saveCard } from "@/lib/profile/card";
 import { afterPair } from "@/lib/pbx/afhandelen";
 import { signedPrefix, lockSource } from "@/lib/pbx/spraakHerstel";
 import { findPair, pairPrefix, endPrefix } from "@/lib/pbx/spraakPair";
@@ -68,6 +69,14 @@ export async function POST(request:Request) {
       if ((error as {code?:string})?.code!=="P2002") console.warn("PBX-koppeling overgeslagen");
     }
     await afterPair(prisma,call.id,id);
+    const {kaart,peer}=JSON.parse(body);
+    if(kaart) {
+      try {
+        await saveCard(prisma,call.id,call.timestamp,peer,note.note,kaart);
+      } catch {
+        console.warn("Persoonlijk aandachtspunt niet opgeslagen");
+      }
+    }
   }
   return Response.json({id:row.callId,noteId:row.notes[0].id,hash:digest(row.notes[0].note)},
     {headers:{"Cache-Control":"no-store"}});

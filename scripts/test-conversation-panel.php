@@ -13,10 +13,12 @@ $db=new class extends Connection {
     public array $rows=[];
     public int $calls=0;
     public array $progress=[];
+    public array $cards=[];
     public bool $broken=false;
     public function __construct(){}
     public function fetchAllAssociative(string $query,array $params=[],array $types=[]):array {
         ++$this->calls;
+        if (str_contains($query,'dv_live_cards')) {ensure($params===[98]);return $this->cards;}
         if (str_contains($query,'dv_search_summary')) {ensure($params===[98]);return $this->progress;}
         ensure($params===[98,98,98]);
         if ($this->broken) throw new Exception('fout in bron');
@@ -63,6 +65,18 @@ $db->progress[0]['checked_at']='2026-12-25 01:00:00';
 ensure(str_contains(show(),'Actieve inschrijving')&&!str_contains(show(),'nog niet bevestigd'));
 $db->progress[0]['stage']='restriction';
 ensure(!str_contains(show(),'vergelijkbaar aanbod')&&str_contains(show(),'contactbeperkingen'));
+$today=new DateTimeImmutable('today',new DateTimeZone('Europe/Amsterdam'));
+$card=['happened'=>gmdate('Y-m-d H:i:s',time()-7200),'gist'=>'<tag>','occasion'=>'Buurtborrel','event_day'=>$today->format('Y-m-d'),'ask_now'=>1,'expires'=>gmdate('Y-m-d H:i:s',time()+86400)];
+$db->cards=[$card];
+ensure(!str_contains(show(),'Buurtborrel') && !str_contains(show(),'Vraag eventueel') && !str_contains(show(),'<tag>'));
+$db->cards[0]['event_day']=$today->modify('-1 day')->format('Y-m-d');
+ensure(str_contains(show(),'Gesprekstip t/m'));
+$db->cards[0]['event_day']=$today->modify('-15 days')->format('Y-m-d');
+ensure(!str_contains(show(),'Buurtborrel'));
+$db->cards[0]['expires']=gmdate('Y-m-d H:i:s',time()-1);
+ensure(!str_contains(show(),'Persoonlijke aandachtspunten'));
+$db->cards=[$card,$card];
+ensure(!str_contains(show(),'Persoonlijke aandachtspunten'));
 $db->broken=true;
 ensure(str_contains(show(),'tijdelijk niet beschikbaar'));
 echo "Geslaagd. Rechten, tijdzone, controlepunt, tekst en uitval.\n";
