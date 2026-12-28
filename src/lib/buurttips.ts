@@ -85,7 +85,7 @@ export function invoer(x: unknown) {
 }
 
 export function bijzonder(t: Tip) {
-  return /bever|ijsvogel|zeehond|vossen|ree genoemd|vleermuis|ooievaar|uil genoemd|vogelkijk|sterrenwacht|bunker|vesting|overtocht|pluktuin|zonsondergang|zonsopkomst|molen|historie|rommelmarkt|kabelbaan|barbecue|schaatsen|buurtfeest|uitkijktoren|festival/i.test(
+  return /\bbevers?\b|ijsvogel|zeehond|vossen|ree genoemd|vleermuis|ooievaar|uil genoemd|vogelkijk|sterrenwacht|bunker|vesting|overtocht|pluktuin|zonsondergang|zonsopkomst|molen|historie|rommelmarkt|kabelbaan|barbecue|schaatsen|buurtfeest|uitkijktoren|festival/i.test(
     t.titel + " " + t.details,
   );
 }

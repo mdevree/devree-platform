@@ -55,7 +55,7 @@ function Redactie({ tip, bewaar }: { tip: Tip; bewaar: (t: Tip) => void }) {
       <p className="mt-2 text-sm">
         {tip.details || "Alleen een plaatsaanduiding. Verken de locatie."}
       </p>
-      {tip.details.includes("bever genoemd") && (
+      {!tip.notitie && tip.details.includes("bever genoemd") && (
         <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm">
           Video-idee · Welke sporen van een bever kun je hier vinden? Controleer
           de melding en film de wandeling. Houd een eventuele verblijfplaats
@@ -85,7 +85,7 @@ function Redactie({ tip, bewaar }: { tip: Tip; bewaar: (t: Tip) => void }) {
         Invalshoek of gecontroleerde bron
         <textarea
           maxLength={800}
-          rows={3}
+          rows={6}
           className={veld + " mt-1 font-normal"}
           value={notitie}
           onChange={(e) => {
@@ -132,7 +132,11 @@ export default function Buurttips() {
       if (nr !== vers.current) return;
       if (!init.current) {
         init.current = true;
-        const p = new URLSearchParams(location.search).get("plaats");
+        const opties = new URLSearchParams(location.search);
+        const p = opties.get("plaats");
+        const gekozenFase = opties.get("fase");
+        if (fases.some((f) => f === gekozenFase)) setFase(gekozenFase!);
+        if (opties.get("opvallend") === "1") markeer(true);
         if (p) setStad((oud) => oud || p.slice(0, 80));
       }
       setData(volgende);
@@ -265,10 +269,10 @@ export default function Buurttips() {
               </table>
             </div>
           </details>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
             <input
               aria-label="Zoeken"
-              className={veld + " sm:col-span-2"}
+              className={veld + " sm:col-span-2 lg:col-span-4 xl:col-span-2"}
               placeholder="Zoek een plek, buurt of detail…"
               value={zoek}
               onChange={(e) => {
@@ -303,8 +307,10 @@ export default function Buurttips() {
             )}
             {keuze("Actieve tips", fase, fases, setFase)}
           </div>
-          <div className="flex items-center justify-between text-sm">
-            <strong>{tips.length} resultaten</strong>
+          <div className="flex flex-wrap gap-2 items-center justify-between text-sm">
+            <strong>
+              {tips.length} {tips.length === 1 ? "resultaat" : "resultaten"}
+            </strong>
             <label className="flex items-center gap-1">
               <input
                 type="checkbox"
@@ -345,72 +351,91 @@ export default function Buurttips() {
                 Kies een groep om in te zoomen. Posities zijn bij benadering.
                 Wijken en buurten © CBS 2025 via PDOK.
               </p>
-              {actief && (
-                <Redactie
-                  key={actief.id}
-                  tip={actief}
-                  bewaar={(tip) => {
-                    vers.current++;
-                    setData(
-                      (d) =>
-                        d && {
-                          ...d,
-                          tips: d.tips.map((t) => (t.id === tip.id ? tip : t)),
-                        },
-                    );
-                  }}
-                />
-              )}
             </div>
-            <section className="max-h-[76vh] overflow-y-auto rounded-xl border border-slate-200 bg-white">
-              {!tips.length && (
-                <p className="p-5 text-sm">
-                  Geen tips gevonden. Pas de filters aan of bekijk hierboven de
-                  voortgang van de ronde.
-                </p>
+            <div className="min-w-0">
+              {actief && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    className="text-sm font-semibold text-primary underline"
+                    onClick={() => kies("")}
+                  >
+                    ← Terug naar de lijst
+                  </button>
+                  <Redactie
+                    key={actief.id}
+                    tip={actief}
+                    bewaar={(tip) => {
+                      vers.current++;
+                      setData(
+                        (d) =>
+                          d && {
+                            ...d,
+                            tips: d.tips.map((t) =>
+                              t.id === tip.id ? tip : t,
+                            ),
+                          },
+                      );
+                    }}
+                  />
+                </div>
               )}
-              {tips.slice(0, limiet).map((t) => (
-                <button
-                  key={t.id}
-                  aria-pressed={t.id === selectie}
-                  className={
-                    "block w-full border-b border-slate-100 p-4 text-left hover:bg-emerald-50 " +
-                    (t.id === selectie ? "bg-emerald-50" : "")
-                  }
-                  onClick={() => {
-                    kies(t.id);
-                    if (window.innerWidth < 1024)
-                      document
-                        .querySelector('[aria-label="Buurttips op de kaart"]')
-                        ?.scrollIntoView({ block: "center" });
-                  }}
-                >
-                  <span className="flex flex-wrap justify-between gap-1 text-xs text-primary">
-                    <span>
-                      {t.plaats} · {t.wijk === t.plaats ? t.buurt : t.wijk}
+              <section
+                aria-label="Gevonden tips"
+                hidden={!!actief}
+                className="max-h-[76vh] overflow-y-auto rounded-xl border border-slate-200 bg-white"
+              >
+                {!tips.length && (
+                  <p className="p-5 text-sm">
+                    Geen tips gevonden. Pas de filters aan of bekijk hierboven
+                    de voortgang van de ronde.
+                  </p>
+                )}
+                {tips.slice(0, limiet).map((t) => (
+                  <button
+                    key={t.id}
+                    aria-pressed={t.id === selectie}
+                    className={
+                      "block w-full border-b border-slate-100 p-4 text-left hover:bg-emerald-50 " +
+                      (t.id === selectie ? "bg-emerald-50" : "")
+                    }
+                    onClick={() => {
+                      kies(t.id);
+                      if (window.innerWidth < 1024)
+                        document
+                          .querySelector('[aria-label="Buurttips op de kaart"]')
+                          ?.scrollIntoView({ block: "center" });
+                    }}
+                  >
+                    <span className="flex flex-wrap justify-between gap-1 text-xs text-primary">
+                      <span>
+                        {t.plaats} · {t.wijk === t.plaats ? t.buurt : t.wijk}
+                      </span>
+                      <span>{t.thema}</span>
                     </span>
-                    <span>{t.thema}</span>
-                  </span>
-                  <strong className="my-1 block break-words">{t.titel}</strong>
-                  <span className="block text-sm text-slate-600">
-                    {t.details || t.buurt}
-                  </span>
-                  {t.fase !== "Nieuw" && (
-                    <span className="mt-2 inline-block rounded bg-emerald-100 px-2 py-1 text-xs text-primary">
-                      {t.fase}
+                    <strong className="my-1 block break-words">
+                      {t.titel}
+                    </strong>
+                    <span className="block text-sm text-slate-600">
+                      {t.details || t.buurt}
                     </span>
-                  )}
-                </button>
-              ))}
-              {limiet < tips.length && (
-                <button
-                  className="w-full p-3 text-primary underline"
-                  onClick={() => meer((l) => l + 40)}
-                >
-                  Meer resultaten
-                </button>
-              )}
-            </section>
+                    {t.fase !== "Nieuw" && (
+                      <span className="mt-2 inline-block rounded bg-emerald-100 px-2 py-1 text-xs text-primary">
+                        {t.fase}
+                      </span>
+                    )}
+                  </button>
+                ))}
+                {limiet < tips.length && (
+                  <button
+                    className="w-full p-3 text-primary underline"
+                    onClick={() => meer((l) => l + 40)}
+                  >
+                    Meer resultaten
+                  </button>
+                )}
+              </section>
+            </div>
           </div>
         </>
       )}

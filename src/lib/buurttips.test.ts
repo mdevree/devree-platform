@@ -45,3 +45,11 @@ test("opvallende details zijn een redactionele selectie", async () => {
   assert.equal(bijzonder(tip), true);
   assert.equal(bijzonder({ ...tip, details: "wandelen" }), false);
 });
+
+test("straatnaam Beverveen is geen beverwaarneming", async () => {
+  const { bijzonder } = await import("./buurttips");
+  assert.equal(
+    bijzonder({ ...tip, titel: "Winkels Beverveen", details: "" }),
+    false,
+  );
+});
