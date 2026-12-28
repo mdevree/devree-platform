@@ -1,3 +1,4 @@
+import { afterPair } from "@/lib/pbx/afhandelen";
 import { prisma } from "@/lib/prisma";
 import { digest } from "@/lib/pbx/spraak";
 import { reconcile, validRequest, waiting } from "@/lib/pbx/spraakHerstel";
@@ -22,7 +23,10 @@ export async function POST(request:Request) {
     let repaired=0;
     for(const s of pending.filter(s=>evidence.some(e=>Math.abs(e.end-+s.createdAt)<=4000)).slice(0,32)) {
       if(await prisma.$transaction(tx=>reconcile(tx,s,owner,evidence),
-        {isolationLevel:"Serializable",maxWait:1500,timeout:3000}))repaired++;
+        {isolationLevel:"Serializable",maxWait:1500,timeout:3000})){
+        repaired++;
+        await afterPair(prisma,s.callId,id);
+      }
     }
     return Response.json({repaired});
   } catch {

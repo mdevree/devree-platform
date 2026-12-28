@@ -1,3 +1,4 @@
+import { afterPair } from "@/lib/pbx/afhandelen";
 import { signedPrefix, lockSource } from "@/lib/pbx/spraakHerstel";
 import { findPair, pairPrefix, endPrefix } from "@/lib/pbx/spraakPair";
 import { prisma } from "@/lib/prisma";
@@ -66,6 +67,7 @@ export async function POST(request:Request) {
       // A duplicate or unavailable candidate leaves both calls individually accessible.
       if ((error as {code?:string})?.code!=="P2002") console.warn("PBX-koppeling overgeslagen");
     }
+    await afterPair(prisma,call.id,id);
   }
   return Response.json({id:row.callId,noteId:row.notes[0].id,hash:digest(row.notes[0].note)},
     {headers:{"Cache-Control":"no-store"}});
