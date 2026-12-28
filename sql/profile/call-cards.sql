@@ -35,7 +35,13 @@ WHERE c.id REGEXP '^pbxspraak-[a-f0-9]{32}$' AND c.contactName='PBX 201 · eigen
  AND k.phone_key=SHA2(RIGHT(REGEXP_REPLACE(IF(v.direction='inbound',v.callerNumber,v.destinationNumber),'[^0-9]',''),9),256)
  AND k.phone_key=SHA2(RIGHT(REGEXP_REPLACE(IF(c.direction='inbound',c.callerNumber,c.destinationNumber),'[^0-9]',''),9),256)
  AND k.note_sha=SHA2(n.note,256) AND n.note LIKE CONCAT('Codex · rechtstreeks beluisterd',CHAR(10),'%')
- AND (a.key IS NULL OR (JSON_VALUE(a.value,'$.rating')='ok' AND JSON_VALUE(a.value,'$.version')=SHA2(JSON_COMPACT(JSON_ARRAY(c.id,v.id,v.mauticContactId,v.projectId,n.note)),256)))
+ AND (a.key IS NULL
+      -- A "missing" review may concern only the preserved earlier version, never a different identity.
+      OR (JSON_VALUE(a.value,'$.rating')='missing'
+          AND INSTR(n.note,CONCAT(CHAR(10),CHAR(10),'—— Eerdere notitie ——',CHAR(10)))>0
+          AND JSON_VALUE(a.value,'$.version')=SHA2(JSON_COMPACT(JSON_ARRAY(c.id,v.id,v.mauticContactId,v.projectId,
+              SUBSTRING_INDEX(n.note,CONCAT(CHAR(10),CHAR(10),'—— Eerdere notitie ——',CHAR(10)),-1))),256))
+      OR (JSON_VALUE(a.value,'$.rating')='ok' AND JSON_VALUE(a.value,'$.version')=SHA2(JSON_COMPACT(JSON_ARRAY(c.id,v.id,v.mauticContactId,v.projectId,n.note)),256)))
  AND NOT EXISTS (SELECT 1 FROM pbx_events q WHERE q.callId=c.id AND q.id LIKE 'spraak/201/v1/%' AND q.id<>p.id)
  AND NOT EXISTS (SELECT 1 FROM calls later WHERE later.mauticContactId=k.contact_id AND later.status='ended' AND later.reason IN ('completed','answered') AND later.timestamp>=v.timestamp AND later.id<>v.id)
  AND EXISTS (SELECT 1 FROM dv_profile_identity i WHERE i.contact_id=k.contact_id AND i.restricted=0
