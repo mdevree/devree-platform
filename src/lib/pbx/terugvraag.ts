@@ -45,16 +45,16 @@ export function matchRequest(tasks:Tasks,owner:string,call:Call) {
   return {task,num};
 }
 
-async function candidate(tx:Db,owner:string,call:Call) {
+async function candidate(tx:Db,owner:string,person:string,call:Call) {
   const number=normalizePbxPhone(call.destinationNumber);
   if(!number || !target(number) || !call.mauticContactId)return null;
   const variants=[number,"0"+number.slice(3),"00"+number.slice(1),number.slice(1)];
   const tasks=await tx.task.findMany({where:{status:{in:["open","bezig","wacht_op_klant"]},
     pbxRequests:{some:{phone:{in:variants}}}},select:selectTask,take:2});
-  return matchRequest(tasks,owner,call);
+  return matchRequest(tasks,tasks[0]?.assigneeId===person?person:owner,call);
 }
 function marker(person:string,call:Call,route:string,m:NonNullable<ReturnType<typeof matchRequest>>){
-  return prefix(person)+route+"/"+digest(JSON.stringify([person,route,call.id,call.mauticContactId,m.num,m.task.id,
+  return prefix(person)+route+"/"+digest(JSON.stringify([person,route,call.id,call.mauticContactId,m.num,m.task.id,m.task.assigneeId,
     m.task.updatedAt,m.task.pbxRequests[0].updatedAt,m.task.pbxRequests[0].callId]));
 }
 async function linked205(tx:Db,id:string){
@@ -76,7 +76,7 @@ export async function registerQuestion(tx:Db,call:Call,ext:Staff,proof:string|Ev
   const end=await tx.pbxEvent.findUnique({where:{id:endPrefix+call.id}});
   if(!end || end.callId!==call.id || +end.createdAt<+call.timestamp || +end.createdAt<Date.now()-period)return false;
   const route=typeof proof==="string"?ext:["205",proof.at,proof.end].join(".");
-  const m=await candidate(tx,map["602"],typeof proof==="string"?call:{...call,timestamp:new Date(Math.min(+call.timestamp,proof.at))});
+  const m=await candidate(tx,map["602"],person,typeof proof==="string"?call:{...call,timestamp:new Date(Math.min(+call.timestamp,proof.at))});
   if(m)await tx.pbxEvent.createMany({data:[{id:marker(person,call,route,m),callId:call.id,createdAt:end.createdAt}],skipDuplicates:true});
   return true;
 }
@@ -109,7 +109,7 @@ export async function pending(tx:Db,person:string) {
       if(!match || match.id!==call.id)continue;
       when=new Date(Math.min(+when,at));
     }else if(!["604","605"].includes(route)||map[route]!==person)continue;
-    const m=await candidate(tx,map["602"],{...call,timestamp:when});
+    const m=await candidate(tx,map["602"],person,{...call,timestamp:when});
     if(!m || marker(person,call,route,m)!==event.id)continue;
     return {event,task:m.task,number,contact:call.mauticContactId,
       view:{token:digest(event.id),name:call.contactName,phone:number,called:call.timestamp,requested:m.task.pbxRequests[0].receivedAt}};

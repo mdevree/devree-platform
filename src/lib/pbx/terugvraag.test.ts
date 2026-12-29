@@ -97,3 +97,16 @@ test("205 vereist juiste trunk, nummer, eindtijd en één gesprek. Eén bevestig
   assert.equal(history.length,1);assert.equal(audit.length,1);
   assert.equal((history[0] as {actor:string}).actor,"a");
 });
+
+test("Eigen taak ook toegestaan, geen rechten op de taak van de andere collega",async()=>{
+  const {tx,tasks}=db();
+  tasks[0].assigneeId="t";
+  await registerQuestion(tx,call,"604","a@example.invalid");
+  assert.equal(await pending(tx,"a"),null);
+  tasks[0].assigneeId="a";
+  await registerQuestion(tx,call,"604","a@example.invalid");
+  const q=await pending(tx,"a");
+  assert.ok(q);
+  tasks[0].assigneeId="m";
+  assert.ok(!await confirm(tx,"a",q.view.token,true));
+});
