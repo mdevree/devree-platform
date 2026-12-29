@@ -277,7 +277,7 @@ export function choice({
           localDay(last.createdAt) +
           ". Sindsdien is er aanbod toegestuurd. Controleer of de vraag nog speelt.",
         body: en
-          ? "Hi" +
+          ? "Hello" +
             first +
             ",\n\nYou asked me to keep an eye out for other homes" +
             (/\b(?:same|similar) price range\b/i.test(last.body)

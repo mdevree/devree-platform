@@ -4,7 +4,8 @@ import { prisma } from "../prisma";
 import { sendWhatsAppMessage } from "../whatsapp";
 import { newsletterMautic } from "../mautic";
 import { DAY, digest, emailDigest, validText } from "./moveRules";
-import { revise, Stale } from "./work";
+import { checkPrefix, followPrefix } from "./searchCheck";
+import { insertReview, revise, Stale } from "./work";
 import { Hold, identity } from "../profile/serviceContext";
 import type { assess, shortlist } from "./searchCandidates";
 
@@ -302,15 +303,35 @@ export async function sendSearch(
     /* no retry on timeout or a missing provider acknowledgement */
   }
   const state = receipt ? "verzonden" : "onzeker";
-  await prisma.$transaction((tx) =>
-    revise(
+  await prisma.$transaction(async (tx) => {
+    await revise(
       tx,
       claim,
       to.channel === "WhatsApp" ? "WhatsApp" : "Mautic",
       state,
       { state },
       receipt || row.sourceKey,
-    ),
-  );
+    );
+    if (
+      receipt &&
+      row.sourceKey.startsWith(checkPrefix) &&
+      to.channel === "E-mail"
+    ) {
+      await insertReview(
+        tx,
+        {
+          kind: "zoekadvies",
+          contactId,
+          ownerId: row.ownerId,
+          state: "reactietermijn",
+          sourceKey: followPrefix + row.id,
+          evidence: row.sourceKey,
+          title: row.title.replace(" · E-mail", " · Tweede kanaal"),
+          body: "Is uw zoekopdracht nog actueel, of wilt u de selectie aanpassen of stopzetten?",
+        },
+        "Kantoor",
+      );
+    }
+  });
   return { status: state };
 }

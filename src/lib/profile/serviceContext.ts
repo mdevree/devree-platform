@@ -240,7 +240,7 @@ export async function serviceContext(
         state: "verzonden",
         updatedAt: { gte: start, lte: now },
       },
-      select: { updatedAt: true, title: true, body: true },
+      select: { updatedAt: true, title: true, body: true, sourceKey: true },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     }),
     prisma.appSetting.findUnique({
@@ -467,7 +467,26 @@ export async function serviceContext(
     pref,
   );
   advice.adviceReason += officeSummary(correspondence, timeline);
+  const lastChecked =
+    active && c.email && c.realworksSystemId
+      ? searchHistory.find(
+          (h) =>
+            h.sourceKey ===
+            "zoekcheck/" +
+              id +
+              "/" +
+              active.id +
+              "/" +
+              digest([c.realworksSystemId, emailDigest(c.email!)]),
+        )
+      : undefined;
+  const greeting = lastChecked?.body.split("\n")[0];
   const facts = {
+    aanspreekvorm:
+      greeting &&
+      /^Geachte (?:mevrouw|heer) [\p{L} .’'-]{1,70},$/u.test(greeting)
+        ? greeting
+        : undefined,
     wensen: wishes.values,
     controleWoonwensen: wishes.conflict
       ? "Woonwensen verschillen in Mautic. Controleer de bron."
@@ -566,6 +585,37 @@ export async function serviceContext(
   ]);
   return {
     hash,
+    // Use the source timestamps before display filtering or truncation.
+    attempts: [
+      ...calls
+        .filter(
+          (c) =>
+            c.direction === "outbound" &&
+            !["completed", "answered"].includes(c.reason || ""),
+        )
+        .map((c) => ({ at: +c.timestamp, channel: "tel" })),
+      ...messages
+        .filter((m) => m.direction === "OUTBOUND")
+        .map((m) => ({ at: +m.createdAt, channel: "wa" })),
+    ],
+    lastContactAt: Math.max(
+      0,
+      ...correspondence.map((m) => +m.at),
+      ...messages
+        .filter((m) => m.direction !== "OUTBOUND")
+        .map((m) => +m.createdAt),
+      ...calls
+        .filter(
+          (c) =>
+            c.direction !== "outbound" ||
+            ["completed", "answered"].includes(c.reason || ""),
+        )
+        .map((c) => +c.timestamp),
+      ...meetings.map((a) => Number(a.agbegin)),
+      ...forms.map((f) => +f.occurredAt),
+      ...sent.map((d) => Number(d.sentAt)),
+      ...notes.notes.map((n) => Date.parse(n.dateTime)),
+    ),
     advice,
     searchId: active?.id,
     rejected: memory.rejected,

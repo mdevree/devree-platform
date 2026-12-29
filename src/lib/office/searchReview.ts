@@ -1,3 +1,18 @@
+import {
+  checkPrefix,
+  followPrefix,
+  visibleSteps,
+  followSteps,
+  checkKey,
+  checkDraft,
+  type CheckCard,
+} from "./searchCheck";
+import {
+  scanFollow,
+  decideFollow,
+  followReason,
+  inspectFollow,
+} from "./searchFollow";
 import type { OfficeReview } from "@prisma/client";
 import { prisma } from "../prisma";
 import { reviewEmail } from "../listingSearch";
@@ -12,7 +27,7 @@ const kind = "zoekadvies",
   key = "last_search_review";
 const live = ["signaal", "akkoord", "herzien"];
 const claimed = ["verzenden", "onzeker"];
-const pending = [...live, ...claimed];
+const pending = [...live, ...claimed, ...followSteps];
 type Checked = NonNullable<Awaited<ReturnType<typeof assess>>>;
 function card(c: Checked) {
   return {
@@ -41,7 +56,15 @@ export async function scanSearch(now = new Date()) {
     where: { email: reviewEmail, active: true },
     select: { id: true },
   });
-  const entries = await shortlist(now);
+  const followErrors = await scanFollow(now);
+  const rounds = await prisma.officeReview.findMany({
+    where: {
+      kind,
+      state: { in: live },
+      sourceKey: { startsWith: checkPrefix },
+    },
+  });
+  const entries = await shortlist(now, undefined, rounds);
   const old = await prisma.officeReview.findMany({
     where: {
       kind,
@@ -59,14 +82,16 @@ export async function scanSearch(now = new Date()) {
     checked: entries.length,
     created: 0,
     closed: 0,
-    errors: 0,
+    errors: followErrors,
   };
   for (const row of active) {
     try {
       const item = entries.find((x) => x.key === row.sourceKey);
       const candidate = item && (await check(item, now));
       const state = !candidate
-        ? "vervallen"
+        ? row.sourceKey.startsWith(checkPrefix)
+          ? "herzien"
+          : "vervallen"
         : row.evidence !== card(candidate).evidence
           ? "herzien"
           : null;
@@ -81,6 +106,7 @@ export async function scanSearch(now = new Date()) {
     }
   }
   for (const item of entries) {
+    if (item.key.startsWith(checkPrefix)) continue;
     const expired = old.find(
       (r) => r.sourceKey === item.key && r.state === "vervallen",
     );
@@ -153,7 +179,7 @@ export async function scanSearch(now = new Date()) {
 export async function searchList() {
   const [items, run] = await Promise.all([
     prisma.officeReview.findMany({
-      where: { kind, state: { in: pending } },
+      where: { kind, state: { in: [...live, ...claimed, ...visibleSteps] } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
@@ -171,7 +197,11 @@ export async function searchList() {
     prisma.appSetting.findUnique({ where: { key } }),
   ]);
   const candidates = items.some((r) => r.state === "signaal")
-    ? await shortlist(new Date())
+    ? await shortlist(
+        new Date(),
+        undefined,
+        items.filter((r) => r.sourceKey.startsWith(checkPrefix)),
+      )
     : [];
   const history = await prisma.officeReview.findMany({
     where: {
@@ -183,9 +213,48 @@ export async function searchList() {
     orderBy: { updatedAt: "desc" },
     take: 20,
   });
+  const timers = await prisma.officeReview.findMany({
+    where: {
+      kind,
+      sourceKey: { startsWith: followPrefix },
+      state: { in: ["reactietermijn", "na_poging"] },
+    },
+    select: { id: true, title: true, updatedAt: true, state: true },
+    orderBy: { updatedAt: "asc" },
+  });
+  const blocked = new Set<string>();
+  for (const row of items.filter(
+    (r) => visibleSteps.includes(r.state) && r.state !== "dossiercheck",
+  )) {
+    const record = await prisma.officeReview.findUnique({
+      where: { id: row.id },
+    });
+    if (
+      !record ||
+      record.version !== row.version ||
+      !(await inspectFollow(record, new Date()).catch(() => false))
+    )
+      blocked.add(row.id);
+  }
   return {
     history,
+    waiting: timers.map((t) => ({
+      id: t.id,
+      name: t.title.split(" · ")[1],
+      next: t.state === "na_poging" ? "Eindcontrole" : "Controle tweede kanaal",
+      from: new Date(+t.updatedAt + (t.state === "na_poging" ? 30 : 14) * DAY),
+    })),
     items: items.map(({ evidence, sourceKey, ...r }) => {
+      if (sourceKey.startsWith(followPrefix)) {
+        const state = blocked.has(r.id) ? "dossiercheck" : r.state;
+        return {
+          ...r,
+          state,
+          reason: followReason({ ...r, state }),
+          destination: null,
+          follow: true,
+        };
+      }
       const item = candidates.find(
         (i) => i.key === sourceKey && i.id === r.contactId,
       );
@@ -193,7 +262,12 @@ export async function searchList() {
         item && r.state === "signaal"
           ? target(item, r.title.split(" · ").at(-1) || "")
           : null;
-      return { ...r, reason: evidence.slice(65), destination };
+      return {
+        ...r,
+        reason: evidence.slice(65),
+        destination,
+        check: sourceKey.startsWith(checkPrefix),
+      };
     }),
     run: run?.value ?? null,
   };
@@ -226,6 +300,7 @@ export async function decideSearch(d: Record<string, unknown>) {
     where: { id: d.id, kind },
   });
   if (!row || !row.contactId) throw new Stale();
+  if (row.sourceKey.startsWith(followPrefix)) return decideFollow(row, d);
   const state = nextStep(row, d),
     cmd = String(d.cmd);
   let patch: Partial<Pick<OfficeReview, "body" | "title" | "evidence">> = {};
@@ -233,9 +308,13 @@ export async function decideSearch(d: Record<string, unknown>) {
   if (cmd === "bewaren") patch.body = String(d.body).trim();
   if (["herzien", "akkoord", "kopiëren", "versturen"].includes(cmd)) {
     const now = new Date(),
-      item = (await shortlist(now, row.contactId)).find(
-        (x) => x.key === row.sourceKey,
-      );
+      item = (
+        await shortlist(
+          now,
+          row.contactId,
+          row.sourceKey.startsWith(checkPrefix) ? [row] : [],
+        )
+      ).find((x) => x.key === row.sourceKey);
     const c = item && (await check(item, now));
     if (
       !c ||
@@ -243,10 +322,16 @@ export async function decideSearch(d: Record<string, unknown>) {
     )
       blocked = true;
     if (cmd === "versturen" && c && item && !blocked) {
-      if (card(c).title !== row.title) throw new Stale();
+      if (!row.sourceKey.startsWith(checkPrefix) && card(c).title !== row.title)
+        throw new Stale();
       return sendSearch(row, d, item, c, now);
     }
-    if (c && cmd === "herzien") patch = { ...card(c), body: c.body };
+    if (c && cmd === "herzien")
+      patch = {
+        ...card(c),
+        body: c.body,
+        ...(row.sourceKey.startsWith(checkPrefix) ? { title: row.title } : {}),
+      };
   }
   if (cmd === "versturen" && blocked) patch.body = String(d.body);
   await prisma.$transaction((tx) =>
@@ -257,4 +342,94 @@ export async function decideSearch(d: Record<string, unknown>) {
   );
   if (blocked) throw new Stale();
   return cmd === "kopiëren" ? { body: row.body } : { ok: true };
+}
+
+// Operator-only import after reading the relationship history in Realworks.
+// Never called by the worker or a public route. Validate the entire batch before inserting.
+export async function prepareChecks(
+  input: {
+    id: number;
+    sid: string;
+    relation: string;
+    code: string;
+    name: string;
+    note: string;
+    text: string;
+  }[],
+  save = false,
+) {
+  if (
+    !input.length ||
+    input.length > 5 ||
+    new Set(input.map((i) => i.id)).size !== input.length
+  )
+    throw new Stale();
+  const now = new Date();
+  const owner = await prisma.user.findFirstOrThrow({
+    where: { email: reviewEmail, active: true },
+    select: { id: true },
+  });
+  const cards: CheckCard[] = [];
+  for (const a of input) {
+    const s = await prisma.realworksSearcher.findUnique({
+      where: { searcherId: a.sid },
+    });
+    if (
+      !s?.clientEmail ||
+      s.relationSystemId !== a.relation ||
+      s.mauticContactId !== a.id
+    )
+      throw new Stale();
+    const reason = "RW " + a.code + " · " + a.note;
+    if (!validText(reason, 125)) throw new Stale();
+    cards.push({
+      contactId: a.id,
+      sourceKey: checkKey(a.id, a.sid, a.relation, s.clientEmail),
+      title: "Zoekopdracht · " + a.name + " · E-mail",
+      body: checkDraft(a.name, a.text),
+      createdAt: now,
+      evidence: "0".repeat(64) + " " + reason,
+    });
+  }
+  const list = await shortlist(now, undefined, cards);
+  for (const row of cards) {
+    const item = list.find((e) => e.key === row.sourceKey);
+    const c = item && (await check(item, now));
+    if (
+      !c ||
+      !c.window ||
+      !c.name ||
+      !row.evidence.slice(65).startsWith("RW " + c.name + " ") ||
+      !item ||
+      !target(item, c.channel)
+    )
+      throw new Error("Bron controleren " + row.contactId);
+    row.evidence = card(c).evidence;
+  }
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id=${owner.id} FOR UPDATE`;
+    const created = [];
+    for (const row of cards) {
+      const existing = await tx.officeReview.findFirst({
+        where: {
+          kind,
+          contactId: row.contactId,
+          OR: [
+            { state: { in: pending } },
+            { sourceKey: row.sourceKey },
+            { updatedAt: { gte: new Date(+now - 14 * DAY) } },
+          ],
+        },
+      });
+      if (existing) throw new Stale();
+      if (save)
+        await insertReview(
+          tx,
+          { ...row, kind, ownerId: owner.id, state: "signaal" },
+          "Kantoor",
+        );
+      created.push(row.contactId);
+    }
+    return { save, created };
+  });
 }

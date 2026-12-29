@@ -31,7 +31,7 @@ const sample = {
 test("English follows an incoming request and makes no budget assumption", () => {
   const c = choice(sample)!;
   assert.equal(c.weight, 5);
-  assert.match(c.body, /Hi Alex/);
+  assert.match(c.body, /Hello Alex/);
   assert.doesNotMatch(c.body, /price range|opened|viewed/);
   assert.match(
     choice({

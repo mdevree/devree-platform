@@ -113,8 +113,8 @@ export async function activeOpportunityIds(now = new Date()) {
   const holds=await prisma.officeReview.findMany({where:{contactId:{in:people},state:"rust",kind:"pause"},select:{contactId:true,title:true}});
   for(const h of holds)if(h.contactId&&generalPause(h.title))skip.add(h.contactId);
   const queued = await prisma.officeReview.findMany({
-    where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord","verzenden","onzeker"]}},{state:{in:["afgehandeld","overgeslagen","verzonden"]},updatedAt:{gte:recent}}]},
-    select:{sourceKey:true}
+    where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord","verzenden","onzeker","reactietermijn","kanaalcheck","na_poging","eindcontrole","dossiercheck"]}},{state:{in:["afgehandeld","overgeslagen","verzonden"]},updatedAt:{gte:recent}}]},
+    select:{sourceKey:true,contactId:true}
   });
   return open
     .filter((o) => {
@@ -123,6 +123,7 @@ export async function activeOpportunityIds(now = new Date()) {
       if (
         !c ||
         skip.has(c) ||
+        queued.some(q=>q.contactId===c && /^zoek(check|vervolg)\//.test(q.sourceKey)) ||
         o.createdAt < recent ||
         !searchers.some(
           (s) =>

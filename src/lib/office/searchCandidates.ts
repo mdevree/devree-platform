@@ -1,3 +1,10 @@
+import {
+  hasContact,
+  type Attempt,
+  checkKey,
+  checkPrefix,
+  type CheckCard,
+} from "./searchCheck";
 import { prisma } from "../prisma";
 import { CHECK, SWEEP_KEY } from "../zoekerProtocol";
 import type { SweepLease } from "../searcherSweepLease";
@@ -27,7 +34,11 @@ import { availableForViewing } from "./viewingCase";
 import { toWhatsAppJid } from "../phone";
 import { windowFits } from "./channel";
 
-export async function shortlist(now: Date, only?: number) {
+export async function shortlist(
+  now: Date,
+  only?: number,
+  rounds: CheckCard[] = [],
+) {
   const recent = new Date(+now - 14 * DAY),
     fresh = new Date(+now - DAY);
   const [searches, lease, checks, prices] = await Promise.all([
@@ -395,6 +406,30 @@ export async function shortlist(now: Date, only?: number) {
       drop,
       searcher: s.searcherId,
     };
+    const round = rounds.find((r) => r.contactId === id);
+    if (round) {
+      if (
+        round.sourceKey ===
+        checkKey(id, s.searcherId, s.relationSystemId!, s.clientEmail!)
+      ) {
+        out.push({
+          id,
+          s,
+          input: { ...input, priceOnly: false },
+          key: round.sourceKey,
+          cause: {
+            key: round.sourceKey,
+            title: "Zoekopdracht",
+            body: round.body,
+            project: undefined,
+            when: round.createdAt,
+            reason: round.evidence.slice(65),
+            weight: 6,
+          },
+        });
+      }
+      continue;
+    }
     const cause = choice({ ...input, name: "" });
     if (!cause) continue;
     const options = [{ cause, priceOnly: false }];
@@ -430,7 +465,7 @@ export async function shortlist(now: Date, only?: number) {
 }
 type Candidate = Awaited<ReturnType<typeof shortlist>>[number];
 
-export async function assess(item: Candidate, now: Date) {
+export async function assess(item: Candidate, now: Date, attempt?: Attempt) {
   const { id, s, cause, input } = item,
     quiet = new Date(+now - 3 * DAY),
     rest = new Date(+now - 14 * DAY);
@@ -566,9 +601,9 @@ export async function assess(item: Candidate, now: Date) {
   if (
     f.agenda.some((a) => a.komend) ||
     f.openstaand.length ||
-    f.contactmomenten.some((t) => t.timestamp >= quiet) ||
+    (!attempt && f.contactmomenten.some((t) => t.timestamp >= quiet)) ||
     f.mail.some((m) => m.datum >= quiet) ||
-    f.berichten.some((m) => m.datum >= quiet) ||
+    (!attempt && f.berichten.some((m) => m.datum >= quiet)) ||
     f.agenda.some((a) => a.datum! >= quiet) ||
     f.formulieren.some((a) => a.occurredAt >= quiet)
   )
@@ -584,6 +619,38 @@ export async function assess(item: Candidate, now: Date) {
     return null;
   if (f.controleWoonwensen) return null;
   const feedback = f.zoekopvolging;
+  if (cause.key.startsWith(checkPrefix)) {
+    if (
+      channel !== "E-mail" ||
+      !x.code ||
+      x.searchId !== s.searcherId ||
+      feedback.controle ||
+      f.aankoopdossiers.length ||
+      hasContact(cause.when, x.lastContactAt, x.attempts, attempt) ||
+      !cause.reason.startsWith("RW " + x.code + " ") ||
+      now.getTime() - cause.when.getTime() > 90 * DAY ||
+      (await prisma.realworksSearchResult.findFirst({
+        where: {
+          searcherId: s.searcherId,
+          dateContactFormClicked: { gte: cause.when },
+        },
+        select: { id: true },
+      }))
+    )
+      return null;
+    return {
+      key: item.key,
+      id,
+      name: x.code,
+      channel,
+      hash: digest([x.hash, item.key, x.code, cause.reason]),
+      body: cause.body,
+      title: cause.title,
+      reason: cause.reason,
+      project: undefined,
+      window: !move || windowFits(move, now),
+    };
+  }
   const cutoff = +(feedback.besproken ?? 0);
   const freshAlternative = input.results.some(
     (r) =>
@@ -606,7 +673,7 @@ export async function assess(item: Candidate, now: Date) {
       return null;
   }
   const tailored = followThrough(
-    choice({ ...input, name: x.name.split(" ")[0] })!,
+    choice({ ...input, name: "" })!,
     feedback,
     now,
     freshAlternative,
@@ -614,6 +681,8 @@ export async function assess(item: Candidate, now: Date) {
   if (!tailored) return null;
   const proposal = shape(tailored);
   if (!proposal) return null;
+  if (f.aanspreekvorm)
+    proposal.body = proposal.body.replace(/^Goedendag,/, f.aanspreekvorm);
   const hash = digest([
     x.hash,
     input.results.map((r) => [

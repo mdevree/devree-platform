@@ -212,4 +212,37 @@ test("Single claim before transport, no retry after failure and no send after ne
   assert.equal(saved.state, "onzeker");
   await assert.rejects(email(), Stale);
   assert.equal(out.length, 3);
+  const children: OfficeReview[] = [];
+  mock(prisma.officeReview, "create", ({ data }: { data: OfficeReview }) => {
+    children.push(data);
+    return { ...data, id: "child" };
+  });
+  const key = "zoekcheck/99/123/test";
+  const testRow = {
+    ...row,
+    sourceKey: key,
+    title: "Zoekopdracht · mevrouw De Wit · E-mail",
+  };
+  saved = testRow;
+  const check = () =>
+    sendSearch(
+      testRow,
+      { ...input, ...mail },
+      { ...item, key },
+      { ...current("E-mail"), key },
+      new Date(),
+    );
+  await check();
+  assert.equal(saved.state, "onzeker");
+  assert.equal(children.length, 0);
+  flaky = false;
+  saved = testRow;
+  await check();
+  assert.equal(saved.state, "verzonden");
+  assert.deepEqual(
+    children.map((c) => [c.sourceKey, c.state, c.contactId, c.evidence]),
+    [["zoekvervolg/fixture", "reactietermijn", 99, key]],
+  );
+  await assert.rejects(check(), Stale);
+  assert.equal(children.length, 1);
 });

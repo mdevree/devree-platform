@@ -7,6 +7,8 @@ type Item = {
   reason: string;
   body: string;
   state: string;
+  follow?: boolean;
+  check?: boolean;
   version: number;
   projectId: string | null;
   destination: {
@@ -17,6 +19,7 @@ type Item = {
 };
 type Data = {
   items: Item[];
+  waiting?: { id: string; name: string; next: string; from: string }[];
   history?: { id: string; title: string; updatedAt: string }[];
   run: null | { at: string; created: number; errors: number };
 };
@@ -114,7 +117,17 @@ function Review({
   }
   return (
     <article className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="font-semibold">{item.title}</h3>
+      <h3 className="font-semibold">
+        {item.follow
+          ? (item.state === "eindcontrole"
+              ? "Eindcontrole"
+              : item.state === "dossiercheck"
+                ? "Dossier controleren"
+                : "Tweede kanaal") +
+            " · " +
+            item.title.split(" · ")[1]
+          : item.title}
+      </h3>
       <p className="text-sm">{item.reason}</p>
       <div className="flex gap-4 text-sm">
         <a
@@ -135,7 +148,69 @@ function Review({
         )}
         <span>Versie {item.version}</span>
       </div>
-      {waiting ? (
+      {item.check && (
+        <p className="text-sm">
+          Na bevestigde verzending volgt na 14 dagen zonder reactie een controle
+          voor één andere contactpoging. Controleer ook de correspondentie in
+          Realworks.
+        </p>
+      )}
+      {item.follow ? (
+        <fieldset disabled={busy || locked} className="space-y-3">
+          {item.state === "kanaalcheck" && (
+            <p>Gespreksvoorstel · {item.body}</p>
+          )}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(e) => setChecked(e.target.checked)}
+            />
+            Ik heb de actuele zoekopdracht, Realworks-correspondentie,
+            contactafspraken en laatste reactie gecontroleerd.
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {item.state === "kanaalcheck" && (
+              <>
+                <button
+                  disabled={!checked}
+                  className={button}
+                  onClick={() => act("gebeld_geen_gehoor")}
+                >
+                  Gebeld en geen gehoor
+                </button>
+                <button
+                  disabled={!checked}
+                  className={button}
+                  onClick={() => act("whatsapp_handmatig")}
+                >
+                  Zelf via WhatsApp verstuurd
+                </button>
+              </>
+            )}
+            {item.state === "eindcontrole" && (
+              <button
+                disabled={!checked}
+                className={button}
+                onClick={() => act("gestopt_in_realworks")}
+              >
+                Al beëindigd in Realworks
+              </button>
+            )}
+            <button
+              disabled={!checked}
+              className={button}
+              onClick={() => act("stopronde")}
+            >
+              Ronde sluiten zonder vervolg
+            </button>
+          </div>
+          <p className="text-sm">
+            Deze knoppen registreren alleen de uitkomst. Na een tweede poging
+            volgt na 30 dagen zonder antwoord een eindcontrole.
+          </p>
+        </fieldset>
+      ) : waiting ? (
         <p role="status" className="rounded-lg bg-amber-50 p-3">
           {item.state === "onzeker"
             ? "De verzending is onzeker."
@@ -324,12 +399,32 @@ export function SearchReviews() {
           )}
           {data.items.map((item) => (
             <Review
-              key={JSON.stringify([item.id, item.version, item.destination])}
+              key={JSON.stringify([
+                item.id,
+                item.version,
+                item.destination,
+                item.state,
+              ])}
               item={item}
               refresh={refresh}
               report={report}
             />
           ))}
+          {!!data.waiting?.length && (
+            <details className="text-sm">
+              <summary>
+                In afwachting van reactie · {data.waiting.length}
+              </summary>
+              {data.waiting.map((t) => (
+                <p key={t.id}>
+                  {t.name} · {t.next} vanaf{" "}
+                  {new Date(t.from).toLocaleString("nl-NL", {
+                    timeZone: "Europe/Amsterdam",
+                  })}
+                </p>
+              ))}
+            </details>
+          )}
           {!!data.history?.length && (
             <details className="text-sm">
               <summary>Verzending bevestigd · afgelopen zeven dagen</summary>
