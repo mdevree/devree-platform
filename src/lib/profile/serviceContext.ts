@@ -112,6 +112,7 @@ export async function serviceContext(
   now: Date,
   pref?: Preference | null,
   received?: Date,
+  suggestPages = true,
 ) {
   const c = await identity(id, emailHash);
   const since = new Date(+now - 90 * DAY);
@@ -367,7 +368,7 @@ export async function serviceContext(
       .map((m) => m.tekst),
   ];
   const resources =
-    typeof emailHash === "string"
+    suggestPages && typeof emailHash === "string"
       ? await replyResources(
           { mauticContactId: id, conversationId: null },
           inbound,

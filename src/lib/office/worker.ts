@@ -68,6 +68,9 @@ export function startOfficeCheck() {
           update: { value },
         });
         if (result.errors) console.error("Opvolging controleren", result);
+        const {scanSearch} = await import("./searchReview");
+        const search = await scanSearch();
+        if (search?.errors) console.error("Zoekadviezen controleren", search);
       }
     } catch {
       console.error("Controle van werkafspraken niet voltooid");

@@ -31,6 +31,10 @@ async function owner() {
 }
 export async function GET(req: NextRequest) {
   if (!(await owner())) return denied();
+  if (req.nextUrl.searchParams.has("zoekadvies")) {
+    const { searchList } = await import("@/lib/office/searchReview");
+    return json(await searchList());
+  }
   if (!req.nextUrl.searchParams.has("overzicht")) return json(await list());
   const { getBezichtigingFollowUpLastRun } =
     await import("@/lib/bezichtigingFollowUp");
@@ -104,6 +108,10 @@ export async function POST(req: NextRequest) {
       if (d.action !== "draft") return denied();
       await draft(await versioned(d), d, "Umbrel");
       return json({ status: "bewaard" });
+    }
+    if (d.action === "zoekadvies") {
+      const { decideSearch } = await import("@/lib/office/searchReview");
+      return json(await decideSearch(d));
     }
     return json({ status: await act(await versioned(d), d, reviewEmail) });
   } catch (e) {

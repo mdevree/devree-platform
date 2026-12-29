@@ -1,4 +1,5 @@
 "use client";
+import { SearchReviews } from "./SearchReviews";
 import { channels, periods, outcomes } from "@/lib/office/channel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -452,7 +453,9 @@ export default function MovePage() {
       <Link href="/opvolging" className="text-sm underline">
         ← Opvolging
       </Link>
-      <h1 className="text-3xl font-semibold">Bezichtigingen en Move</h1>
+      <h1 className="text-3xl font-semibold">Persoonlijke opvolging</h1>
+      {items && !error && <SearchReviews />}
+      <h2 className="text-xl font-semibold">Bezichtigingen en Move</h2>
       <p>
         Hier zie je per klant welke actie aan de beurt is. Bij een eigen
         bezichtiging beoordeel je een WhatsApp-bericht. Bij een Move-aanvraag

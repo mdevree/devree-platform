@@ -112,6 +112,10 @@ export async function activeOpportunityIds(now = new Date()) {
   );
   const holds=await prisma.officeReview.findMany({where:{contactId:{in:people},state:"rust",kind:"pause"},select:{contactId:true,title:true}});
   for(const h of holds)if(h.contactId&&generalPause(h.title))skip.add(h.contactId);
+  const queued = await prisma.officeReview.findMany({
+    where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord"]}},{state:{in:["afgehandeld","overgeslagen"]},updatedAt:{gte:recent}}]},
+    select:{sourceKey:true}
+  });
   return open
     .filter((o) => {
       if (o.sourceType !== "realworks_object_match") return true;
@@ -143,6 +147,7 @@ export async function activeOpportunityIds(now = new Date()) {
       )
         return false;
       if (!["new", "price_changed"].includes(m.mutationType)) return false;
+      if (m.mutationType === "price_changed" && queued.some(q=>q.sourceKey.startsWith("zoekadvies/"+c+"/prijs/"+o.exchangeObjectId+"/"))) return false;
       if (
         [r.dateSent, r.dateViewed].some(
           (d) => d && (m.mutationType !== "price_changed" || d >= m.receivedAt),

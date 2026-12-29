@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
             : mode === "archief"
               ? { state: { in: ["afgerond", "afgewezen"] } }
               : { state: { in: ["controle", "open", "goedgekeurd"] } };
-  const where = { ...filter, kind: { notIn: ["feedback", "origin"] } };
+  const where = { ...filter, kind: { notIn: ["feedback", "origin", "zoekadvies"] } };
   const page = Math.min(10000, Math.max(1, Number(q.get("pagina")) || 1));
   const [rows, count, enabled] = await Promise.all([
     prisma.officeReview.findMany({

@@ -26,6 +26,7 @@ export function decide(
   )
     return "afgerond";
   if (
+    row.kind === "zoekadvies" ||
     row.kind === "feedback" ||
     row.kind === "origin" ||
     row.state === "rust" ||
