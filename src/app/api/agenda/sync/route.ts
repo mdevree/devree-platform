@@ -1,3 +1,4 @@
+import { uniqueCodes } from "@/lib/agendaProject";
 import { after, NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
@@ -58,10 +59,14 @@ export async function POST(req: NextRequest) {
   const systemids = items.map((i) => i.systemid);
   const existing = await prisma.agendaAfspraak.findMany({
     where: { systemid: { in: systemids } },
-    select: { systemid: true, alastupd: true, gcalEventId: true, agrcode: true, relationRelationid: true },
+    select: { systemid: true, alastupd: true, gcalEventId: true, agrcode: true, relationRelationid: true, projectId:true, agobjcode:true },
   });
   const existingMap = new Map(existing.map((e) => [e.systemid, e]));
 
+  const codes = [...new Set(items.flatMap(i=>i.agobjcode?[i.agobjcode]:[]))];
+  const projects = uniqueCodes(codes.length ? await prisma.project.findMany({
+    where:{realworksId:{in:codes}}, select:{id:true, realworksId:true,cancelledAt:true,projectStatus:true,type:true},
+  }) : []);
   const changed: RealworksItem[] = [];
   const pendingContacts = new Map<number, ViewingEvidence | undefined>();
 
@@ -69,12 +74,18 @@ export async function POST(req: NextRequest) {
     const prev = existingMap.get(item.systemid);
     const isNew = !prev;
     const isUpdated = prev && prev.alastupd !== item.alastupd;
+    // Een ontbrekend veld uit de compacte agenda is geen verwijdering.
+    const relationProvided = item.relation_relationid !== undefined && item.agrcode !== undefined;
+    const partialConflict = !relationProvided && prev && (
+      (item.agrcode!==undefined && identityValue(prev.agrcode)!==identityValue(item.agrcode)) ||
+      (item.relation_relationid!==undefined && identityValue(prev.relationRelationid)!==identityValue(item.relation_relationid)));
+    const projectId = item.agobjcode ? projects.get(item.agobjcode)?.id : undefined;
     const contactIdentityChanged = Boolean(
-      prev &&
+      prev && relationProvided &&
       (identityValue(prev.agrcode) !== identityValue(item.agrcode) ||
         identityValue(prev.relationRelationid) !== identityValue(item.relation_relationid))
     );
-    const resetContactEnrichment = contactIdentityChanged
+    const resetContactEnrichment = (contactIdentityChanged || partialConflict)
       ? {
           contactNaam: null,
           contactEmail: null,
@@ -82,7 +93,7 @@ export async function POST(req: NextRequest) {
           mauticContactId: null,
           leadId: null,
           enrichedAt: null,
-          enrichmentStatus: null,
+          enrichmentStatus: partialConflict ? "needs_review" : null,
           cheatsheetStatus: null,
           cheatsheetPath: null,
           cheatsheetUrl: null,
@@ -105,6 +116,7 @@ export async function POST(req: NextRequest) {
         agend: parseRwDate(item.agend),
         aglocation: item.aglocation,
         agobjcode: item.agobjcode,
+        projectId,
         agrcode: item.agrcode,
         relationRelationid: item.relation_relationid != null ? String(item.relation_relationid) : null,
         employeeEmployeeid: item.employee_employeeid,
@@ -121,23 +133,29 @@ export async function POST(req: NextRequest) {
         agdescr: item.agdescr,
         agtype: item.agtype,
         agstatus: item.agstatus,
-        agbegin: parseRwDate(item.agbegin),
-        agend: parseRwDate(item.agend),
+        agbegin: item.agbegin===undefined ? undefined : parseRwDate(item.agbegin),
+        agend: item.agend===undefined ? undefined : parseRwDate(item.agend),
         aglocation: item.aglocation,
         agobjcode: item.agobjcode,
-        agrcode: item.agrcode,
-        relationRelationid: item.relation_relationid != null ? String(item.relation_relationid) : null,
+        agrcode: partialConflict ? null : relationProvided ? item.agrcode : undefined,
+        relationRelationid: partialConflict ? null : !relationProvided ? undefined : item.relation_relationid != null ? String(item.relation_relationid) : null,
         employeeEmployeeid: item.employee_employeeid,
         medewerkerFullname: item.medewerker_fullname,
         agmemo: item.agmemo,
         agintratext: item.agintratext,
-        agallday: boolOrNull(item.agallday),
-        aginactive: boolOrNull(item.aginactive),
+        agallday: item.agallday===undefined ? undefined : boolOrNull(item.agallday),
+        aginactive: item.aginactive===undefined ? undefined : boolOrNull(item.aginactive),
         alastupd: item.alastupd,
         ...resetContactEnrichment,
       },
     });
-    if (!saved.mauticContactId && eligibleViewing(saved) && !boolOrNull(item.viewing_block)) {
+    if (projectId && !saved.projectId && !saved.aginactive) {
+      await prisma.agendaAfspraak.updateMany({
+        where:{id:saved.id, projectId:null, agobjcode:item.agobjcode,updatedAt:saved.updatedAt},
+        data:{projectId},
+      });
+    }
+    if (relationProvided && !saved.mauticContactId && eligibleViewing(saved) && !boolOrNull(item.viewing_block)) {
       // A day view can supply contact details even when Realworks has not changed the appointment.
       const preview: ViewingEvidence | undefined = (item.agrtype === "P" || item.agrtype === "B") && typeof item.html_content === "string" &&
         item.html_content.length <= 5000 && /Email:/i.test(item.html_content)

@@ -1,3 +1,4 @@
+import { oneProject } from "./agendaProject";
 import {planViewing,bindViewing} from "./office/viewingCase";
 import {Hold} from "./profile/serviceContext";
 import {Stale} from "./office/work";
@@ -384,9 +385,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
           mauticContactId: known.id, contactNaam: [known.firstname, known.lastname].filter(Boolean).join(" ") || afspraak.contactNaam,
           contactTelefoon: known.mobile || known.phone || afspraak.contactTelefoon,
           contactEmail: known.email || afspraak.contactEmail,
-          projectId: afspraak.projectId || (afspraak.agobjcode ? (await prisma.project.findFirst({
-            where: { realworksId: afspraak.agobjcode }, select: { id: true },
-          }))?.id : null) || null,
+          projectId: afspraak.projectId || (afspraak.agobjcode ? (await oneProject(afspraak.agobjcode))?.id : null) || null,
         } : dryRun ? null : await enrichAgendaAfspraak(afspraak.id);
         if (updated) {
           const project = afspraak.project

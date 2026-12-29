@@ -13,6 +13,7 @@ import {
   BuildingOfficeIcon,
   EyeIcon,
 } from "@heroicons/react/24/outline";
+import MelvinAgenda from "./MelvinAgenda";
 import BezichtigingDetailPaneel from "./BezichtigingDetailPaneel";
 
 interface ProjectInfo {
@@ -413,6 +414,7 @@ export default function AgendaPage() {
         </div>
       </div>
 
+      <MelvinAgenda />
       {/* Filters */}
       <div className="mb-4 flex gap-3">
         {view !== "bezichtigingen" && (

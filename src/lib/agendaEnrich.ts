@@ -1,3 +1,4 @@
+import { oneProject, usableProject } from "./agendaProject";
 import type { AgendaAfspraak } from "@prisma/client";
 import { eligibleViewing, reconcileViewingContact } from "./viewingContactImport";
 import { prisma } from "@/lib/prisma";
@@ -187,10 +188,13 @@ export async function enrichAgendaAfspraak(afspraakId: string) {
   const afspraak = await prisma.agendaAfspraak.findUnique({ where: { id: afspraakId } });
   if (!afspraak) return null;
 
-  const projectPromise = afspraak.agobjcode
-    ? prisma.project.findFirst({ where: { realworksId: afspraak.agobjcode } })
-    : afspraak.projectId ? prisma.project.findUnique({ where: { id: afspraak.projectId } }) : null;
-  const [mauticContact, project] = await Promise.all([contactForAppointment(afspraak), projectPromise]);
+  const direct = afspraak.agobjcode ? await oneProject(afspraak.agobjcode) : null;
+  if (direct && afspraak.projectId && direct.id !== afspraak.projectId) throw Error("Controleer de afwijkende projectkoppeling.");
+  const project=direct ?? (afspraak.projectId ? await prisma.project.findUnique({where:{id:afspraak.projectId}}) : null);
+  if (project && (!usableProject(project) || (afspraak.agobjcode && project.realworksId && afspraak.agobjcode!==project.realworksId)))
+    throw Error("Controleer de status en objectcode van het project.");
+  if(afspraak.enrichmentStatus==="needs_review" && (!afspraak.agrcode || !afspraak.relationRelationid)) return null;
+  const mauticContact=await contactForAppointment(afspraak);
   const current = await prisma.agendaAfspraak.findUnique({where:{id:afspraak.id}});
   if (!current || current.agrcode !== afspraak.agrcode || current.relationRelationid !== afspraak.relationRelationid) return null;
   const hasContact = mauticContact !== null;
@@ -204,7 +208,7 @@ export async function enrichAgendaAfspraak(afspraakId: string) {
   else enrichmentStatus = "no_project";
 
   const updated = await prisma.agendaAfspraak.update({
-    where: { id: afspraakId, agrcode: current.agrcode, relationRelationid: current.relationRelationid, mauticContactId:current.mauticContactId },
+    where: { id: afspraakId, projectId: afspraak.projectId, agobjcode: afspraak.agobjcode, agrcode: current.agrcode, relationRelationid: current.relationRelationid, mauticContactId:current.mauticContactId },
     data: {
       contactNaam: mauticContact
         ? `${mauticContact.firstname} ${mauticContact.lastname}`.trim()

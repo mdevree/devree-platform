@@ -1,3 +1,4 @@
+import { uniqueCodes } from "@/lib/agendaProject";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
@@ -57,20 +58,17 @@ export async function GET(req: NextRequest) {
     const codes = [...new Set(teKoppelen.map((a: AfspraakResult) => a.agobjcode as string))];
     const projecten: ProjectSelectResult[] = await prisma.project.findMany({
       where: { realworksId: { in: codes } },
-      select: { id: true, name: true, woningAdres: true, woningPlaats: true, realworksId: true },
+      select: { id: true, name: true, woningAdres: true, woningPlaats: true, realworksId: true, cancelledAt:true, projectStatus:true,type:true },
     });
-    const projectPerCode = new Map<string, ProjectSelectResult>(
-      projecten.filter((p) => p.realworksId).map((p) => [p.realworksId as string, p])
-    );
-
-    const teUpdaten = teKoppelen.filter((a: AfspraakResult) => projectPerCode.has(a.agobjcode as string));
+    const projectPerCode = uniqueCodes(projecten);
+    const teUpdaten = teKoppelen.filter((a: AfspraakResult) => projectPerCode.get(a.agobjcode as string));
     if (teUpdaten.length > 0) {
-      // Sla projectId op in de achtergrond (fire-and-forget)
-      void Promise.all(
+      // Werk alleen nog lege koppelingen bij.
+      await Promise.all(
         teUpdaten.map((a: AfspraakResult) => {
           const proj = projectPerCode.get(a.agobjcode as string)!;
-          return prisma.agendaAfspraak.update({
-            where: { id: a.id },
+          return prisma.agendaAfspraak.updateMany({
+            where: { id: a.id, projectId:null, agobjcode:a.agobjcode },
             data: { projectId: proj.id },
           });
         })
