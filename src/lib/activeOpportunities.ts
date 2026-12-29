@@ -113,7 +113,7 @@ export async function activeOpportunityIds(now = new Date()) {
   const holds=await prisma.officeReview.findMany({where:{contactId:{in:people},state:"rust",kind:"pause"},select:{contactId:true,title:true}});
   for(const h of holds)if(h.contactId&&generalPause(h.title))skip.add(h.contactId);
   const queued = await prisma.officeReview.findMany({
-    where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord"]}},{state:{in:["afgehandeld","overgeslagen"]},updatedAt:{gte:recent}}]},
+    where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord","verzenden","onzeker"]}},{state:{in:["afgehandeld","overgeslagen","verzonden"]},updatedAt:{gte:recent}}]},
     select:{sourceKey:true}
   });
   return open

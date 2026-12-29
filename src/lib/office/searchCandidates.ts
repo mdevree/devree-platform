@@ -146,7 +146,14 @@ export async function shortlist(now: Date, only?: number) {
           body: true,
           direction: true,
           createdAt: true,
-          conversation: { select: { mauticContactId: true, waPhone: true } },
+          conversation: {
+            select: {
+              id: true,
+              status: true,
+              mauticContactId: true,
+              waPhone: true,
+            },
+          },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),

@@ -9,9 +9,15 @@ type Item = {
   state: string;
   version: number;
   projectId: string | null;
+  destination: {
+    channel: "E-mail" | "WhatsApp";
+    recipient: string;
+    subject: string;
+  } | null;
 };
 type Data = {
   items: Item[];
+  history?: { id: string; title: string; updatedAt: string }[];
   run: null | { at: string; created: number; errors: number };
 };
 const endpoint = "/api/opvolging/move";
@@ -20,19 +26,27 @@ const button =
 function Review({
   item,
   refresh,
+  report,
 }: {
   item: Item;
   refresh: () => Promise<void>;
+  report: (text: string) => void;
 }) {
   const [body, setBody] = useState(item.body),
     [checked, setChecked] = useState(false),
     [busy, setBusy] = useState(false),
+    [locked, setLocked] = useState(false),
     [error, setError] = useState("");
   const changed = body !== item.body,
     approved = item.state === "akkoord",
     stale = item.state === "herzien";
+  const to = item.destination;
+  const manual = item.title.endsWith(" · Bellen");
+  const waiting = item.state === "verzenden" || item.state === "onzeker";
   async function act(cmd: string) {
-    if (busy) return;
+    if (busy || locked || waiting) return;
+    if (cmd === "versturen" && (!to || !checked)) return;
+    report("");
     if (
       cmd === "herzien" &&
       !confirm(
@@ -48,6 +62,7 @@ function Review({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "zoekadvies",
+          ...(cmd === "versturen" ? to : {}),
           cmd,
           body,
           checked,
@@ -56,12 +71,24 @@ function Review({
         }),
       });
       if (!response.ok) {
+        if (cmd === "versturen") setLocked(true);
         setError(
           response.status === 409
             ? "De bron, versie of contacttijd vraagt controle. Vernieuw de lijst en beoordeel het voorstel opnieuw."
             : "Controleer de actuele status in Kantoor.",
         );
         return;
+      }
+      if (cmd === "versturen") {
+        setLocked(true);
+        const result = await response.json();
+        report(
+          result.status === "verzonden"
+            ? (to?.channel === "WhatsApp" ? "WhatsApp" : "Mautic") +
+                " heeft de verzending bevestigd. " +
+                item.title
+            : "Verzending niet bevestigd. Controleer het kanaal en verstuur niet opnieuw.",
+        );
       }
       if (cmd === "kopiëren") {
         const result = await response.json();
@@ -77,6 +104,7 @@ function Review({
       }
       await refresh();
     } catch {
+      if (cmd === "versturen") setLocked(true);
       setError(
         "Geen bevestiging ontvangen. Vernieuw de lijst voor je verdergaat.",
       );
@@ -107,81 +135,126 @@ function Review({
         )}
         <span>Versie {item.version}</span>
       </div>
-      <fieldset disabled={busy} className="space-y-3">
-        {stale ? (
-          <p role="status">
-            Dossier gewijzigd. Controleer de aanleiding opnieuw.
-          </p>
-        ) : (
-          <>
-            <textarea
-              className="block w-full rounded-lg border p-3"
-              aria-label="Persoonlijk concept"
-              rows={7}
-              maxLength={1800}
-              value={body}
-              onChange={(e) => {
-                setBody(e.target.value);
-                setChecked(false);
-              }}
-            />
-            {!approved && !changed && (
-              <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => setChecked(e.target.checked)}
-                  className="mt-1"
-                />
-                Ik heb de ontvanger, de contactafspraak, het laatste contact en
-                eventueel aanbod gecontroleerd.
-              </label>
-            )}
-            {approved && !changed && (
-              <p className="text-sm font-semibold">
-                Goedgekeurd voor handmatige opvolging. Er is niets verstuurd.
+      {waiting ? (
+        <p role="status" className="rounded-lg bg-amber-50 p-3">
+          {item.state === "onzeker"
+            ? "De verzending is onzeker."
+            : "De verzending wordt verwerkt."}{" "}
+          Controleer het gesprek of Mautic voordat je verdergaat. Er volgt geen
+          automatische tweede poging.
+        </p>
+      ) : (
+        <fieldset disabled={busy || locked} className="space-y-3">
+          {to && (
+            <div className="break-words rounded-lg bg-slate-50 p-3 text-sm">
+              <p>
+                Via{" "}
+                {to.channel === "E-mail" ? "Mautic" : "WhatsApp van kantoor"}{" "}
+                naar <strong>{to.recipient}</strong>
               </p>
-            )}
-          </>
-        )}
-        <div className="flex flex-wrap gap-2">
-          {changed ? (
-            <button
-              className={button}
-              disabled={!body.trim()}
-              onClick={() => act("bewaren")}
-            >
-              Nieuwe versie bewaren
-            </button>
+              {to.channel === "E-mail" && (
+                <>
+                  <p>Onderwerp · {to.subject}</p>
+                  <p>Realworks Standaard · bcc info@devreemakelaardij.nl</p>
+                </>
+              )}
+            </div>
+          )}
+          {!to && !manual && !approved && !stale && (
+            <p>
+              De ontvanger of bron kon niet worden bevestigd. Beoordeel dit
+              voorstel opnieuw.
+            </p>
+          )}
+          {stale ? (
+            <p role="status">
+              Dossier gewijzigd. Controleer de aanleiding opnieuw.
+            </p>
           ) : (
             <>
-              {!stale &&
-                (approved ? (
-                  <button className={button} onClick={() => act("kopiëren")}>
-                    Controleren en kopiëren
-                  </button>
-                ) : (
-                  <button
-                    className={button}
-                    disabled={!checked}
-                    onClick={() => act("akkoord")}
-                  >
-                    Akkoord voor handmatig gebruik
-                  </button>
-                ))}
-              <button className={button} onClick={() => act("herzien")}>
-                Opnieuw beoordelen
-              </button>
-              <button className={button} onClick={() => act("overslaan")}>
-                Overslaan
-              </button>
-              <button className={button} onClick={() => act("afgerond")}>
-                Al afgehandeld
-              </button>
+              <textarea
+                className="block w-full rounded-lg border p-3"
+                aria-label="Persoonlijk concept"
+                rows={7}
+                maxLength={1800}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  setChecked(false);
+                }}
+              />
+              {!approved && (to || (manual && !changed)) && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => setChecked(e.target.checked)}
+                    className="mt-1"
+                  />
+                  Ik heb de ontvanger, de contactafspraak, het laatste contact
+                  en eventueel aanbod gecontroleerd.
+                </label>
+              )}
+              {approved && !changed && (
+                <p className="text-sm font-semibold">
+                  Goedgekeurd voor handmatige opvolging. Er is niets verstuurd.
+                </p>
+              )}
             </>
           )}
-        </div>
-      </fieldset>
+          {to && (
+            <button
+              type="button"
+              className="w-full rounded-lg bg-emerald-900 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
+              disabled={!checked || !body.trim()}
+              onClick={() => act("versturen")}
+            >
+              {busy
+                ? "Bezig…"
+                : "Goedkeuren en versturen via " +
+                  (to.channel === "E-mail" ? "Mautic" : "WhatsApp")}
+            </button>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {changed ? (
+              <button
+                className={button}
+                disabled={!body.trim()}
+                onClick={() => act("bewaren")}
+              >
+                Nieuwe versie bewaren
+              </button>
+            ) : (
+              <>
+                {!stale &&
+                  (approved || manual) &&
+                  (approved ? (
+                    <button className={button} onClick={() => act("kopiëren")}>
+                      Controleren en kopiëren
+                    </button>
+                  ) : (
+                    <button
+                      className={button}
+                      disabled={!checked}
+                      onClick={() => act("akkoord")}
+                    >
+                      Akkoord voor handmatig gebruik
+                    </button>
+                  ))}
+                <button className={button} onClick={() => act("herzien")}>
+                  Opnieuw beoordelen
+                </button>
+                <button className={button} onClick={() => act("overslaan")}>
+                  Overslaan
+                </button>
+                <button className={button} onClick={() => act("afgerond")}>
+                  Al afgehandeld
+                </button>
+              </>
+            )}
+          </div>
+        </fieldset>
+      )}
       {error && (
         <p role="alert" className="text-sm text-red-700">
           {error}
@@ -192,6 +265,7 @@ function Review({
 }
 export function SearchReviews() {
   const [data, setData] = useState<Data | null>(null),
+    [notice, report] = useState(""),
     [error, setError] = useState(false);
   const refresh = useCallback(async () => {
     try {
@@ -222,9 +296,15 @@ export function SearchReviews() {
         </button>
       </div>
       <p className="text-sm">
-        Dagelijkse controle vanaf 08.00 uur. Na akkoord neem je zelf contact op
-        via het passende kanaal. Markeer het voorstel daarna als afgehandeld.
+        Dagelijkse controle vanaf 08.00 uur. Je kunt de tekst aanpassen.
+        Goedkeuren en versturen verzendt de getoonde tekst direct. Beladviezen
+        handel je zelf af.
       </p>
+      {notice && (
+        <p role="status" className="rounded-lg bg-white p-3">
+          {notice}
+        </p>
+      )}
       {error ? (
         <p role="alert">Zoekadviezen niet beschikbaar.</p>
       ) : !data ? (
@@ -244,11 +324,25 @@ export function SearchReviews() {
           )}
           {data.items.map((item) => (
             <Review
-              key={item.id + "-" + item.version}
+              key={JSON.stringify([item.id, item.version, item.destination])}
               item={item}
               refresh={refresh}
+              report={report}
             />
           ))}
+          {!!data.history?.length && (
+            <details className="text-sm">
+              <summary>Verzending bevestigd · afgelopen zeven dagen</summary>
+              {data.history.map((h) => (
+                <p key={h.id}>
+                  {new Date(h.updatedAt).toLocaleString("nl-NL", {
+                    timeZone: "Europe/Amsterdam",
+                  })}{" "}
+                  · {h.title}
+                </p>
+              ))}
+            </details>
+          )}
         </>
       )}
     </section>

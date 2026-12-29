@@ -2,6 +2,7 @@ import type { OfficeReview } from "@prisma/client";
 import { prisma } from "../prisma";
 import { reviewEmail } from "../listingSearch";
 import { Hold } from "../profile/serviceContext";
+import { sendSearch, target } from "./searchDelivery";
 import { assess, shortlist } from "./searchCandidates";
 import { localDay, localStamp } from "./time";
 import { DAY, validText } from "./moveRules";
@@ -10,6 +11,8 @@ import { insertReview, revise, Stale } from "./work";
 const kind = "zoekadvies",
   key = "last_search_review";
 const live = ["signaal", "akkoord", "herzien"];
+const claimed = ["verzenden", "onzeker"];
+const pending = [...live, ...claimed];
 type Checked = NonNullable<Awaited<ReturnType<typeof assess>>>;
 function card(c: Checked) {
   return {
@@ -44,7 +47,7 @@ export async function scanSearch(now = new Date()) {
       kind,
       ownerId: owner.id,
       OR: [
-        { state: { in: live } },
+        { state: { in: pending } },
         { sourceKey: { in: entries.map((x) => x.key) } },
         { updatedAt: { gte: new Date(+now - 14 * DAY) } },
       ],
@@ -87,7 +90,7 @@ export async function scanSearch(now = new Date()) {
           r.state !== "vervallen" &&
           (r.sourceKey === item.key ||
             (r.contactId === item.id &&
-              (live.includes(r.state) ||
+              (pending.includes(r.state) ||
                 +now - Number(r.updatedAt) < 14 * DAY))),
       )
     )
@@ -106,7 +109,7 @@ export async function scanSearch(now = new Date()) {
               contactId: item.id,
               state: { not: "vervallen" },
               OR: [
-                { state: { in: live } },
+                { state: { in: pending } },
                 { sourceKey: item.key },
                 { updatedAt: { gte: new Date(+now - 14 * DAY) } },
               ],
@@ -150,12 +153,13 @@ export async function scanSearch(now = new Date()) {
 export async function searchList() {
   const [items, run] = await Promise.all([
     prisma.officeReview.findMany({
-      where: { kind, state: { in: live } },
+      where: { kind, state: { in: pending } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         contactId: true,
         projectId: true,
+        sourceKey: true,
         title: true,
         body: true,
         evidence: true,
@@ -166,11 +170,31 @@ export async function searchList() {
     }),
     prisma.appSetting.findUnique({ where: { key } }),
   ]);
+  const candidates = items.some((r) => r.state === "signaal")
+    ? await shortlist(new Date())
+    : [];
+  const history = await prisma.officeReview.findMany({
+    where: {
+      kind,
+      state: "verzonden",
+      updatedAt: { gte: new Date(Date.now() - 7 * DAY) },
+    },
+    select: { id: true, title: true, updatedAt: true },
+    orderBy: { updatedAt: "desc" },
+    take: 20,
+  });
   return {
-    items: items.map(({ evidence, ...r }) => ({
-      ...r,
-      reason: evidence.slice(65),
-    })),
+    history,
+    items: items.map(({ evidence, sourceKey, ...r }) => {
+      const item = candidates.find(
+        (i) => i.key === sourceKey && i.id === r.contactId,
+      );
+      const destination =
+        item && r.state === "signaal"
+          ? target(item, r.title.split(" · ").at(-1) || "")
+          : null;
+      return { ...r, reason: evidence.slice(65), destination };
+    }),
     run: run?.value ?? null,
   };
 }
@@ -184,6 +208,8 @@ export function nextStep(
     !validText(d.body, 1800)
   )
     throw new Stale();
+  if (d.cmd === "versturen" && d.checked === true && r.state === "signaal")
+    return "verzenden";
   if (d.cmd === "bewaren" && r.state !== "herzien") return "signaal";
   if (d.body !== r.body) throw new Stale();
   if (d.cmd === "overslaan") return "overgeslagen";
@@ -205,7 +231,7 @@ export async function decideSearch(d: Record<string, unknown>) {
   let patch: Partial<Pick<OfficeReview, "body" | "title" | "evidence">> = {};
   let blocked = false;
   if (cmd === "bewaren") patch.body = String(d.body).trim();
-  if (["herzien", "akkoord", "kopiëren"].includes(cmd)) {
+  if (["herzien", "akkoord", "kopiëren", "versturen"].includes(cmd)) {
     const now = new Date(),
       item = (await shortlist(now, row.contactId)).find(
         (x) => x.key === row.sourceKey,
@@ -216,8 +242,13 @@ export async function decideSearch(d: Record<string, unknown>) {
       (cmd !== "herzien" && (card(c).evidence !== row.evidence || !c.window))
     )
       blocked = true;
+    if (cmd === "versturen" && c && item && !blocked) {
+      if (card(c).title !== row.title) throw new Stale();
+      return sendSearch(row, d, item, c, now);
+    }
     if (c && cmd === "herzien") patch = { ...card(c), body: c.body };
   }
+  if (cmd === "versturen" && blocked) patch.body = String(d.body);
   await prisma.$transaction((tx) =>
     revise(tx, row, reviewEmail, blocked ? "bron controleren" : cmd, {
       ...patch,
