@@ -7,7 +7,17 @@ test("agenda stopt vóór schrijven bij een anonieme webcode of een andere eigen
   const globals = globalThis as typeof globalThis & { prisma?: PrismaClient };
   const previous = globals.prisma;
   let hasCapture = false;
+  let proof = false, locks = 0, proofContact = 41;
   globals.prisma = {
+    appSetting: { findUnique: async ({where}:{where:{key:string}}) =>
+        where.key==="agenda_contact_import_lock" || proof ? {id:"lock"} : null },
+    $transaction: async (run: (tx:unknown)=>Promise<unknown>)=>run(globals.prisma),
+    $queryRaw: async (sql:TemplateStringsArray)=>{
+      if (sql[0].includes("dv_agenda_checked")) return [{contact_id:proofContact}];
+      assert.match(sql.join(""),/FOR UPDATE/);
+      locks++;
+      return [{id:"lock"}];
+    },
     agendaAfspraak: { findUnique: async () => appointment },
     realworksBackupCapture: { findMany: async () => hasCapture ? [{
       requestBodyPreview: JSON.stringify({ _systemid: "456", rcode: "123", firstname: "Ada", lastname: "Bron", email: "ada@example.invalid" }),
@@ -34,5 +44,15 @@ test("agenda stopt vóór schrijven bij een anonieme webcode of een andere eigen
   hasCapture = true;
   primary = { realworks_code: "123", firstname: "Ander", lastname: "Contact" };
   await assert.rejects(enrichAgendaAfspraak("appointment"), /verschillende Mautic-kaarten/);
+  assert.equal(locks,2);
+  proof=true;
+  Object.assign(appointment,{mauticContactId:41});
+  const before=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",async()=>{throw Error("Geen contactverrijking bij afspraakbewijs")});
+  assert.equal((await enrichAgendaAfspraak("appointment"))?.mauticContactId,41);
+  proofContact=42;
+  assert.equal(await enrichAgendaAfspraak("appointment"),null);
+  assert.equal(locks,2);
+  globalThis.fetch=before;
   assert.deepEqual(writes, []);
 });
