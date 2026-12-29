@@ -45,6 +45,15 @@ class MoveTests(unittest.TestCase):
     def test_quoted(self):
         text='akkoord\n\n> Ter beoordeling · Move · versie 1\n> https://kantoor.devreemakelaardij.nl/opvolging/move#demo'
         self.assertEqual(inbox.reply(self.answer(text),lambda *_:True)['feedback'],'akkoord')
+    def test_whatsapp_route(self):
+        text='akkoord\n\n> Ter beoordeling · WhatsApp · versie 3\n> https://kantoor.devreemakelaardij.nl/opvolging/move#demo'
+        self.assertEqual(inbox.reply(self.answer(text),lambda *_:True)['feedback'],'akkoord')
+        prompts=[]
+        def ask(prompt):
+            prompts.append(prompt)
+            return dict(decision='nakijken',subject='',body='',reason='controle')
+        editor.prepare(dict(id='x',version=2,info={'kanaal':'whatsapp'},feedback='korter',vorigeVersie='test'),ask)
+        self.assertTrue(prompts[0].startswith(editor.VIEWING))
     def test_no_escalation(self):
         job=dict(id='a',version=4,info={},feedback=None,vorigeVersie=None)
         result=editor.prepare(job,lambda _:dict(action='send',version=1,id='b',decision='concept',reason='ok',subject='test',body='voorbeeld'))

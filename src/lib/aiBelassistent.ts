@@ -1,3 +1,4 @@
+import {checkViewingCase,claimViewing,finishSend} from "./office/viewingCase";
 import {logChange} from "./office/audit";
 import {mayRelease,isViewing} from "./office/draft";
 import { reviewEmail } from "./listingSearch";
@@ -666,6 +667,7 @@ export async function sendFollowUpDraft(
   reviewedBy?: string | null,
   approvedBySession?: string | null,
   expectedUpdatedAt?: Date,
+  mailbox?: {caseId:string; version:number; actor:string},
 ) {
   const draft = await prisma.followUpDraft.findUnique({ where: { id } });
   if (!draft) throw new Error("Concept niet gevonden");
@@ -676,10 +678,16 @@ export async function sendFollowUpDraft(
   if (draft.channel !== "whatsapp") throw new Error("Alleen WhatsApp verzenden is nu ondersteund");
   if (!draft.recipientPhone) throw new Error("Geen telefoonnummer op concept");
 
-  if(!expectedUpdatedAt||!mayRelease(draft,approvedBySession,expectedUpdatedAt))throw new FollowUpDraftConflict("Een medewerker moet deze versie eerst goedkeuren.");
+  if(mailbox && (draft.purpose!=="bezichtiging_followup"||approvedBySession||mailbox.actor!==draft.reviewedBy||!["Mail info@devreemakelaardij.nl","Mail "+reviewEmail].includes(mailbox.actor)))throw new FollowUpDraftConflict("Geen geldige kantoorbeoordeling.");
+  if(!expectedUpdatedAt||!mayRelease(draft,approvedBySession||mailbox?.actor,expectedUpdatedAt))throw new FollowUpDraftConflict("Een medewerker moet deze versie eerst goedkeuren.");
+  let shared:Awaited<ReturnType<typeof checkViewingCase>>=null;
   if(isViewing(draft.purpose)){
+    try{shared=await checkViewingCase(draft);}catch{throw new FollowUpDraftConflict("Controleer de actuele versie en contacthistorie onder Opvolging.");}
+    if(mailbox&&(!shared?.viewingDraftId||shared.id!==mailbox.caseId||shared.version!==mailbox.version))throw new FollowUpDraftConflict("De beoordeling is gewijzigd.");
+    if(!shared?.viewingDraftId){
     const {viewingSafeToRelease}=await import("./office/checkViewing");
     if(!await viewingSafeToRelease(draft).catch(()=>false))throw new FollowUpDraftConflict("Afspraak, ontvanger of contacthistorie gewijzigd of niet verifieerbaar. Controleer de afspraak.");
+  }
   }
   const actor=approvedBySession||reviewedBy||"system";
   const search = draft.purpose === "zoekmelding";
@@ -693,6 +701,7 @@ export async function sendFollowUpDraft(
       where: { id, status: draft.status, updatedAt: draft.updatedAt, sentAt: null },
       data: { status: "sending" },
     });
+    if(row.count&&isViewing(draft.purpose))await claimViewing(tx,draft,actor,shared);
     if(row.count)await logChange(tx,"concept",id,actor,"verzendverzoek",draft,{...draft,status:"sending"},draft.agendaAfspraakId);
     return row;});
     if (!claim.count) throw new FollowUpDraftConflict("Dit concept wordt al verwerkt of is gewijzigd.");
@@ -759,6 +768,14 @@ export async function sendFollowUpDraft(
       ]);
       return updatedDraft;
     }
+    if(shared){
+      return await prisma.$transaction(async tx=>{
+        const sent=await tx.followUpDraft.update({where:{id,status:"sending"},data:{status:"sent",reviewedBy:actor,reviewedAt:draft.reviewedAt||sentAt,sentAt,waConversationId:conversation.id,waMessageId:message.id,deliveryError:null}});
+        await logChange(tx,"concept",id,actor,"verzonden",{...draft,status:"sending"},sent,draft.agendaAfspraakId);
+        await finishSend(tx,sent,actor);
+        return sent;
+      });
+    }
     const [sent]=await prisma.$transaction([updateDraft,sentLog]);
     return sent;
   } catch (error) {
@@ -778,6 +795,7 @@ export async function sendFollowUpDraft(
     }
     return prisma.$transaction(async tx=>{
       const next=await tx.followUpDraft.update({where:{id,status:"sending"},data:{status:sendAttempted?"uncertain":"failed",deliveryError:detail}});
+      if(shared)await finishSend(tx,next,actor);
       await logChange(tx,"concept",id,actor,next.status,{...draft,status:"sending"},next,draft.agendaAfspraakId);
       return next;
     });
@@ -789,8 +807,9 @@ async function openWhatsAppConversationForDraft(draft: { recipientPhone: string 
   if (!waPhone) throw new Error("Geen geldig WhatsApp-nummer");
   const existing = await prisma.waConversation.findFirst({ where: { waPhone } });
   if (existing) {
+    if(draft.mauticContactId&&existing.mauticContactId&&draft.mauticContactId!==existing.mauticContactId)throw new FollowUpDraftConflict("WhatsApp-gesprek hoort bij een andere relatie.");
     return prisma.waConversation.update({
-      where: { id: existing.id },
+      where: { id: existing.id,mauticContactId:existing.mauticContactId },
       data: {
         status: "OPEN",
         waName: existing.waName || draft.recipientName,

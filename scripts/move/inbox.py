@@ -80,7 +80,7 @@ def reply(m,check=verified):
     body=text
     for i,line in enumerate(lines):
         if line.startswith('>') and all(not x.strip() or x.startswith('>') for x in lines[i:]):
-            if 'Ter beoordeling · Move · versie ' in line and 'https://kantoor.devreemakelaardij.nl/opvolging/move#' in '\n'.join(lines[i:]):
+            if re.match(r'^>\s*Ter beoordeling · (?:Move|WhatsApp) · versie \d+\s*$',line) and 'https://kantoor.devreemakelaardij.nl/opvolging/move#' in '\n'.join(lines[i:]):
                 before='\n'.join(lines[:i]).strip()
                 body=re.sub(r'(?i)\n(?:Op [^\n]+ schreef [^\n]+:|On [^\n]+ wrote:)$','',before).strip()
             break

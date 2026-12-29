@@ -1,3 +1,4 @@
+import { measurements } from "@/lib/office/measurement";
 import { NextRequest, NextResponse } from "next/server";
 import { reviewEmail } from "@/lib/listingSearch";
 import {
@@ -28,8 +29,55 @@ const denied = () => json({ error: "Alleen voor de beoordelaar." }, 403);
 async function owner() {
   return (await whatsappMobileActor())?.email.toLowerCase() === reviewEmail;
 }
-export async function GET() {
-  return (await owner()) ? json(await list()) : denied();
+export async function GET(req: NextRequest) {
+  if (!(await owner())) return denied();
+  if (!req.nextUrl.searchParams.has("overzicht")) return json(await list());
+  const { getBezichtigingFollowUpLastRun } =
+    await import("@/lib/bezichtigingFollowUp");
+  const [items, run, stats] = await Promise.all([
+    list(),
+    getBezichtigingFollowUpLastRun(),
+    measurements().catch(() => null),
+  ]);
+  if (!run || typeof run !== "object" || Array.isArray(run))
+    return json({ items, run: null, stats });
+  const {
+    at,
+    enabled,
+    created,
+    skipped,
+    errors,
+    skippedCount,
+    errorCount,
+    reasons,
+    modelAssessments,
+    reused,
+  } = run;
+  const labels: Record<string, number> = {};
+  if (Array.isArray(skipped))
+    for (const r of skipped) {
+      if (
+        r &&
+        typeof r === "object" &&
+        !Array.isArray(r) &&
+        typeof r.reason === "string"
+      )
+        labels[r.reason] = (labels[r.reason] || 0) + 1;
+    }
+  return json({
+    items,
+    stats,
+    run: {
+      at,
+      enabled,
+      created,
+      skipped: skippedCount ?? (Array.isArray(skipped) ? skipped.length : 0),
+      errors: errorCount ?? (Array.isArray(errors) ? errors.length : 0),
+      reasons: reasons ?? labels,
+      modelAssessments,
+      reused,
+    },
+  });
 }
 export async function POST(req: NextRequest) {
   const header = req.headers.get("authorization");

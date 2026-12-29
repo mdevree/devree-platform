@@ -2317,6 +2317,15 @@ model MoveSource {
 }
 
 model MoveCase {
+  channelAdvice String?
+  adviceReason String? @db.Text
+  preferredChannel String?
+  preferredWindow String?
+  preferenceAt DateTime?
+  outcome String?
+  viewingSupply String? @db.Text
+  viewingDraftId String? @unique
+  viewingVersion DateTime?
   notBefore   DateTime?
   id          String    @id
   contactId   Int?      @unique
@@ -2347,4 +2356,18 @@ model MoveChange {
 
   @@id([caseId, version])
   @@map("move_changes")
+}
+
+// Short lived decision per source. Never store messages, customer names or AI prompts here.
+model ServiceDecision {
+  sourceKey String @id
+  hash String
+  token String
+  status String
+  nextCheck DateTime
+  marketQuery Json?
+  marketHash String?
+  expires DateTime
+  @@index([expires])
+  @@map("service_decisions")
 }

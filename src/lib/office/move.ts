@@ -1,3 +1,11 @@
+import { channels, periods, outcomes, windowFits } from "./channel";
+import {
+  original,
+  viewingContext,
+  otherViewing,
+  updateOriginal,
+  unchangedLinks,
+} from "./viewingCase";
 import type { MoveCase, MoveSource, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
@@ -18,65 +26,12 @@ import {
   validText,
 } from "./moveRules";
 import { localDay } from "./time";
-import type { Db } from "./audit";
 import { Stale } from "./work";
 
 type Input = Record<string, unknown>;
-type Patch = Partial<
-  Pick<
-    MoveCase,
-    | "state"
-    | "due"
-    | "subject"
-    | "body"
-    | "feedback"
-    | "reason"
-    | "until"
-    | "contextHash"
-    | "notBefore"
-  >
->;
-const clean = {
-  subject: null,
-  body: null,
-  feedback: null,
-  contextHash: null,
-  until: null,
-};
-const pending = ["wachten", "schrijven", "controle", "nakijken"];
+import { audit, revise, change, clean, pending } from "./caseStore";
 const norm = (s: string | null) => s?.trim().toLowerCase().replace(/\s+/g, " ");
 const office = "info@devreemakelaardij.nl";
-async function audit(tx: Db, c: MoveCase, actor: string, action: string) {
-  const { id, version, ...snapshot } = c;
-  await tx.moveChange.create({
-    data: {
-      caseId: id,
-      version,
-      actor,
-      action,
-      snapshot: JSON.parse(JSON.stringify({ ...snapshot, notice: undefined })),
-    },
-  });
-}
-async function revise(
-  tx: Db,
-  c: MoveCase,
-  actor: string,
-  action: string,
-  patch: Patch,
-) {
-  const touched = await tx.moveCase.updateMany({
-    where: { id: c.id, version: c.version, state: c.state },
-    data: { ...patch, notice: null, version: { increment: 1 } },
-  });
-  if (touched.count !== 1) throw new Stale();
-  const next = await tx.moveCase.findUniqueOrThrow({ where: { id: c.id } });
-  await audit(tx, next, actor, action);
-  return next;
-}
-function change(c: MoveCase, actor: string, action: string, patch: Patch) {
-  return prisma.$transaction((tx) => revise(tx, c, actor, action, patch));
-}
 async function link(
   src: Pick<
     MoveSource,
@@ -225,7 +180,17 @@ export async function ingest(d: Input) {
       "Kopie van een aanvraag. Afspraak en bezoek zijn nog onbekend.";
     const state = problem ? "nakijken" : "wachten";
     const id = current?.id || randomUUID();
-    if (current) {
+    if (current?.viewingDraftId) {
+      // Preserve the actual WhatsApp draft and any staff feedback. Never reuse an earlier permission.
+      await revise(tx, current, "Move", "ontvangen bij bezichtiging", {
+        state: "nakijken",
+        contextHash: null,
+        until: null,
+        due: new Date(Math.max(Date.now(), Number(current.notBefore))),
+        reason:
+          "Er is ook een Move-aanvraag. Controleer het bestaande WhatsApp-concept en vraag zo nodig een nieuwe beoordeling aan.",
+      });
+    } else if (current) {
       const open = pending.includes(current.state);
       const nextDue = Math.max(
         Number(current.notBefore),
@@ -233,6 +198,9 @@ export async function ingest(d: Input) {
       );
       await revise(tx, current, "Move", "ontvangen", {
         ...clean,
+        channelAdvice: null,
+        adviceReason: null,
+        outcome: current.outcome === "Afmelding" ? "Afmelding" : null,
         state: current.state === "nakijken" ? "nakijken" : state,
         reason: current.state === "nakijken" ? current.reason : reason,
         due: new Date(nextDue),
@@ -259,7 +227,18 @@ export async function ingest(d: Input) {
 
 async function sources(c: MoveCase) {
   const closed = await prisma.moveChange.findFirst({
-    where: { caseId: c.id, action: { in: ["verzonden", "overslaan"] } },
+    where: {
+      caseId: c.id,
+      action: {
+        in: [
+          "verzonden",
+          "overslaan",
+          "Handmatig Bellen",
+          "Handmatig E-mail",
+          "Handmatig WhatsApp",
+        ],
+      },
+    },
     orderBy: { version: "desc" },
   });
   return prisma.moveSource.findMany({
@@ -271,9 +250,18 @@ async function sources(c: MoveCase) {
   });
 }
 async function context(c: MoveCase, now = new Date(), inspect = false) {
+  if (c.outcome === "Afmelding")
+    throw new Hold(
+      "Deze klant heeft zich afgemeld. Controleer het contactprofiel.",
+    );
   if (c.notBefore && c.notBefore > now) throw new Hold("Wachttijd nog actief.");
   if (!c.contactId)
     throw new Hold("Geen eenduidige koppeling. Controleer Realworks.");
+  if (c.viewingDraftId) throw new Stale();
+  if (await otherViewing(prisma, c.contactId))
+    throw new Hold(
+      "Er bestaat al een opvolging voor een eigen bezichtiging. Controleer die eerst.",
+    );
   const rows = await sources(c);
   const all = rows.filter(
     (r, i) => rows.findIndex((x) => x.sourceKey === r.sourceKey) === i,
@@ -345,6 +333,7 @@ async function context(c: MoveCase, now = new Date(), inspect = false) {
     all[0].emailHash,
     items.map((r) => r.woning),
     now,
+    c,
   );
   if (
     items.some(
@@ -381,6 +370,7 @@ async function context(c: MoveCase, now = new Date(), inspect = false) {
     ),
   };
   return {
+    advice: profile.advice,
     hash: digest([profile.hash, items, previous]),
     info,
     urls: info.paginas.map((p) => p.url),
@@ -416,7 +406,7 @@ export async function claim() {
     orderBy: { due: "asc" },
   });
   if (!c) return null;
-  const rows = await sources(c);
+  const rows = c.viewingDraftId ? [] : await sources(c);
   const last = Math.max(...rows.map((r) => +r.due));
   if (last > +now) {
     const long = last - Math.min(...rows.map((r) => +r.due)) > 7 * DAY;
@@ -441,8 +431,21 @@ export async function claim() {
       throw new Hold(
         "Schrijven is drie keer niet afgerond. Controleer Umbrel.",
       );
-    const x = await context(c, now);
+    const x = c.viewingDraftId
+      ? await viewingContext(c)
+      : await context(c, now);
+    if (x.advice.channelAdvice !== (c.viewingDraftId ? "WhatsApp" : "E-mail")) {
+      await change(c, "Kantoor", "kanaal controleren", {
+        ...x.advice,
+        state: "nakijken",
+        until: null,
+        reason:
+          "Controleer het voorgestelde kanaal en de contactafspraak. Handel zo nodig persoonlijk af.",
+      });
+      return null;
+    }
     const next = await change(c, "Umbrel", "schrijfopdracht", {
+      ...x.advice,
       state: "schrijven",
       due: new Date(Date.now() + 15 * 60000),
       contextHash: x.hash,
@@ -452,10 +455,20 @@ export async function claim() {
       version: next.version,
       info: x.info,
       feedback: c.feedback,
-      vorigeVersie: c.body,
+      vorigeVersie: "d" in x ? x.d.body : c.body,
     };
   } catch (e) {
-    if (e instanceof Stale) throw e;
+    if (e instanceof Stale) {
+      const live = await prisma.moveCase.findUnique({ where: { id: c.id } });
+      if (live?.version === c.version)
+        await hold(
+          c,
+          new Hold(
+            "Het gekoppelde concept wijkt af. Controleer het oorspronkelijke dossier.",
+          ),
+        );
+      return null;
+    }
     await hold(c, e);
     return null;
   }
@@ -468,6 +481,27 @@ export async function draft(c: MoveCase, data: Input, actor: string) {
   if (!validText(reason, 700)) throw new Stale();
   if (remote && data.decision === "nakijken") {
     await change(c, actor, "nakijken", { ...clean, state: "nakijken", reason });
+    return;
+  }
+  if (c.viewingDraftId) {
+    const x = await viewingContext(c);
+    if (
+      c.contextHash !== x.hash ||
+      typeof body !== "string" ||
+      !unchangedLinks(x.d.body, body) ||
+      (remote && data.decision !== "concept")
+    ) {
+      if (!remote) throw new Stale();
+      await hold(
+        c,
+        new Hold("Dossier of link gewijzigd. Controleer het WhatsApp-concept."),
+      );
+      return;
+    }
+    await updateOriginal(c, x.d, actor, "draft", body, {
+      hash: x.hash,
+      reason: remote ? reason : c.reason,
+    });
     return;
   }
   const x = await context(c);
@@ -557,6 +591,48 @@ async function internal(subject: string, text: string, notice?: string) {
   if (!sent.accepted?.length) throw new Error();
 }
 async function deliver(c: MoveCase, actor: string) {
+  if (!windowFits(c, new Date())) {
+    await hold(
+      c,
+      new Hold(
+        "Buiten het afgesproken dagdeel. Vraag een nieuwe beoordeling aan.",
+      ),
+    );
+    return "geblokkeerd";
+  }
+  if (c.viewingDraftId) {
+    if (c.state !== "controle" || !c.until || c.until <= new Date())
+      throw new Stale();
+    const d = await original(c);
+    const approved = await updateOriginal(c, d, actor, "approved", d.body);
+    const { sendFollowUpDraft, FollowUpDraftConflict } =
+      await import("../aiBelassistent");
+    const fromMail = actor.startsWith("Mail ");
+    try {
+      const sent = await sendFollowUpDraft(
+        approved.id,
+        actor,
+        fromMail ? null : actor,
+        approved.updatedAt,
+        fromMail ? { caseId: c.id, version: c.version + 1, actor } : undefined,
+      );
+      return sent.status === "sent"
+        ? "verzonden"
+        : sent.status === "uncertain"
+          ? "onzeker"
+          : "geblokkeerd";
+    } catch (e) {
+      if (!(e instanceof FollowUpDraftConflict)) throw e;
+      const latest = await versioned({ id: c.id, version: c.version + 1 });
+      await hold(
+        latest,
+        new Hold(
+          "WhatsApp niet verstuurd. Controleer de afspraak, de ontvanger en het nieuwste contact.",
+        ),
+      );
+      return "geblokkeerd";
+    }
+  }
   if (
     !c.subject ||
     !c.body ||
@@ -571,6 +647,7 @@ async function deliver(c: MoveCase, actor: string) {
     await checkTemplate();
     x = await context(c);
     if (
+      x.advice.channelAdvice !== "E-mail" ||
       !approvedVersion(c, c.version, x.hash, new Date()) ||
       !validCopy(c.subject, c.body, x.urls)
     )
@@ -630,14 +707,100 @@ async function deliver(c: MoveCase, actor: string) {
   return "verzonden";
 }
 export async function act(c: MoveCase, d: Input, actor: string) {
-  if (!pending.includes(c.state)) throw new Stale();
   const a = d.action;
+  if (
+    a === "outcome" &&
+    c.contactId &&
+    ["verzonden", "gesloten", "wachten"].includes(c.state) &&
+    !c.viewingDraftId
+  ) {
+    const last = await prisma.moveChange.findFirst({
+      where: {
+        caseId: c.id,
+        action: {
+          in: [
+            "verzonden",
+            "WhatsApp verzonden",
+            "overslaan",
+            "WhatsApp overgeslagen",
+            "ontvangen",
+            "Handmatig Bellen",
+            "Handmatig E-mail",
+            "Handmatig WhatsApp",
+          ],
+        },
+      },
+      orderBy: { version: "desc" },
+    });
+    if (
+      !last ||
+      (!last.action.includes("verzonden") &&
+        !last.action.startsWith("Handmatig ")) ||
+      !outcomes.includes(String(d.outcome))
+    )
+      throw new Stale();
+    await change(c, actor, "resultaat", { outcome: String(d.outcome) });
+    return "bewaard";
+  }
+  if (!pending.includes(c.state) || (c.outcome === "Afmelding" && a !== "skip"))
+    throw new Stale();
+  if (a === "preference" && c.contactId) {
+    const channel = String(d.channel || ""),
+      slot = String(d.period || "");
+    if (
+      (channel && !channels.some((x) => x === channel)) ||
+      (slot && !periods.includes(slot))
+    )
+      throw new Stale();
+    const keep = c.state === "wachten";
+    await change(c, actor, "klantvoorkeur", {
+      preferredChannel: channel || null,
+      preferredWindow: slot || null,
+      preferenceAt: new Date(),
+      channelAdvice: channel || null,
+      adviceReason: "Klantvoorkeur bijgewerkt door kantoor.",
+      until: null,
+      contextHash: null,
+      state: "wachten",
+      due: keep ? c.due : new Date(Math.max(Date.now(), Number(c.notBefore))),
+      reason: "Klantvoorkeur bijgewerkt. Een eerder akkoord is vervallen.",
+    });
+    return "wachten";
+  }
+  if (a === "manual" && c.contactId) {
+    const channel = String(d.channel || ""),
+      outcome = String(d.outcome);
+    if (!channels.some((ch) => ch === channel) || !outcomes.includes(outcome))
+      throw new Stale();
+    if (c.viewingDraftId) {
+      const orig = await original(c);
+      await updateOriginal(c, orig, actor, "rejected", orig.body, undefined, {
+        channel,
+        outcome,
+      });
+    } else
+      await change(c, actor, "Handmatig " + channel, {
+        state: "gesloten",
+        until: null,
+        outcome,
+        reason: "Persoonlijk afgehandeld via " + channel + ".",
+        notBefore: new Date(
+          Math.max(Number(c.notBefore), Date.now() + 14 * DAY),
+        ),
+      });
+    return "gesloten";
+  }
   if (a === "send") return deliver(c, actor);
   if (a === "edit") {
     await draft(c, d, actor);
     return "bewaard";
   }
   if (a === "skip") {
+    if (c.viewingDraftId) {
+      const d = await original(c);
+      await updateOriginal(c, d, actor, "rejected", d.body);
+      return "overgeslagen";
+    }
     await change(c, actor, "overslaan", {
       state: "gesloten",
       until: null,
@@ -650,7 +813,7 @@ export async function act(c: MoveCase, d: Input, actor: string) {
   const feedback = a === "rewrite" ? String(d.feedback ?? "").trim() : null;
   if (a === "rewrite" && (!feedback || feedback.length > 1500))
     throw new Stale();
-  const rows = await sources(c);
+  const rows = c.viewingDraftId ? [] : await sources(c);
   const notBefore = new Date(
     Math.max(Number(c.notBefore), Date.now() + (a === "wait" ? 2 * DAY : 0)),
   );
@@ -659,7 +822,7 @@ export async function act(c: MoveCase, d: Input, actor: string) {
     state: "wachten",
     notBefore,
     due: new Date(earliest),
-    feedback,
+    feedback: feedback || (a === "wait" ? c.feedback : null),
     until: null,
     contextHash: null,
     reason:
@@ -714,22 +877,41 @@ export async function notify() {
     )
       return "gewijzigd";
     await internal(
-      "Move · controle nodig · " + check.id.slice(0, 8),
-      "Controleer deze aanvraag in Kantoor. Er is geen klantmail klaargezet.\n\n" +
+      (check.viewingDraftId ? "Bezichtiging · " : "Move · ") +
+        "controle nodig · " +
+        check.id.slice(0, 8),
+      "Controleer de opvolging in Kantoor. Er is geen bericht vrijgegeven.\n\n" +
         check.reason +
+        (check.channelAdvice
+          ? "\n\nAdvies " + check.channelAdvice + " · " + check.adviceReason
+          : "") +
         "\n\nhttps://kantoor.devreemakelaardij.nl/opvolging/move#" +
         check.id,
     );
     return "controle gemeld";
   }
   let x;
+  let copy = c;
   try {
-    x = await context(c);
-    if (
-      !approvedVersion(c, c.version, x.hash, new Date()) ||
-      !validCopy(c.subject, c.body, x.urls)
-    )
-      throw new Hold("Dossier is veranderd. Controleer en vernieuw.");
+    if (c.viewingDraftId) {
+      const v = await viewingContext(c);
+      x = { name: v.name, recipient: v.recipient };
+      if (
+        v.advice.channelAdvice !== "WhatsApp" ||
+        !approvedVersion(c, c.version, v.hash, new Date())
+      )
+        throw new Hold("Dossier gewijzigd. Controleer het WhatsApp-concept.");
+      copy = { ...c, body: v.d.body };
+    } else {
+      const m = await context(c);
+      x = m;
+      if (
+        m.advice.channelAdvice !== "E-mail" ||
+        !approvedVersion(c, c.version, m.hash, new Date()) ||
+        !validCopy(c.subject, c.body, m.urls)
+      )
+        throw new Hold("Dossier is veranderd. Controleer en vernieuw.");
+    }
   } catch (e) {
     await hold(c, e);
     return "geblokkeerd";
@@ -751,8 +933,13 @@ export async function notify() {
     return "gewijzigd";
   try {
     await internal(
-      "Ter controle · Move · " + c.id.slice(0, 8) + " · v" + c.version,
-      noticeText(c, x.name + " <" + x.recipient + ">"),
+      (c.viewingDraftId
+        ? "Ter controle · WhatsApp bezichtiging · "
+        : "Ter controle · Move · ") +
+        c.id.slice(0, 8) +
+        " · v" +
+        c.version,
+      noticeText(copy, x.name + " <" + x.recipient + ">"),
       notice,
     );
   } catch {
@@ -767,12 +954,31 @@ export async function notify() {
   return "intern aangeboden";
 }
 export async function list() {
-  const rows = await prisma.moveCase.findMany({
-    where: { state: { not: "gekoppeld" } },
+  const archived = ["gesloten", "verzonden"];
+  const recent = await prisma.moveCase.findMany({
+    where: { state: { in: archived } },
     orderBy: { updatedAt: "desc" },
     take: 100,
+    select: { id: true },
+  });
+  const rows = await prisma.moveCase.findMany({
+    where: {
+      OR: [
+        { state: { notIn: [...archived, "gekoppeld"] } },
+        { id: { in: recent.map((r) => r.id) }, state: { in: archived } },
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
     select: {
       id: true,
+      channelAdvice: true,
+      adviceReason: true,
+      preferredChannel: true,
+      preferredWindow: true,
+      preferenceAt: true,
+      outcome: true,
+      viewingDraftId: true,
+      viewingVersion: true,
       contactId: true,
       version: true,
       reason: true,
@@ -804,7 +1010,7 @@ export async function list() {
           take: 20,
           select: { version: true, action: true, actor: true, createdAt: true },
         }),
-        c.state === "controle" && c.contactId
+        !c.viewingDraftId && c.state === "controle" && c.contactId
           ? prisma.realworksSearcher.findFirst({
               where: {
                 mauticContactId: c.contactId,
@@ -819,6 +1025,38 @@ export async function list() {
             })
           : null,
       ]);
+      if (c.viewingDraftId) {
+        const d = await prisma.followUpDraft.findUnique({
+          where: { id: c.viewingDraftId },
+          select: {
+            recipientPhone: true,
+            recipientName: true,
+            body: true,
+            agendaAfspraakId: true,
+            updatedAt: true,
+          },
+        });
+        const meeting = d?.agendaAfspraakId
+          ? await prisma.agendaAfspraak.findUnique({
+              where: { id: d.agendaAfspraakId },
+              select: {
+                agbegin: true,
+                project: { select: { woningAdres: true } },
+              },
+            })
+          : null;
+        return {
+          ...c,
+          events,
+          changes,
+          meeting,
+          body: d?.body || null,
+          recipient:
+            d && c.viewingVersion && +c.viewingVersion === +d.updatedAt
+              ? { clientName: d.recipientName, clientEmail: d.recipientPhone }
+              : null,
+        };
+      }
       return { ...c, events, changes, recipient };
     }),
   );
@@ -833,6 +1071,10 @@ export async function inspect() {
   return Promise.all(
     cases.map(async (c) => {
       try {
+        if (c.viewingDraftId) {
+          const v = await viewingContext(c);
+          return { due: c.due, context: true, kanaal: v.info.kanaal };
+        }
         const x = await context(c, new Date(), true);
         return {
           due: c.due,

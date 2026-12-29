@@ -1,12 +1,16 @@
+import {planViewing,bindViewing} from "./office/viewingCase";
+import {Hold} from "./profile/serviceContext";
+import {Stale} from "./office/work";
 import {heldAppointments} from "./office/hold";
 import {logChange} from "./office/audit";
-import { createHash } from "node:crypto";
+import {evaluateOnce} from "./office/decision";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { enrichAgendaAfspraak } from "@/lib/agendaEnrich";
 import { isIndividueleBezichtiging } from "./systemDataQuality";
 import { normalizePhoneNumber, toWhatsAppJid } from "@/lib/phone";
-import { findWoningByRealworksId } from "./wordpressWoning";
+import { listingBasis } from "./office/supply";
+import {digest} from "./office/moveRules";
 import { linksIn, officePage } from "./whatsappResourceLinks";
 import { replyResources } from "./whatsappRecommendationContext";
 import { generateWhatsAppReplySuggestion, selectWhatsAppReplyGenerator } from "./whatsappReplyGenerator";
@@ -62,6 +66,7 @@ export async function getBezichtigingFollowUpSettings(): Promise<BezichtigingFol
 }
 
 export type SkipReason =
+  | "andere_opvolging_actief"
   | "afspraak_met_eigen_vervolg"
   | "geen_bezichtiging"
   | "geannuleerd"
@@ -207,6 +212,8 @@ export function metRcode(url: string, agrcode: string | null, enabled: boolean):
 }
 
 export interface PrepareRunResult {
+  modelAssessments:number;
+  reused:number;
   ok: boolean;
   enabled: boolean;
   dryRun: boolean;
@@ -314,9 +321,6 @@ export async function verzamelSignals(afspraak: {
   };
 }
 
-// A quiet dossier is reconsidered when its inputs change, and at least twice a day for new market listings.
-const quietUntil = new Map<string, number>();
-
 export async function prepareBezichtigingFollowUpDrafts(options?: {
   dryRun?: boolean;
   now?: Date;
@@ -325,11 +329,8 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
   const dryRun = options?.dryRun === true;
   const settings = await getBezichtigingFollowUpSettings();
   const venster = berekenVenster(now, settings);
-  for (const [key, until] of quietUntil) {
-    if (until <= now.getTime()) quietUntil.delete(key);
-  }
-
   const result: PrepareRunResult = {
+    modelAssessments:0,reused:0,
     ok: true,
     enabled: settings.enabled,
     dryRun,
@@ -345,6 +346,7 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
     return result;
   }
 
+  if(!dryRun)await prisma.serviceDecision.deleteMany({where:{expires:{lt:now}}});
   const afspraken = await prisma.agendaAfspraak.findMany({
     where: {
       agbegin: { gte: venster.from, lte: venster.to },
@@ -475,42 +477,37 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
         continue;
       }
       const code = afspraak.project?.realworksId || afspraak.agobjcode;
-      const listing = code ? await findWoningByRealworksId(code) : null;
-      if (listing?.errorStatus) throw Error("Woninginformatie tijdelijk niet beschikbaar");
-      const acf = listing?.woning?.acf;
-      const address = (acf?.straat && acf.huisnummer ? acf.straat + " " + acf.huisnummer : afspraak.project?.woningAdres) || "";
-      const priceChange = werkdagen >= 3 && acf?.straat && acf.huisnummer && acf.plaats && acf.koopsom && acf.status?.toLowerCase() === "beschikbaar"
-        ? await prisma.realworksObjectMutation.findFirst({
-            where: { street: acf.straat, houseNumber: String(acf.huisnummer), city: acf.plaats,
-              mutationDate: { gt: when, lte: now } },
-            orderBy: [{ mutationDate: "desc" }, { receivedAt: "desc" }],
-            select: { mutationType: true, askingPrice: true },
-          }) : null;
-      const price = priceChange?.mutationType === "price_changed" && priceChange.askingPrice === Number(acf?.koopsom)
-        ? priceChange.askingPrice : undefined;
+      const basis=await listingBasis(code,when,afspraak.project?.woningAdres||null,now);
+      const address=basis.address,price=werkdagen>=3?basis.price:undefined;
       const resources = await replyResources({ mauticContactId: afspraak.mauticContactId, conversationId: null }, [report], address);
       const hasSearch = !!(resources.preferences?.length || resources.locations?.length || resources.budgets?.length);
       if (!report && !price && !hasSearch) {
         result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
         continue;
       }
+      const plan=await planViewing(afspraak.mauticContactId!,telefoon!,report,now);
+      if(!plan){
+        result.skipped.push({afspraakId:afspraak.id,systemid:afspraak.systemid,reason:"andere_opvolging_actief"});
+        continue;
+      }
       const generator = selectWhatsAppReplyGenerator("office");
       if (!generator) throw Error("Conceptgenerator niet ingesteld");
       const contactNaam = afspraak.contactNaam || afspraak.lead?.naam || "";
       const naam = contactNaam.includes("@") ? "" : contactNaam;
-      const viewing = { woning: address, bezichtigdOp: localDate(when), vandaag: localDate(now),
+      const viewing = { klantcontext:plan.facts, woning: address, bezichtigdOp: localDate(when), vandaag: localDate(now),
           verslag: report, naam, prijswijziging: price || undefined, binnenBedenktijd: werkdagen < 3 };
-      const fingerprint = createHash("sha256").update(JSON.stringify([afspraak.id, viewing, resources])).digest("hex");
-      if (!dryRun && quietUntil.has(fingerprint)) {
+      let market:object={};
+      const suggestion=await evaluateOnce({appointment:afspraak.id,now,report,dryRun,resources,
+        capture:(query,marketHash)=>{market={query,marketHash};},
+        evidence:[basis.hash,report,telefoon,plan.advice,afspraak.mauticContactId,when,address,naam,price,viewing.binnenBedenktijd,viewing.klantcontext],
+        generate:context=>{result.modelAssessments++;return generateWhatsAppReplySuggestion(generator,{inbound:[],resources:context,viewing});}});
+      if(!suggestion)result.reused++;
+      if(!suggestion?.body){
         result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
         continue;
       }
-      const suggestion = await generateWhatsAppReplySuggestion(generator, { inbound: [], resources, viewing });
-      if (!suggestion.body) {
-        if (!dryRun) quietUntil.set(fingerprint, now.getTime() + 6 * 3_600_000);
-        result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid, reason: "geen_concrete_aanleiding" });
-        continue;
-      }
+      const own=resources.homes.some(h=>suggestion.body.includes(h.url)||suggestion.body.toLowerCase().includes(h.title.toLowerCase()))?digest(resources.homes):undefined;
+      const supply=JSON.stringify({hash:basis.hash,own,...market});
       let body = suggestion.body;
       const links = [...new Set(linksIn(body))].map(url => {
         const item = [...resources.homes, ...resources.pages].find(resource => resource.url === url);
@@ -547,11 +544,14 @@ export async function prepareBezichtigingFollowUpDrafts(options?: {
           createdBy: BEZICHTIGING_FOLLOWUP_CREATED_BY,
         },
       });
+      await bindViewing(tx,created,{...plan,supply},["Eigen bezichtiging",address||afspraak.project?.name,localDate(when)].filter(Boolean).join(" · ")+". "+(report?"Verslag beschikbaar. ": "")+(price?"Gewijzigde vraagprijs gecontroleerd. ":"")+(hasSearch?"Zoekprofiel aanwezig. ":"")+"Controleer de actuele aanleiding.");
       await logChange(tx,"concept",created.id,"system","voorbereid",null,created,afspraak.id);
       return created;});
       result.created.push({ draftId: draft.id, afspraakId: afspraak.id, recipientName: naam || null });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      if(err instanceof Hold||err instanceof Stale){
+        result.skipped.push({afspraakId:afspraak.id,systemid:afspraak.systemid,reason:err instanceof Hold?"contacthistorie_beoordelen":"andere_opvolging_actief"});
+      } else if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
         // Race met een parallelle run; de unique op (agendaAfspraakId, purpose) hield het tegen.
         result.skipped.push({ afspraakId: afspraak.id, systemid: afspraak.systemid ?? null, reason: "al_concept_voor_afspraak" });
       } else {
@@ -575,6 +575,9 @@ async function schrijfLastRun(result: PrepareRunResult, dryRun: boolean) {
     windowFrom: result.windowFrom,
     windowTo: result.windowTo,
     created: result.created.length,
+    modelAssessments:result.modelAssessments,reused:result.reused,
+    skippedCount:result.skipped.length,errorCount:result.errors.length,
+    reasons:result.skipped.reduce<Record<string,number>>((acc,s)=>{acc[s.reason]=(acc[s.reason]||0)+1;return acc;},{}),
     skipped: result.skipped.slice(0, 50),
     errors: result.errors.slice(0, 20),
   };

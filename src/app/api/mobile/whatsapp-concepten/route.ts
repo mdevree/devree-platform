@@ -1,3 +1,4 @@
+import { syncedEdit } from "@/lib/office/viewingCase";
 import {heldAppointments} from "@/lib/office/hold";
 import {logChange} from "@/lib/office/audit";
 import {visiblePurposes} from "@/lib/office/draft";
@@ -141,6 +142,7 @@ async function write(req: NextRequest, send: boolean) {
       include: officeFollowupInclude,
       data: { body, ...(send ? { status: "approved", reviewedBy: actor.email, reviewedAt: new Date() } : {status:"draft",reviewedBy:null,reviewedAt:null}), updatedAt:new Date(Math.max(Date.now(),+original.updatedAt+1)) },
     });
+    await syncedEdit(tx,original,next,actor.email);
     await logChange(tx,"concept",original.id,actor.id,send?"approved":"draft",original,next,original.agendaAfspraakId);
     return next;});
     if (!send) return response({ draft: followupView(updated) });

@@ -1,3 +1,6 @@
+import { searchContactByPhone } from "../mautic";
+import { advise, type Preference } from "../office/channel";
+import { toWhatsAppJid } from "../phone";
 import { prisma } from "../prisma";
 import {
   getMauticNotesPage,
@@ -14,26 +17,45 @@ import { digest, DAY, emailDigest } from "../office/moveRules";
 import { replyResources } from "../whatsappRecommendationContext";
 
 export class Hold extends Error {}
-export async function identity(id: number, emailHash: string) {
+type Destination = string | { phone: string };
+export async function identity(id: number, emailHash: Destination) {
   const { contact } = await newsletterMautic<{
     contact: Record<string, unknown>;
   }>("/api/contacts/" + id);
   const c = mapMauticContactFull(contact);
-  if (
-    c.id !== id ||
-    !c.email ||
-    emailDigest(c.email) !== emailHash ||
-    !/^[^\s@,;<>]+@[^\s@,;<>]+$/.test(c.email)
-  )
-    throw new Hold("Controleer het e-mailadres in Mautic.");
-  const hits = await exactMauticContacts("email", c.email.trim());
-  if (hits.length !== 1 || Number(hits[0].id) !== id)
-    throw new Hold("Controleer een mogelijk gedeeld e-mailadres.");
+  if (c.id !== id) throw new Hold("Contact niet bevestigd.");
+  if (typeof emailHash !== "string") {
+    const jid = toWhatsAppJid(emailHash.phone);
+    if (!jid || ![c.mobile, c.phone].some((v) => v && toWhatsAppJid(v) === jid))
+      throw new Hold("WhatsApp-ontvanger wijkt af van het profiel.");
+    const [unique, conflict] = await Promise.all([
+      searchContactByPhone(emailHash.phone, true),
+      prisma.waConversation.findFirst({
+        where: { waPhone: jid, mauticContactId: { not: id } },
+        select: { id: true },
+      }),
+    ]);
+    if (unique?.id !== id || conflict)
+      throw new Hold(
+        "Controleer het WhatsApp-nummer en de gekoppelde relatie.",
+      );
+  } else {
+    if (
+      c.id !== id ||
+      !c.email ||
+      emailDigest(c.email) !== emailHash ||
+      !/^[^\s@,;<>]+@[^\s@,;<>]+$/.test(c.email)
+    )
+      throw new Hold("Controleer het e-mailadres in Mautic.");
+    const hits = await exactMauticContacts("email", c.email.trim());
+    if (hits.length !== 1 || Number(hits[0].id) !== id)
+      throw new Hold("Controleer een mogelijk gedeeld e-mailadres.");
+  }
   if (!Array.isArray(contact.doNotContact) || contact.doNotContact.length)
     throw new Hold("Controleer de contactblokkade in Mautic.");
   if (c.realworksCode || c.realworksSystemId)
     await verifyViewingRelation(c.realworksCode, c.realworksSystemId, id, true);
-  return { ...c, email: c.email };
+  return { ...c, email: c.email || "" };
 }
 const clean = (value: unknown, max = 300) =>
   String(value ?? "")
@@ -47,9 +69,10 @@ const snippet = (value: unknown) =>
 // Rebuild across channels. The live sources stay authoritative. No transcript or profile snapshot in the queue.
 export async function serviceContext(
   id: number,
-  emailHash: string,
+  emailHash: Destination,
   topics: string[],
   now: Date,
+  pref?: Preference | null,
 ) {
   const c = await identity(id, emailHash);
   const since = new Date(+now - 90 * DAY);
@@ -102,7 +125,7 @@ export async function serviceContext(
     prisma.call.findMany({
       where: { mauticContactId: id, timestamp: { gte: since } },
       orderBy: { timestamp: "desc" },
-      select: { timestamp: true, direction: true, status: true },
+      select: { timestamp: true, direction: true, status: true, reason: true },
       take: 8,
     }),
     prisma.$queryRaw<
@@ -189,7 +212,20 @@ export async function serviceContext(
         (n as { type?: string }).type === "email",
     )
     .map((n) => ({ datum: n.dateTime, tekst: relevant(n.text) }))
-    .slice(0, 6);
+    .slice(0, 3);
+  const advice = advise(
+    {
+      calls,
+      messages,
+      notes: notes.notes.filter((n) => +new Date(n.dateTime) >= +since),
+      confirmed: verified
+        .map((r) => conceptView(r.note)?.parts.next || "")
+        .filter(Boolean)
+        .slice(0, 1),
+    },
+    typeof emailHash === "string" ? "E-mail" : "WhatsApp",
+    pref,
+  );
   const facts = {
     wensen: snippet(zoek.activePersonalPreferences),
     profielTerControle: hints,
@@ -200,21 +236,24 @@ export async function serviceContext(
         wens: clean(conceptView(r.note)?.wish),
       }))
       .filter((r) => r.wens),
-    contactmomenten: calls,
+    contactmomenten: calls.slice(0, 3),
     agenda: meetings.map((r) => ({ datum: r.agbegin, soort: r.agtype })),
     aankoopdossiers: projects,
-    berichten: messages.map((m) => ({
+    berichten: messages.slice(0, 6).map((m) => ({
       datum: m.createdAt,
       richting: m.direction,
       tekst: relevant(m.body),
     })),
     mail,
-    eerderVerstuurd: sent.map((m) => ({
+    eerderVerstuurd: sent.slice(0, 3).map((m) => ({
       datum: m.sentAt,
       tekst: relevant(m.body),
     })),
     formulieren: forms,
-    openstaand: [...tasks, ...holds].map((r) => relevant(r.title)),
+    openstaand: [...tasks, ...holds]
+      .map((r) => relevant(r.title))
+      .filter(Boolean)
+      .slice(0, 6),
   };
   const inbound = [
     ...topics,
@@ -224,10 +263,13 @@ export async function serviceContext(
       .filter((m) => m.richting === "INBOUND")
       .map((m) => m.tekst),
   ];
-  const resources = await replyResources(
-    { mauticContactId: id, conversationId: null },
-    inbound,
-  ).catch(() => null);
+  const resources =
+    typeof emailHash === "string"
+      ? await replyResources(
+          { mauticContactId: id, conversationId: null },
+          inbound,
+        ).catch(() => null)
+      : null;
   const pages =
     resources?.pages
       .filter((p) => p.information && !JSON.stringify(facts).includes(p.url))
@@ -244,10 +286,13 @@ export async function serviceContext(
     notes.notes.map((n) => [n.id, n.dateTime, digest(n.text)]),
     messages,
     holds,
+    tasks,
+    calls,
     sent,
   ]);
   return {
     hash,
+    advice,
     recipient: c.email,
     name: [c.firstname, c.lastname].filter(Boolean).join(" "),
     facts,

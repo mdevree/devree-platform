@@ -33,6 +33,7 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     prisma.appSetting,
   ])
     mock(table, "findMany", async () => []);
+  mock(prisma.followUpDraft, "findFirst", () => null);
   mock(prisma.realworksSearcher, "findMany", async () => [
     {
       mauticContactId: 12,

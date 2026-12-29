@@ -1,3 +1,4 @@
+import { syncedEdit } from "@/lib/office/viewingCase";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logChange } from "@/lib/office/audit";
@@ -73,6 +74,7 @@ async function change(req: NextRequest, params: Params, remove: boolean) {
         if (!cancelled.count) throw Error("conflict");
       }
       const next = await tx.followUpDraft.findUniqueOrThrow({ where: { id } });
+      await syncedEdit(tx,original,next,actor.email);
       await logChange(
         tx,
         "concept",

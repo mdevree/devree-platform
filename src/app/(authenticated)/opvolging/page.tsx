@@ -350,7 +350,7 @@ export default function Opvolging() {
             {v}
           </Link>
         ))}
-        <Link className={btn} href="/opvolging/move">Move</Link>
+        <Link className={btn} href="/opvolging/move">Bezichtigingen &amp; Move</Link>
         <Link className={btn} href="/opvolging/evaluatie">
           Evaluatie
         </Link>

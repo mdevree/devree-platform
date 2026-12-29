@@ -113,6 +113,9 @@ export function fingerprint(
 }
 export function noticeText(
   c: {
+    viewingDraftId?: string | null;
+    channelAdvice?: string | null;
+    adviceReason?: string | null;
     reason: string;
     subject: string | null;
     body: string | null;
@@ -123,15 +126,23 @@ export function noticeText(
   target: string,
 ) {
   return [
-    "Ter beoordeling · Move · versie " + c.version,
+    (c.viewingDraftId
+      ? "Ter beoordeling · WhatsApp · versie "
+      : "Ter beoordeling · Move · versie ") + c.version,
+    c.viewingDraftId ? "EIGEN BEZICHTIGING · WHATSAPP" : "MOVE · E-MAIL",
     target,
     c.reason,
-    "Een aanvraag bewijst geen bezoek. Controleer de aanleiding, de ontvanger en of deze service is afgesproken.",
+    c.channelAdvice ? "Advies " + c.channelAdvice + " · " + c.adviceReason : "",
+    c.viewingDraftId
+      ? "Controleer of dit WhatsApp-bericht nog passend is en of het nummer klopt."
+      : "Een aanvraag bewijst geen bezoek. Controleer de aanleiding, de ontvanger en of deze service is afgesproken.",
     c.subject,
     c.body,
     "Geldig tot " +
       c.until?.toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam" }),
-    "Antwoord met uitsluitend ‘akkoord’ om deze mail via Mautic te versturen. Met ‘wachten’ stel je twee dagen uit. ‘Overslaan’ sluit deze ronde. Laat je handtekening weg. Andere tekst is feedback voor een nieuw concept. Controleer de verwerking in Kantoor. Bij een niet-herkende of verlopen reactie gebeurt er niets.",
+    "Antwoord met uitsluitend ‘akkoord’ om " +
+      (c.viewingDraftId ? "dit WhatsApp-bericht" : "deze mail via Mautic") +
+      " te versturen. Met ‘wachten’ stel je twee dagen uit. ‘Overslaan’ sluit deze ronde. Laat je handtekening weg. Andere tekst is feedback voor een nieuw concept. Controleer de verwerking in Kantoor. Bij een niet-herkende of verlopen reactie gebeurt er niets.",
     "https://kantoor.devreemakelaardij.nl/opvolging/move#" + c.id,
   ].join("\n\n");
 }
