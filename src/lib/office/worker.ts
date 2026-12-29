@@ -46,6 +46,20 @@ export async function checkWaiting() {
   }
   return { checked: pending.length, changed, errors };
 }
+let measuring = false;
+async function measureSearch() {
+  measuring = true;
+  try {
+    const { evaluateSearch } = await import("./searchEvaluation");
+    const results = await evaluateSearch();
+    const errors = results.filter((r) => !r).length;
+    if (errors) console.error("Zoekadviezen meten", { errors });
+  } catch {
+    console.error("Meting zoekadviezen niet voltooid");
+  } finally {
+    measuring = false;
+  }
+}
 let running = false;
 export function startOfficeCheck() {
   const check = async () => {
@@ -71,6 +85,7 @@ export function startOfficeCheck() {
         const {scanSearch} = await import("./searchReview");
         const search = await scanSearch();
         if (search?.errors) console.error("Zoekadviezen controleren", search);
+        if (!measuring) void measureSearch();
       }
     } catch {
       console.error("Controle van werkafspraken niet voltooid");

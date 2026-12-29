@@ -333,5 +333,14 @@ export async function sendSearch(
       );
     }
   });
+  if (receipt) {
+    // Use the pre-send profile already verified above. Never retry a send for a metric.
+    try {
+      const { saveBaseline } = await import("./searchEvaluation");
+      await saveBaseline(row.id, verified);
+    } catch {
+      console.error("Nulmeting zoekadvies niet beschikbaar");
+    }
+  }
   return { status: state };
 }

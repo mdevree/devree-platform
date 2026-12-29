@@ -1,3 +1,4 @@
+import SearchEvaluation from "./SearchEvaluation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { whatsappMobileActor } from "@/lib/whatsappMobileAccess";
@@ -117,6 +118,7 @@ export default async function Evaluation({
         Terug naar opvolging
       </Link>
       <h1 className="text-2xl font-semibold">Evaluatie van het kantoorwerk</h1>
+      {user.email.toLowerCase() === reviewEmail && <SearchEvaluation ownerId={user.id} />}
       <div className="rounded-xl border bg-white p-5">
         <h2 className="font-semibold">Nu</h2>
         <p className="my-2 text-sm">

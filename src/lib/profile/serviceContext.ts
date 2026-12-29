@@ -81,7 +81,7 @@ const clean = (value: unknown, max = 300) =>
 const snippet = (value: unknown) =>
   value ? clean(JSON.stringify(value), 400) : undefined;
 
-async function history(id: number) {
+export async function history(id: number) {
   const rows: Awaited<ReturnType<typeof getMauticNotesPage>>["notes"] = [];
   let start = 0;
   for (let i = 0; i < 8; i++) {

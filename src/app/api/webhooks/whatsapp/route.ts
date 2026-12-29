@@ -247,6 +247,18 @@ export async function POST(req: NextRequest) {
     });
 
     if (!msg.fromMe) {
+      if (expectedSecret && process.env.WHATSAPP_PROVIDER === "waha" && providerMsgId) {
+        try {
+          const event = getWahaReplyEvent(body);
+          if (event?.type === "inbound" && event.session === (process.env.WAHA_SESSION || "default") &&
+            event.providerMessageId === providerMsgId && event.quotedMessageId) {
+            const { linkQuote } = await import("@/lib/office/searchEvaluation");
+            await linkQuote(storedMessage.id, event.quotedMessageId, conversation.id, event.occurredAt);
+          }
+        } catch {
+          console.error("Citaat zoekadvies niet gemeten");
+        }
+      }
       try { await enqueuePreferenceMessage(storedMessage.id); }
       catch { console.error("WhatsApp preference queue unavailable; polling will recover"); }
     }

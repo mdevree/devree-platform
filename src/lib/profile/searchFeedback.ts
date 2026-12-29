@@ -33,6 +33,37 @@ const still =
 const explicit =
   /^(?:ik ben nog (?:steeds )?op zoek|(?:wij|we) zijn nog (?:steeds )?op zoek|(?:wij|we) zoeken nog|ik zoek nog)(?: (?:naar )?(?:een )?(?:huis|woning|appartement))?[.!…]*$/i;
 
+export function searchReplySignal(text: string) {
+  const t = normalize(text);
+  if (still.test(t) || explicit.test(t)) return "Zoekt nog";
+  if (
+    /^(?:ik wil (?:me |mij )?(?:graag )?(?:afmelden|uitschrijven)|(?:graag )?(?:afmelden|uitschrijven)|unsubscribe)[.! ]*$/.test(
+      t,
+    )
+  )
+    return "Afmelding gevraagd";
+  if (
+    /^(?:ik heb|we hebben|wij hebben) (?:inmiddels |al )?(?:een )?(?:woning|huis|appartement|iets) gekocht[.! ]*$/.test(
+      t,
+    )
+  )
+    return "Aankoop gemeld";
+  if (
+    /^(?:ik heb|we hebben|wij hebben) (?:inmiddels |al )?(?:een )?(?:woning|huis|appartement|iets) gevonden[.! ]*$/.test(
+      t,
+    )
+  )
+    return "Woning gevonden";
+  if (
+    /\b(?:bezwaar|ongewenste mail|geen contact meer|niet meer (?:benaderen|mailen))\b/.test(
+      t,
+    )
+  )
+    return "Mogelijk bezwaar";
+  if (ended(t)) return "Mogelijk gestopt";
+  return "Overige reactie";
+}
+
 function motive(value: unknown) {
   if (typeof value !== "string") return;
   const t = normalize(value);
@@ -56,7 +87,7 @@ function profileState(ai: Data, field?: string | null) {
 
 // Mautic notes have no In-Reply-To header. Only attribute an answer to a
 // specific send when the quoted, approved question uniquely identifies it.
-function matchReply(m: Mail, raw: string, history: Sent[]) {
+export function matchReply<T extends Sent>(m: Mail, raw: string, history: T[]) {
   if (!/^(?:re|aw|antw):/i.test(m.subject)) return;
   const quote = normalize(
     raw

@@ -299,13 +299,24 @@ export function nextStep(
   if (d.cmd === "kopiëren" && r.state === "akkoord") return "akkoord";
   throw new Stale();
 }
-export async function decideSearch(d: Record<string, unknown>) {
+export function decideSearch(d: Record<string, unknown>) {
+  return processSearch(d, reviewEmail);
+}
+
+// Internal maintenance only. Never accept an actor or a send command from a draft.
+export function saveAssistedSearch(d: { id: string; version: number; body: string }) {
+  return processSearch({ id:d.id, version:d.version, body:d.body, cmd:"bewaren" }, "Codex op aanwijzing");
+}
+async function processSearch(d: Record<string, unknown>, actor: string) {
   if (typeof d.id !== "string") throw new Stale();
   const row = await prisma.officeReview.findFirst({
     where: { id: d.id, kind },
   });
   if (!row || !row.contactId) throw new Stale();
-  if (row.sourceKey.startsWith(followPrefix)) return decideFollow(row, d);
+  if (row.sourceKey.startsWith(followPrefix)) {
+    if(actor !== reviewEmail) throw new Stale();
+    return decideFollow(row, d);
+  }
   const state = nextStep(row, d),
     cmd = String(d.cmd);
   let patch: Partial<Pick<OfficeReview, "body" | "title" | "evidence">> = {};
@@ -340,7 +351,7 @@ export async function decideSearch(d: Record<string, unknown>) {
   }
   if (cmd === "versturen" && blocked) patch.body = String(d.body);
   await prisma.$transaction((tx) =>
-    revise(tx, row, reviewEmail, blocked ? "bron controleren" : cmd, {
+    revise(tx, row, actor, blocked ? "bron controleren" : cmd, {
       ...patch,
       state: blocked ? "herzien" : state,
     }),

@@ -41,7 +41,7 @@ const topics: [string, RegExp][] = [
   ["gelijkvloers", /\b(?:trap|lift|gelijkvloers)\b/i],
   ["prijs", /\b(?:prijs|duur|budget)\b/i],
 ];
-function tags(value: string) {
+export function tags(value: string) {
   return topics.filter(([, re]) => re.test(value)).map(([t]) => t);
 }
 const key = (x: unknown) =>
