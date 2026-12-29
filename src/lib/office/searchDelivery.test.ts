@@ -118,6 +118,11 @@ test("Single claim before transport, no retry after failure and no send after ne
     },
   );
   mock(prisma.officeChange, "create", () => ({}));
+  const baselines: { key: string; value: unknown }[] = [];
+  mock(prisma.appSetting, "upsert", ({ create }: { create: { key: string; value: unknown } }) => {
+    baselines.push(create);
+    return create;
+  });
   mock(prisma, "$queryRaw", () => []);
   mock(prisma.moveCase, "findUnique", () => null);
   mock(prisma.followUpDraft, "findFirst", () => null);
@@ -212,6 +217,7 @@ test("Single claim before transport, no retry after failure and no send after ne
   assert.equal(saved.state, "onzeker");
   await assert.rejects(email(), Stale);
   assert.equal(out.length, 3);
+  assert.equal(baselines.length, 2);
   const children: OfficeReview[] = [];
   mock(prisma.officeReview, "create", ({ data }: { data: OfficeReview }) => {
     children.push(data);
@@ -245,4 +251,10 @@ test("Single claim before transport, no retry after failure and no send after ne
   );
   await assert.rejects(check(), Stale);
   assert.equal(children.length, 1);
+  assert.equal(baselines.length, 3);
+  for (const entry of baselines) {
+    assert.equal(entry.key, "profile_review:search:v1:base:fixture");
+    assert.ok(!JSON.stringify(entry.value).includes(mail.recipient));
+    assert.ok(!JSON.stringify(entry.value).includes(input.body));
+  }
 });

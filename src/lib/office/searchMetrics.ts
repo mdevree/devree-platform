@@ -29,7 +29,7 @@ export function distance(a: string[], b: string[]) {
   return row[b.length];
 }
 export const examples = (s: string) =>
-  /\b(?:voorbeelden?|voorbeeld|[a-z]*woningen? die|wat (?:u |je )?(?:wel|juist|minder)|(?:wel|niet|juist|u) aansprak|verschil maakte)\b/i.test(
+  /\b(?:voorbeeld(?:en)?|[a-z]*woning(?:en)? die|wat (?:u |je )?(?:wel|juist|minder)|(?:wel|niet|juist|u) aansprak|verschil maakte)\b/i.test(
     s,
   );
 function parts(text: string) {
