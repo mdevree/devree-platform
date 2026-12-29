@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
-import { prisma } from "@/lib/prisma";
-import { getContactFull, searchContactByRealworksCode, updateContact } from "@/lib/mautic";
+import { contactWrite } from "@/lib/contactWrite";
+import { getContactFull, verifyViewingRelation, updateContact } from "@/lib/mautic";
 import { koppelAfspraakAanLead } from "@/lib/kijkerKoppeling";
 import { isBezichtigingType } from "@/lib/agendaEnrich";
 
@@ -60,56 +60,57 @@ export async function POST(
     return NextResponse.json({ error: "contactId is verplicht" }, { status: 400 });
   }
 
-  const [afspraak, contact] = await Promise.all([
-    prisma.agendaAfspraak.findUnique({
-      where: { id },
-      include: {
-        project: {
-          select: { id: true, name: true, woningAdres: true, woningPostcode: true, woningPlaats: true },
-        },
-      },
-    }),
-    getContactFull(contactId),
-  ]);
+  const conflict = (error:string) => NextResponse.json({error}, {status:409});
+  const result = await contactWrite(async tx => {
+    await tx.$queryRaw`SELECT id FROM agenda_afspraken WHERE id=${id} FOR UPDATE`;
+    const afspraak = await tx.agendaAfspraak.findUnique({where:{id}});
+    if (!afspraak) return NextResponse.json({error:"Afspraak niet gevonden"}, {status:404});
+    if (afspraak.updatedAt.toISOString() !== body.updatedAt ||
+        (afspraak.mauticContactId && afspraak.mauticContactId !== contactId))
+      return conflict("De afspraak of gekoppelde relatie is gewijzigd. Open de afspraak opnieuw.");
+    if (await tx.appSetting.findUnique({where:{key:"agenda.ical.proof."+afspraak.systemid}}))
+      return conflict("Deze afspraak heeft een afzonderlijk gecontroleerde relatie. Controleer eerst de bronkaarten.");
 
-  if (!afspraak) {
-    return NextResponse.json({ error: "Afspraak niet gevonden" }, { status: 404 });
-  }
-  if (!contact) {
-    return NextResponse.json({ error: "Mautic-contact niet gevonden" }, { status: 404 });
-  }
-
-  if(await prisma.appSetting.findUnique({where:{key:"agenda.ical.proof."+afspraak.systemid}})){
-    return NextResponse.json({error:"Deze afspraak heeft een afzonderlijk gecontroleerde relatie. Controleer eerst de bronkaarten."},{status:409});
-  }
-  if (afspraak.agrcode) {
-    const currentRcodeContact = await searchContactByRealworksCode(afspraak.agrcode);
-    if ((currentRcodeContact && currentRcodeContact.id !== contact.id) ||
-        (contact.realworksCode && contact.realworksCode!==afspraak.agrcode) ||
-        (contact.realworksSystemId && afspraak.relationRelationid && contact.realworksSystemId!==afspraak.relationRelationid)) {
-      return NextResponse.json({error:"De relatiecodes conflicteren. Controleer eerst beide kaarten."},{status:409});
+    const contact = await getContactFull(contactId);
+    if (!contact || contact.id !== contactId)
+      return NextResponse.json({error:"Mautic-contact niet gevonden"}, {status:404});
+    const code = afspraak.agrcode;
+    const sid = afspraak.relationRelationid;
+    if ((code && contact.realworksCode && contact.realworksCode !== code) ||
+        (sid && contact.realworksSystemId && contact.realworksSystemId !== sid))
+      return conflict("De relatiecodes conflicteren. Controleer eerst beide kaarten.");
+    if (code || sid) {
+      try {
+        await verifyViewingRelation(code, sid, contactId);
+      } catch {
+        return conflict("De combinatie van beide Realworks-nummers kon niet worden bevestigd.");
+      }
     }
-    if (!contact.realworksCode && !await updateContact(contact.id, { realworks_code: afspraak.agrcode }))
-      return NextResponse.json({error:"Relatiecode niet bevestigd."},{status:409});
-  }
+    if (code && !contact.realworksCode) {
+      if (!await updateContact(contactId, {realworks_code:code}))
+        return conflict("Relatiecode niet bevestigd.");
+      const readback=await getContactFull(contactId);
+      if (readback?.id!==contactId || readback.realworksCode!==code ||
+          readback.realworksSystemId!==contact.realworksSystemId)
+        return conflict("De relatiecode is niet eenduidig teruggelezen. Controleer de kaart.");
+    }
 
-  const updated = await prisma.agendaAfspraak.update({
-    where: { id },
-    data: {
-      contactNaam: `${contact.firstname} ${contact.lastname}`.trim() || contact.email || afspraak.contactNaam,
-      contactEmail: contact.email ?? afspraak.contactEmail,
-      contactTelefoon: contact.mobile ?? contact.phone ?? afspraak.contactTelefoon,
-      mauticContactId: contact.id,
-      enrichedAt: new Date(),
-      enrichmentStatus: afspraak.projectId || afspraak.project ? "ok" : "no_project",
-    },
-    include: {
-      project: {
-        select: { id: true, name: true, woningAdres: true, woningPostcode: true, woningPlaats: true },
+    return tx.agendaAfspraak.update({
+      where: {id, updatedAt:afspraak.updatedAt, mauticContactId:afspraak.mauticContactId,
+        agrcode:code, relationRelationid:sid},
+      data: {
+        contactNaam: `${contact.firstname} ${contact.lastname}`.trim() || contact.email || afspraak.contactNaam,
+        contactEmail: contact.email ?? afspraak.contactEmail,
+        contactTelefoon: contact.mobile ?? contact.phone ?? afspraak.contactTelefoon,
+        mauticContactId: contactId,
+        enrichedAt: new Date(),
+        enrichmentStatus: afspraak.projectId ? "ok" : "no_project",
       },
-    },
+      include: {project:{select:{id:true,name:true,woningAdres:true,woningPostcode:true,woningPlaats:true}}},
+    });
   });
-
+  if (result instanceof NextResponse) return result;
+  const updated=result;
   await koppelAfspraakAanLead(updated);
 
   const afspraakAdres = buildAfspraakAdres(updated.project, updated);
@@ -127,7 +128,7 @@ export async function POST(
     fields.bezichtiging_datum = formatMauticDateTime(updated.agbegin);
   }
 
-  await updateContact(contact.id, fields);
+  await updateContact(contactId, fields);
 
   return NextResponse.json({ success: true, afspraak: updated });
 }

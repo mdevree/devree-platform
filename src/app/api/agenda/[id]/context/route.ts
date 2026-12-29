@@ -175,6 +175,7 @@ export async function GET(
   return NextResponse.json({
     afspraak: {
       id: afspraak.id,
+      updatedAt: afspraak.updatedAt,
       begin: afspraak.agbegin,
       beginLokaal,
       eind: afspraak.agend,

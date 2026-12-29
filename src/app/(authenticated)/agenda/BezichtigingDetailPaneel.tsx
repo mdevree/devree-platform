@@ -24,6 +24,7 @@ interface ContextResponse {
   vragenlijst: {highlights:{number:string;title:string;details:string[]}[]} | null;
   afspraak: {
     id: string;
+    updatedAt: string;
     begin: string | null;
     eind: string | null;
     type: string | null;
@@ -377,7 +378,7 @@ export default function BezichtigingDetailPaneel({
       const res = await fetch(`/api/agenda/${afspraakId}/mautic-contact`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contactId }),
+        body: JSON.stringify({ contactId, updatedAt: ctx?.afspraak.id === afspraakId ? ctx.afspraak.updatedAt : null }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
