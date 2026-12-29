@@ -1,3 +1,4 @@
+import { mailTotals, type MailReading } from "@/lib/office/searchMailMetrics";
 import {
   firstChecks,
   searchReport,
@@ -15,10 +16,100 @@ const pct = (n: number) =>
   n.toLocaleString("nl-NL", { maximumFractionDigits: 1 }) + "%";
 const ratio = (a: number, b: number) =>
   b ? a + " van " + b : "Nog geen meting";
+function mailDetail(m: MailReading) {
+  if (m.status === "ouder")
+    return "Verzonden vóór de reparatie. De oude bcc bevat dezelfde meetlinks.";
+  if (m.status === "onbekend") return "Geen eenduidige Mautic-meting.";
+  if (m.status !== "gemeten") return "Mautic meldt een verzendfout.";
+  const label = (v: string) =>
+    v === "mogelijk"
+      ? "mogelijk"
+      : v === "onzeker"
+        ? "onzeker, buiten telling"
+        : "geen signaal";
+  return "Opening " + label(m.opening) + " · Klik " + label(m.click);
+}
+function MailSummary({ rows }: { rows: Item[] }) {
+  const data = mailTotals(rows);
+  if (!data.total) return null;
+  const final = mailTotals(rows.filter((r) => r.elapsed));
+  const live = mailTotals(rows.filter((r) => !r.elapsed));
+  const value = (n: number) =>
+    final.measured
+      ? ratio(n, final.measured) + " (" + pct((100 * n) / final.measured) + ")"
+      : "Nog geen meting";
+  return (
+    <section className="space-y-2 rounded-lg border p-3">
+      <h3 className="font-semibold">E-mail via Mautic · eerste 14 dagen</h3>
+      <div className="grid grid-cols-2 gap-3">
+        {(
+          [
+            ["Mogelijke opening", final.opening, live.opening],
+            ["Mogelijke klik", final.click, live.click],
+          ] as const
+        ).map(([label, g, pending]) => (
+          <div key={label} className="rounded-lg bg-slate-50 p-3">
+            <p className="text-xs">{label}</p>
+            <p className="font-semibold">
+              {final.measured
+                ? value(g.possible)
+                : live.measured
+                  ? "Nog geen eindcijfer"
+                  : "Nog geen meting"}
+            </p>
+            {live.measured > 0 && (
+              <p className="text-xs">
+                Nog lopend · {ratio(pending.possible, live.measured)} mogelijk,{" "}
+                {pending.excluded} onzeker
+              </p>
+            )}
+            {final.measured > 0 && (
+              <p className="text-xs text-slate-600">
+                Na 14 dagen · {g.excluded} onzeker, niet als signaal geteld
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      <p>
+        {data.total} e-mails · {data.measured} meetbaar · {data.older} vóór de
+        reparatie · {data.unknown} zonder koppeling · {data.failed}{" "}
+        verzendfouten
+      </p>
+      {data.older > 0 && (
+        <p className="text-slate-600">
+          Bij oudere e-mails werkte de pixel niet en bevatte de bcc dezelfde
+          meetlinks. Reacties blijven meetellen.
+        </p>
+      )}
+      <details className="text-xs leading-relaxed text-slate-600">
+        <summary className="cursor-pointer">
+          Hoe betrouwbaar zijn deze cijfers?
+        </summary>
+        <p>
+          De percentages gaan over alle meetbare e-mails na 14 dagen. Een
+          onzeker signaal telt niet als opening of klik. De mail blijft in het
+          totaal. Per e-mail telt elk signaal maximaal één keer. De
+          kantoorversie van de standaardmail krijgt geen meetpixel of
+          persoonlijke meetlinks. Vroege signalen in de eerste twee minuten,
+          herkenbare scanners, mailproxy’s en twijfelachtige patronen tellen
+          niet mee. Eén klik kan in Mautic ook een opening veroorzaken. Die
+          opening laten we weg.
+        </p>
+        <p>
+          De klik kan ook op een link in de ondertekening zijn. Automatische
+          verzoeken zijn soms niet te onderscheiden en geblokkeerde afbeeldingen
+          kunnen een opening verbergen. Alleen een antwoord telt als reactie.
+          Deze signalen starten of stoppen geen opvolging.
+        </p>
+      </details>
+    </section>
+  );
+}
 function result(row: Item) {
   const m = row.m;
+  if (m?.failed || row.mail?.status === "fout") return "Bezorgfout";
   if (!m) return "Meting ontbreekt";
-  if (m.failed) return "Bezorgfout";
   if (m.response) return m.signal + " · binnen " + m.minutes + " min";
   if (m.possible) return "Contact zonder zekere koppeling";
   return row.ready ? "Geen bevestigde reactie" : "Reactietermijn loopt";
@@ -40,6 +131,7 @@ function Details({ row: r }: { row: Item }) {
         </span>
       </summary>
       <div className="mt-3 space-y-2">
+        {r.mail && <p>{mailDetail(r.mail)}</p>}
         {r.net && !r.net.exact && (
           <p>
             {r.net.changes} woordbewerkingen · {r.net.tags.join(" · ")}
@@ -120,7 +212,9 @@ export default async function SearchEvaluation({
   const { sent, open, skipped, other, uncertain } = report;
   const known = sent.filter((r) => r.net),
     changed = known.filter((r) => !r.net!.exact);
-  const checked = sent.filter((r) => r.m && !r.m.failed && !r.stale);
+  const checked = sent.filter(
+    (r) => r.m && !r.m.failed && r.mail?.status !== "fout" && !r.stale,
+  );
   const replies = checked.filter((r) => r.m?.response);
   const dates = [...new Set(sent.map((r) => r.week))];
   const initial = firstChecks(sent);
@@ -186,13 +280,15 @@ export default async function SearchEvaluation({
             .join(" · ")}
         </p>
       </div>
+      <MailSummary rows={sent} />
       <div>
         <h3 className="font-semibold">Wat leverde de vraag op?</h3>
         <p>
           {sent.filter((r) => !r.elapsed).length} binnen de reactietermijn ·{" "}
           {checked.filter((r) => r.m?.possible && !r.m.response).length} met
-          alleen los contact · {sent.filter((r) => r.m?.failed).length} bekende
-          bezorgfouten ·{" "}
+          alleen los contact ·{" "}
+          {sent.filter((r) => r.m?.failed || r.mail?.status === "fout").length}{" "}
+          bekende bezorgfouten ·{" "}
           {sent.filter((r) => r.stale || (r.elapsed && !r.ready)).length}{" "}
           onvolledige metingen
         </p>
@@ -264,8 +360,7 @@ export default async function SearchEvaluation({
               <summary className="cursor-pointer font-medium">
                 Vanaf {day.split("-").reverse().join("-")} · {rows.length}{" "}
                 verzonden · {rows.filter((r) => r.net && !r.net.exact).length}{" "}
-                aangepast ·{" "}
-                {rows.filter((r) => r.m?.response && !r.stale).length} met
+                aangepast · {rows.filter((r) => replies.includes(r)).length} met
                 reactie
               </summary>
               <div className="my-3 rounded-lg bg-slate-50 p-3">
@@ -306,8 +401,8 @@ export default async function SearchEvaluation({
           voor vertraagde verwerking. Profielverschillen tonen de stand bij
           controle. Alleen een nieuwe actieve wens met passende reactiebron en
           brondatum binnen 14 dagen telt mee. Een genoemd onderwerp alleen is
-          onvoldoende. Geen openingspixels. Suggesties veranderen de werkwijze
-          niet automatisch.
+          onvoldoende. Openingen en klikken tellen apart. Suggesties veranderen
+          de werkwijze niet automatisch.
         </p>
       </details>
     </section>

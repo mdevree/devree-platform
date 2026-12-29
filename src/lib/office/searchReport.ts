@@ -1,3 +1,4 @@
+import { searchMailReadings } from "./searchMailMetrics";
 import { prisma } from "../prisma";
 import { primarySearch, type Measurement } from "./searchEvaluation";
 import { prefix, revisions, week, examples, windowMs } from "./searchMetrics";
@@ -36,6 +37,7 @@ export async function searchReport(ownerId: string, now = new Date()) {
         changes: true,
         actor: true,
         action: true,
+        source: true,
       },
       orderBy: { id: "asc" },
     }),
@@ -56,6 +58,23 @@ export async function searchReport(ownerId: string, now = new Date()) {
       : [],
   );
   const values = new Map(readings.map((r) => [r.key, r.value as Measurement]));
+  const mailById = await searchMailReadings(
+    rows
+      .filter((r) => r.state === "verzonden" && r.title.endsWith(" · E-mail"))
+      .map((r) => ({
+        id: r.id,
+        contactId: r.contactId,
+        updatedAt: r.updatedAt,
+        proof:
+          byId
+            .get(r.id)
+            ?.filter(
+              (c) =>
+                c.action === "verzonden" &&
+                c.source === "Mautic/21/" + r.contactId,
+            ).length === 1,
+      })),
+  );
   const sent = rows
     .filter((r) => r.state === "verzonden")
     .map((r) => {
@@ -64,6 +83,7 @@ export async function searchReport(ownerId: string, now = new Date()) {
       const check = r.sourceKey.startsWith(checkPrefix);
       return {
         ...r,
+        mail: mailById.get(r.id),
         ...revisions(byId.get(r.id) ?? [], r.body, corrections),
         m,
         check,
@@ -138,7 +158,9 @@ export function firstChecks(rows: Item[]) {
   return [...first.values()];
 }
 export function mature(rows: Item[]) {
-  const known = rows.filter((r) => r.ready && !r.stale && !r.m?.failed);
+  const known = rows.filter(
+    (r) => r.ready && !r.stale && !r.m?.failed && r.mail?.status !== "fout",
+  );
   return {
     total: known.length,
     answers: known.filter((r) => r.m?.response).length,
