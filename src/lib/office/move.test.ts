@@ -44,6 +44,12 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     prisma.appSetting,
   ])
     mock(table, "findMany", async () => []);
+  mock(prisma.appSetting, "findUnique", async () => null);
+  const oldDate = new Date(Date.now() - 490 * DAY);
+  mock(prisma.followUpDraft, "aggregate", async () => ({
+    _max: { sentAt: oldDate },
+    _count: { id: 2 },
+  }));
   mock(prisma.followUpDraft, "findFirst", () => null);
   mock(prisma.realworksSearcher, "findMany", async () => [
     {
@@ -175,7 +181,12 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     body: "Is het gelukt?",
     reason: "Aanvraag",
   };
-  assert.ok(await claim(), get().reason);
+  const firstClaim = await claim();
+  assert.ok(firstClaim, get().reason);
+  assert.deepEqual(firstClaim.info.profielTerControle.eerdereOpvolging, {
+    aantal: 2,
+    laatste: oldDate,
+  });
   await draft(get(), concept, "Umbrel");
   assert.equal(await notify(), "intern aangeboden");
   const notice = get().notice!;
