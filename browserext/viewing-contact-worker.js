@@ -5,10 +5,10 @@
   let running;
   let pendingAt = 0;
   let cached = [];
-  async function call(body) {
+  async function call(body, recovery = false) {
     const key = await loadWebhookSecret();
     if (!key) throw Error('Kantoorverbinding ontbreekt');
-    const response = await fetch(api, {
+    const response = await fetch(recovery ? api + '?recovery=1' : api, {
       method: body ? 'POST' : 'GET',
       credentials: 'omit',
       cache: 'no-store',
@@ -57,6 +57,16 @@
   }
   chrome.runtime.onMessage.addListener((msg, sender, answer) => {
     if (sender.id !== chrome.runtime.id || !sender.url?.startsWith('https://crm.realworks.nl/')) return;
+    if (msg?.type === 'AGENDA_RECOVERY_PENDING') {
+      call(null,true).then(answer, () => answer({ pending: [] }));
+      return true;
+    }
+    if (msg?.type === 'AGENDA_RECOVERY_ROW') {
+      const row = msg.row;
+      if (!Number.isSafeInteger(row?.systemid) || typeof row.html!=='string' || row.html.length>5000) return;
+      call({...row,kind:'P',recovery:true},true).then(answer, () => answer({status:'failed'}));
+      return true;
+    }
     if (msg?.type === 'DEVREE_VIEWING_PENDING') {
       pending().then(answer, () => answer({ pending: [] }));
       return true;

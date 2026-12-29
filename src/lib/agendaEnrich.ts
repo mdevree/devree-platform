@@ -1,3 +1,5 @@
+import { contactWrite } from "./contactWrite";
+import { isRecoveryKind } from "./agendaRecovery";
 import { oneProject, usableProject } from "./agendaProject";
 import type { AgendaAfspraak } from "@prisma/client";
 import { eligibleViewing, reconcileViewingContact } from "./viewingContactImport";
@@ -165,16 +167,26 @@ async function contactForAppointment(afspraak: AgendaAfspraak) {
     if (!contact) throw Error("Gekoppeld Mautic-contact is niet beschikbaar");
     return contact;
   }
+  return contactWrite(async tx=>{
+  if(await tx.appSetting.findUnique({where:{key:"agenda.ical.proof."+afspraak.systemid}})) throw Error("Controleer het afspraakbewijs");
   const [ownerId, captured] = await Promise.all([
     verifyViewingRelation(afspraak.agrcode, afspraak.relationRelationid, null, true),
-    findRealworksContactForAgenda(afspraak),
+    findRealworksContactForAgenda(afspraak,false,tx),
   ]);
   if (captured?.realworksCode && afspraak.agrcode && captured.realworksCode !== afspraak.agrcode) {
     throw Error("De vastgelegde relatiekaart heeft een andere Realworks-code dan de afspraak");
   }
   const existing = ownerId ? await getContactFull(ownerId) : null;
   if (ownerId && !existing) throw Error("De eigenaar van de Realworks-relatie ontbreekt in Mautic");
+  // Only the isolated day reader may create contacts for the recovery worklist.
+  if (afspraak.employeeEmployeeid===756270 && isRecoveryKind(afspraak.agtype) &&
+      afspraak.agrcode && afspraak.relationRelationid) {
+    if (!existing || existing.realworksSystemId!==afspraak.relationRelationid || existing.realworksCode!==afspraak.agrcode ||
+        (afspraak.mauticContactId && afspraak.mauticContactId!==existing.id)) return null;
+    return existing;
+  }
   return resolveMauticContactForAfspraak(afspraak.agrcode, existing, captured, afspraak.relationRelationid);
+  });
 }
 
 export type EnrichedAgendaAfspraak = NonNullable<Awaited<ReturnType<typeof enrichAgendaAfspraak>>>;
@@ -188,6 +200,13 @@ export async function enrichAgendaAfspraak(afspraakId: string) {
   const afspraak = await prisma.agendaAfspraak.findUnique({ where: { id: afspraakId } });
   if (!afspraak) return null;
 
+  if(await prisma.appSetting.findUnique({where:{key:"agenda.ical.proof."+afspraak.systemid}})){
+    // A verified meeting is not a mandate to change a primary CRM identity, create a lead or populate campaign fields.
+    const proof=await prisma.$queryRaw<{contact_id:number}[]>`SELECT contact_id FROM dv_agenda_checked WHERE appointment_id=${afspraak.id}`;
+    if(proof.length!==1 || proof[0].contact_id!==afspraak.mauticContactId) return null;
+    return prisma.agendaAfspraak.findUnique({where:{id:afspraak.id,updatedAt:afspraak.updatedAt},
+      include:{project:{select:{id:true,name:true,woningAdres:true,woningPostcode:true,woningPlaats:true}}}});
+  }
   const direct = afspraak.agobjcode ? await oneProject(afspraak.agobjcode) : null;
   if (direct && afspraak.projectId && direct.id !== afspraak.projectId) throw Error("Controleer de afwijkende projectkoppeling.");
   const project=direct ?? (afspraak.projectId ? await prisma.project.findUnique({where:{id:afspraak.projectId}}) : null);
@@ -197,6 +216,11 @@ export async function enrichAgendaAfspraak(afspraakId: string) {
   const mauticContact=await contactForAppointment(afspraak);
   const current = await prisma.agendaAfspraak.findUnique({where:{id:afspraak.id}});
   if (!current || current.agrcode !== afspraak.agrcode || current.relationRelationid !== afspraak.relationRelationid) return null;
+  if (!mauticContact && afspraak.employeeEmployeeid===756270 && isRecoveryKind(afspraak.agtype) &&
+      afspraak.agrcode && afspraak.relationRelationid) {
+    return prisma.agendaAfspraak.findUnique({where:{id:afspraak.id,updatedAt:current.updatedAt},
+      include:{project:{select:{id:true,name:true,woningAdres:true,woningPostcode:true,woningPlaats:true}}}});
+  }
   const hasContact = mauticContact !== null;
   const hasProject = project !== null;
 

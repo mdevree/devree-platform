@@ -21,20 +21,24 @@ export async function inspectCalendar(
 SELECT a.id,a.updatedAt,a.agobjcode,a.aglocation,a.projectId,a.systemid,a.agbegin,a.agend,a.agstatus,a.agtype,
  CAST(a.aginactive AS SIGNED) aginactive,a.employeeEmployeeid,a.mauticContactId,
  (COALESCE(a.relationRelationid,'')<>'' OR COALESCE(a.agrcode,'')<>'') hasRelation,
- m.contact_id candidate,
- (EXISTS (SELECT 1 FROM realworks_sync_quarantine q WHERE q.status='open' AND
-     (q.rcode=a.agrcode OR q.systemid=a.relationRelationid OR SHA2(LOWER(TRIM(q.email)),256)=m.email_key))
+ COALESCE(m.contact_id,checked.contact_id) candidate,
+ ((proof.id IS NOT NULL AND checked.contact_id IS NULL)
+ OR (checked.contact_id IS NOT NULL AND m.contact_id IS NOT NULL AND checked.contact_id<>m.contact_id)
+ OR EXISTS (SELECT 1 FROM realworks_sync_quarantine q WHERE q.status='open' AND
+     (q.rcode=a.agrcode OR q.systemid=a.relationRelationid OR SHA2(LOWER(TRIM(q.email)),256)=COALESCE(m.email_key,checked.email_key)))
  OR EXISTS (SELECT 1 FROM realworks_searchers s LEFT JOIN app_settings t ON t.\`key\`=CONCAT('rw-link-review:',s.id)
-    WHERE (s.relationSystemId=a.relationRelationid OR s.mauticContactId=m.contact_id) AND
-      (t.id IS NOT NULL OR s.mauticContactId<>m.contact_id OR s.relationSystemId<>a.relationRelationid))
+    WHERE (s.relationSystemId=a.relationRelationid OR s.mauticContactId=COALESCE(m.contact_id,checked.contact_id)) AND
+      (t.id IS NOT NULL OR s.mauticContactId<>COALESCE(m.contact_id,checked.contact_id) OR s.relationSystemId<>a.relationRelationid))
  OR EXISTS (SELECT 1 FROM office_reviews r WHERE
-    (r.contactId=m.contact_id AND r.state='rust') OR (r.appointmentId=a.id AND r.kind IN ('pause','check','wait','promise')))
+    (r.contactId=COALESCE(m.contact_id,checked.contact_id) AND r.state='rust') OR (r.appointmentId=a.id AND r.kind IN ('pause','check','wait','promise')))
  OR (a.enrichmentStatus IS NOT NULL AND a.enrichmentStatus NOT IN ('ok','no_project'))
- OR (a.contactEmail IS NOT NULL AND NOT (SHA2(LOWER(TRIM(a.contactEmail)),256)<=>m.email_key))
+ OR (a.contactEmail IS NOT NULL AND NOT (SHA2(LOWER(TRIM(a.contactEmail)),256)<=>COALESCE(m.email_key,checked.email_key)))
  OR (a.mauticContactId IS NULL AND (a.contactNaam IS NOT NULL OR a.contactTelefoon IS NOT NULL OR a.leadId IS NOT NULL))
  OR COALESCE(a.agtype,'') IN ('','Ter info','Bezichtigingsblok (planner)')) blocked
  FROM agenda_afspraken a LEFT JOIN dv_ical_identity m
    ON m.relation_key=SHA2(CONCAT(a.relationRelationid,'/',a.agrcode),256)
+ LEFT JOIN app_settings proof ON proof.\`key\`=CONCAT('agenda.ical.proof.',a.systemid)
+ LEFT JOIN dv_agenda_checked checked ON checked.appointment_id=a.id
  WHERE a.employeeEmployeeid=756270 AND (a.systemid IN (SELECT sid FROM JSON_TABLE(${JSON.stringify(feed.slots)}, '$[*]' COLUMNS(sid INT PATH '$[0]')) ids) OR (a.aginactive=0 AND a.agbegin BETWEEN UTC_TIMESTAMP() AND UTC_TIMESTAMP()+INTERVAL 90 DAY))
   `;
   const byId = new Map(

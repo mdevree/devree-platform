@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
-import { getContact, searchContactByRealworksCode, updateContact } from "@/lib/mautic";
+import { getContactFull, searchContactByRealworksCode, updateContact } from "@/lib/mautic";
 import { koppelAfspraakAanLead } from "@/lib/kijkerKoppeling";
 import { isBezichtigingType } from "@/lib/agendaEnrich";
 
@@ -69,7 +69,7 @@ export async function POST(
         },
       },
     }),
-    getContact(contactId),
+    getContactFull(contactId),
   ]);
 
   if (!afspraak) {
@@ -79,12 +79,18 @@ export async function POST(
     return NextResponse.json({ error: "Mautic-contact niet gevonden" }, { status: 404 });
   }
 
+  if(await prisma.appSetting.findUnique({where:{key:"agenda.ical.proof."+afspraak.systemid}})){
+    return NextResponse.json({error:"Deze afspraak heeft een afzonderlijk gecontroleerde relatie. Controleer eerst de bronkaarten."},{status:409});
+  }
   if (afspraak.agrcode) {
     const currentRcodeContact = await searchContactByRealworksCode(afspraak.agrcode);
-    if (currentRcodeContact && currentRcodeContact.id !== contact.id) {
-      await updateContact(currentRcodeContact.id, { realworks_code: null });
+    if ((currentRcodeContact && currentRcodeContact.id !== contact.id) ||
+        (contact.realworksCode && contact.realworksCode!==afspraak.agrcode) ||
+        (contact.realworksSystemId && afspraak.relationRelationid && contact.realworksSystemId!==afspraak.relationRelationid)) {
+      return NextResponse.json({error:"De relatiecodes conflicteren. Controleer eerst beide kaarten."},{status:409});
     }
-    await updateContact(contact.id, { realworks_code: afspraak.agrcode });
+    if (!contact.realworksCode && !await updateContact(contact.id, { realworks_code: afspraak.agrcode }))
+      return NextResponse.json({error:"Relatiecode niet bevestigd."},{status:409});
   }
 
   const updated = await prisma.agendaAfspraak.update({
