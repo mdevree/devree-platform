@@ -76,10 +76,20 @@ export function serviceMail(notes: Note[], email: string, since: Date) {
   return result.sort((a, b) => +b.at - +a.at);
 }
 export function mailSelection(sorted: Mail[]) {
+  // Multiple imports of the same mail minute must not hide another recent reply.
+  // Keep the original notes for audit, holds and reapproval.
+  const seen = new Set<string>();
+  const unique = sorted.filter((m) => {
+    if (m.direction === "onbekend" || !m.text) return true;
+    const k = JSON.stringify([m.at, m.direction, m.subject, m.text]);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   // Reserve space for each direction, even after several outbound confirmations.
-  return sorted.filter(
+  return unique.filter(
     (m, i) =>
-      sorted.slice(0, i).filter((x) => x.direction === m.direction).length <
+      unique.slice(0, i).filter((x) => x.direction === m.direction).length <
       (m.direction === "onbekend" ? 1 : 3),
   );
 }

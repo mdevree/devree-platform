@@ -1,3 +1,4 @@
+import { profileWishes, searchFeedback } from "./searchFeedback";
 import {
   serviceMail,
   relevantMeeting,
@@ -128,6 +129,7 @@ export async function serviceContext(
     progress,
     sent,
     forms,
+    searchHistory,
   ] = await Promise.all([
     prisma.waMessage.findMany({
       where: {
@@ -213,6 +215,16 @@ export async function serviceContext(
       orderBy: { occurredAt: "desc" },
       take: 4,
     }),
+    prisma.officeReview.findMany({
+      where: {
+        contactId: id,
+        kind: "zoekadvies",
+        state: "verzonden",
+        updatedAt: { gte: since, lte: now },
+      },
+      select: { updatedAt: true, title: true, body: true },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    }),
   ]);
   const mailHistory = serviceMail(notes.notes, c.email, new Date(0));
   const knownMail = new Set(
@@ -230,6 +242,7 @@ export async function serviceContext(
     throw new Hold("Controleer het verzoek om contact of de rustperiode.");
   const ai = readProfile(c.aiProfile),
     zoek = readProfile(c.zoekerData);
+  const wishes = profileWishes(zoek, ai);
   const hints = {
     buurt: snippet(ai.buurt_wensen),
     wonen: clean(c.aiLifestylePreference),
@@ -251,13 +264,34 @@ export async function serviceContext(
       )
       .join(" ")
       .slice(0, 360);
-  const correspondence = mailHistory.filter((m) => m.at >= since);
+  const correspondence = mailHistory.filter(
+    (m) => m.at >= since && m.at <= now,
+  );
+  const feedback = searchFeedback({
+    now,
+    profile: ai,
+    motivation: c.aiHousingMotivation,
+    mail: correspondence,
+    notes: notes.notes,
+    messages,
+    calls,
+    history: searchHistory,
+  });
+  const replyText = (t: Date, channel: string, text: string) => {
+    const f = feedback.bevestigd;
+    return f && f.kanaal === channel && +t === +f.datum
+      ? clean(text, 180)
+      : relevant(text);
+  };
   const timeline = serviceAgenda(meetings, now);
   const inboundMail = correspondence.filter((m) => m.direction === "ontvangen");
   const mail = mailSelection(correspondence).map((m) => ({
     datum: m.at,
     richting: m.direction,
-    tekst: relevant(m.text),
+    tekst:
+      m.direction === "ontvangen"
+        ? replyText(m.at, "E-mail", m.text)
+        : relevant(m.text),
   }));
   if (received) {
     if (
@@ -328,7 +362,19 @@ export async function serviceContext(
   );
   advice.adviceReason += officeSummary(correspondence, timeline);
   const facts = {
-    wensen: snippet(zoek.activePersonalPreferences),
+    wensen: snippet(wishes.values),
+    controleWoonwensen: wishes.conflict
+      ? "Woonwensen verschillen in Mautic. Controleer de bron."
+      : undefined,
+    zoekopvolging: feedback,
+    eerdereZoekadviezen: searchHistory
+      .filter((s) => +s.updatedAt !== Number(feedback.reactie?.verzonden))
+      .slice(0, 3)
+      .map((s) => ({
+        datum: s.updatedAt,
+        aanleiding: s.title.split(" · ")[0],
+        kanaal: s.title.split(" · ").at(-1),
+      })),
     profielTerControle: hints,
     zoekafspraak: progress?.lines,
     telefoon: verified
@@ -343,7 +389,10 @@ export async function serviceContext(
     berichten: messages.slice(0, 6).map((m) => ({
       datum: m.createdAt,
       richting: m.direction,
-      tekst: relevant(m.body),
+      tekst:
+        m.direction === "INBOUND"
+          ? replyText(m.createdAt, "WhatsApp", m.body)
+          : relevant(m.body),
     })),
     mail,
     eerderVerstuurd: sent.slice(0, 3).map((m) => ({

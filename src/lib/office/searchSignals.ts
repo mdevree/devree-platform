@@ -1,3 +1,4 @@
+import { feedbackReason, type SearchFeedback } from "../profile/searchFeedback";
 import { localDay } from "./time";
 import { DAY, digest } from "./moveRules";
 
@@ -62,6 +63,8 @@ export function decrease(raw: string, current: number | null) {
     old = prices.at(-2)!.price;
   return current === price && old > price ? { old, price, day } : null;
 }
+const priceQuestion =
+  "Is deze woning voor u interessant, of zoekt u toch iets anders?";
 const euros = (n: number) => "€ " + n.toLocaleString("nl-NL");
 const sign = "\n\nMet vriendelijke groet,\nMelvin de Vree";
 const stop =
@@ -86,6 +89,43 @@ export function improved(
 
   return null;
 }
+// Do not reopen an answered general question. A concrete new listing change
+// may justify a different question, never a new message solely because of a reply.
+export function followThrough(
+  c: Cause,
+  f: SearchFeedback,
+  now: Date,
+  freshAlternative = false,
+): Cause | null {
+  if (f.controle) return null;
+  const price = c.key.startsWith("prijs/"),
+    alternative = c.key.startsWith("alternatief/");
+  const last = f.bevestigd?.datum;
+  const boundary = f.besproken;
+  if (f.besproken) {
+    if (c.project || c.key.startsWith("selectie/")) return null;
+    if (price && localDay(c.when) <= localDay(f.besproken)) return null;
+    if (alternative && !freshAlternative) return null;
+    if (c.key.startsWith("vraag/") && boundary && c.when <= boundary)
+      return null;
+  }
+  const note = feedbackReason(f);
+  const reason = note ? note + " " + c.reason : c.reason;
+  const recent = last && last <= now && +now - +last <= 30 * DAY;
+  let body = c.body;
+  if (recent && price) {
+    body = body.replace(
+      priceQuestion,
+      "U liet me weten dat u nog op zoek was. Zou u deze woning voor de nieuwe prijs overwegen?",
+    );
+  } else if (recent && alternative && freshAlternative) {
+    body =
+      "Goedendag,\n\nU liet me weten dat u nog op zoek was. Zit er bij de woningen die u sindsdien van ons heeft ontvangen al iets dat beter past?" +
+      sign;
+  }
+  return { ...c, reason, body };
+}
+
 export function choice({
   results,
   now,
@@ -95,6 +135,7 @@ export function choice({
   drop,
   name,
   searcher,
+  priceOnly,
 }: {
   results: Result[];
   now: Date;
@@ -104,6 +145,7 @@ export function choice({
   alternativeMatch?: Alternative;
   name: string;
   searcher: string;
+  priceOnly?: boolean;
 }): Cause | null {
   const recent = new Date(+now - 14 * DAY);
   const sent = results.filter(
@@ -125,7 +167,7 @@ export function choice({
     )
   )
     return null;
-  if (sale && active.some((r) => r.dateViewed! > sale.when))
+  if (!priceOnly && sale && active.some((r) => r.dateViewed! > sale.when))
     return {
       key: "verkoop/" + sale.project,
       title: "Verkoopgesprek en zoektocht",
@@ -141,6 +183,7 @@ export function choice({
         sign,
     };
   if (
+    !priceOnly &&
     last &&
     last.createdAt >= new Date(+now - 90 * DAY) &&
     sent.some((r) => r.dateSent! > last.createdAt)
@@ -187,6 +230,7 @@ export function choice({
     }
   }
   if (
+    !priceOnly &&
     alternativeMatch &&
     sent.some(
       (r) =>
@@ -234,10 +278,12 @@ export function choice({
         euros(drop.old) +
         " naar " +
         euros(drop.price) +
-        ". Is deze woning voor u interessant, of zoekt u toch iets anders?" +
+        ". " +
+        priceQuestion +
         sign,
     };
   }
+  if (priceOnly) return null;
   if (
     new Set(active.map((r) => r.exchangeObjectId)).size >= 3 &&
     new Set(active.map((r) => localDay(r.dateViewed!))).size >= 2

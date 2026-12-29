@@ -12,6 +12,7 @@ import {
 } from "../whatsappPreferences";
 import {
   choice,
+  followThrough,
   decrease,
   improved,
   type Alternative,
@@ -389,17 +390,29 @@ export async function shortlist(now: Date, only?: number) {
     };
     const cause = choice({ ...input, name: "" });
     if (!cause) continue;
-    out.push({
-      id,
-      s,
-      input,
-      cause,
-      key:
-        "zoekadvies/" +
-        id +
-        "/" +
-        (cause.key.startsWith("prijs/") ? cause.key : digest(cause.key)),
-    });
+    const options = [{ cause, priceOnly: false }];
+    // Keep an independently verified price change available when the general
+    // question was already answered. Use its own source key and every normal guard.
+    if (drop && !cause.key.startsWith("prijs/")) {
+      const price = choice({ ...input, name: "", priceOnly: true });
+      if (price) options.push({ cause: price, priceOnly: true });
+    }
+    for (const option of options) {
+      const selected = option.cause;
+      out.push({
+        id,
+        s,
+        input: { ...input, priceOnly: option.priceOnly },
+        cause: selected,
+        key:
+          "zoekadvies/" +
+          id +
+          "/" +
+          (selected.key.startsWith("prijs/")
+            ? selected.key
+            : digest(selected.key)),
+      });
+    }
   }
   return out.sort(
     (a, b) =>
@@ -428,7 +441,7 @@ export async function assess(item: Candidate, now: Date) {
       where: {
         OR: [
           { contactId: id },
-          ...(cause.project ? [{ projectId: cause.project }] : []),
+          ...(input.sale ? [{ projectId: input.sale.project }] : []),
         ],
         status: { in: ["open", "bezig"] },
       },
@@ -538,7 +551,31 @@ export async function assess(item: Candidate, now: Date) {
   const channel = x.advice.channelAdvice;
   if (channel === "Eerst controleren" || (channel === "WhatsApp" && !wa))
     return null;
-  const proposal = choice({ ...input, name: x.name.split(" ")[0] })!;
+  if (f.controleWoonwensen) return null;
+  const feedback = f.zoekopvolging;
+  const cutoff = +(feedback.besproken ?? 0);
+  const freshAlternative = input.results.some(
+    (r) =>
+      r.exchangeObjectId === input.alternativeMatch?.object &&
+      r.dateSent &&
+      +r.dateSent > cutoff,
+  );
+  if (input.priceOnly) {
+    const first = choice({ ...input, name: "", priceOnly: false });
+    if (
+      !first ||
+      !feedback.besproken ||
+      followThrough(first, feedback, now, freshAlternative)
+    )
+      return null;
+  }
+  const proposal = followThrough(
+    choice({ ...input, name: x.name.split(" ")[0] })!,
+    feedback,
+    now,
+    freshAlternative,
+  );
+  if (!proposal) return null;
   const hash = digest([
     x.hash,
     input.results.map((r) => [
@@ -551,6 +588,7 @@ export async function assess(item: Candidate, now: Date) {
     proposal.key,
     input.alternativeMatch,
     proposal.reason,
+    proposal.body,
     s.searcherId,
     s.priceMin,
     s.priceMax,
