@@ -1,3 +1,4 @@
+import { registerQuestion, staffCaller } from "@/lib/pbx/terugvraag";
 import { ringing } from "@/lib/profile/briefing";
 import { endPrefix } from "@/lib/pbx/spraakPair";
 import { NextRequest, NextResponse } from "next/server";
@@ -171,6 +172,18 @@ export async function POST(request: NextRequest) {
         });
       } catch {
         console.warn("Eindtijd Voys ontbreekt voor persoonlijke weergave");
+      }
+    }
+    if (!ignored && !lookupPending && !officeHistory && process.env.N8N_WEBHOOK_SECRET &&
+        status==="ended" && direction==="outbound" && ["completed","answered"].includes(reason||"") &&
+        call.mauticContactId && data.timestamp) {
+      try {
+        const who=staffCaller(data.caller);
+        if(who)await registerQuestion(prisma,call,who.ext,who.email);
+        else if(data.caller?.account_number==="404" && data.caller?.user_numbers?.length===0)
+          await prisma.pbxEvent.createMany({data:[{id:"trunk404/"+call.id,callId:call.id}],skipDuplicates:true});
+      } catch {
+        console.warn("Terugbelcontrole niet bevestigd");
       }
     }
     if (lookupPending) {

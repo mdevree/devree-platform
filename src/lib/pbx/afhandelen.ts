@@ -5,7 +5,7 @@ import { digest } from "./spraak";
 import { findPair, pairPrefix, endPrefix } from "./spraakPair";
 import { signedPrefix } from "./spraakHerstel";
 
-const selectTask = {
+export const selectTask = {
   id:true, status:true, completedAt:true, updatedAt:true, createdAt:true, manualAt:true,
   timerStartedAt:true, reviewGroup:true, assigneeId:true, contactId:true, projectId:true,
   pbxRequests:{select:{kind:true,callId:true,phone:true,receivedAt:true,createdAt:true,updatedAt:true,contactId:true}},

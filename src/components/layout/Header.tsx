@@ -11,11 +11,11 @@ export default function Header() {
   const { data: session } = useSession();
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white pl-24 pr-3 md:px-6 print:hidden">
-      <div>{session?.user?.id && <PersonalCallbacks key={session.user.id}/>}</div>
+    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between border-b border-gray-200 bg-white pl-24 pr-3 md:px-6 print:hidden">
+      {session?.user?.id ? <PersonalCallbacks key={session.user.id}/> : <div/>}
 
       {/* Gebruiker info */}
-      <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+      <div className="flex min-h-16 min-w-0 items-center gap-2 sm:gap-4">
         {session?.user && (
           <>
             <div className="flex min-w-0 items-center gap-2 text-sm">

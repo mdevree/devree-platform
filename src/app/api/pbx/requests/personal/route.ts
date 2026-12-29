@@ -1,3 +1,5 @@
+import {confirm,pending} from "@/lib/pbx/terugvraag";
+import {searchContactByPhone} from "@/lib/mautic";
 import { speechAccess } from "@/lib/pbx/spraakView";
 import { voiceFields } from "@/lib/pbx/voiceMessage";
 import { NextResponse } from "next/server";
@@ -13,7 +15,8 @@ export async function GET(req:Request) {
   const where={assigneeId:id,assignee:{active:true},status:{in:["open","bezig","wacht_op_klant"]},
     pbxRequests:{some:{kind:{in:["callback","manual"]}}}};
   if(new URL(req.url).searchParams.get("details")!=="1") {
-    return NextResponse.json({count:await prisma.task.count({where})},{headers});
+    const question=await pending(prisma,id).catch(()=>{console.warn("Terugbelvraag niet beschikbaar");return null;});
+    return NextResponse.json({count:await prisma.task.count({where}),question:question?.view??null},{headers});
   }
   const {shared}=await speechAccess(id,true);
   const tasks=await prisma.task.findMany({
@@ -29,6 +32,19 @@ export async function PATCH(req:Request) {
   if(!id) return new Response(null,{status:401});
   if(req.headers.get("content-type")?.split(";")[0]!=="application/json")return new Response(null,{status:415});
   const body=await req.json().catch(()=>null);
+  if(body?.action==="confirm-call"){
+    if(typeof body.token!=="string"||!/^[a-f0-9]{64}$/.test(body.token)||typeof body.done!=="boolean")
+      return new Response(null,{status:400});
+    try{
+      const current=await pending(prisma,id);
+      if(!current || current.view.token!==body.token)return new Response(null,{status:409});
+      if(body.done && (await searchContactByPhone(current.number,true))?.id!==current.contact)
+        return new Response(null,{status:409});
+      const ok=await prisma.$transaction(tx=>confirm(tx,id,body.token,body.done),
+        {isolationLevel:"Serializable",maxWait:1000,timeout:4500});
+      return NextResponse.json({ok},{status:ok?200:409,headers});
+    }catch{return new Response(null,{status:503});}
+  }
   if(!body || typeof body.id!=="string" || typeof body.updatedAt!=="string" || !Array.isArray(body.requests))
     return new Response(null,{status:400});
   const done=await prisma.$transaction(async tx=>{
