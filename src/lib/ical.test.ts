@@ -84,13 +84,15 @@ test("proefdraaien schrijft niets, een herhaling vult niets dubbel in", async ()
       findMany: async () => [{ subject: "[T212345-456]", projectId: "p" }],
     },
     agendaAfspraak: {
+      findMany: async () => [row],
       updateMany: async ({ data }: { data: unknown }) => {
         Object.assign(row, data);
         writes++;
         return { count: 1 };
       },
     },
-    appSetting: { create: async () => logs++ },
+    knowledgeSource: { findMany: async () => [] },
+    appSetting: { findMany: async () => [], create: async () => logs++ },
   } as unknown as Parameters<typeof inspectCalendar>[0];
   const feed = { at, slots: [slot] };
   assert.equal((await inspectCalendar(tx, feed)).changes.length, 1);
@@ -101,4 +103,116 @@ test("proefdraaien schrijft niets, een herhaling vult niets dubbel in", async ()
     [writes, logs, row.mauticContactId, row.projectId],
     [1, 1, 15, "p"],
   );
+});
+
+import {
+  reviewIdentity,
+  reviewPrefix,
+  valuationEvidence,
+} from "./agendaValuation";
+test("Rapport vraagt om dezelfde code, adres, lokale opnamedag en één opdracht", async () => {
+  const past = {
+    ...a,
+    agbegin: new Date("2026-01-02T23:15Z"),
+    agend: new Date("2026-01-03T00:15Z"),
+  };
+  const project = { ...p, createdAt: new Date("2026-01-01T10:00Z") };
+  const report = {
+    id: "r",
+    realworksTaxcode: past.agobjcode,
+    status: "ACTIVE",
+    sourceType: "VALIDATED_REPORT",
+    validationStatus: "NWWI_VALIDATED",
+    reportAddress: p.woningAdres,
+    reportPostcode: p.woningPostcode,
+    reportCity: p.woningPlaats,
+    metadata: { inspectionDate: "2026-01-03" },
+    projectId: null,
+  };
+  const lookup = async (
+    patch = {},
+    others: unknown[] = [],
+    projects = [project],
+  ) => {
+    const tx = {
+      knowledgeSource: { findMany: async () => [{ ...report, ...patch }] },
+      appSetting: { findMany: async () => [] },
+      agendaAfspraak: { findMany: async () => others },
+    } as unknown as Parameters<typeof valuationEvidence>[0];
+    return (await valuationEvidence(tx, [past], projects)).get(past.systemid);
+  };
+  assert.equal(await lookup(), "report:r");
+  for (const patch of [
+    { metadata: null },
+    { metadata: { inspectionDate: "2026-01-02" } },
+    { projectId: "q" },
+    { realworksTaxcode: "T222222" },
+    { reportAddress: "Straat 1 A, 1234AB Dorp" },
+    { reportAddress: "Straat 1, 5678CD Dorp" },
+    { reportPostcode: "1234AC" },
+    { status: "HIDDEN" },
+    { validationStatus: null },
+  ])
+    assert.equal(await lookup(patch), undefined);
+  assert.equal(
+    await lookup({}, [{ ...past, systemid: 4, agobjcode: "T222222" }]),
+    undefined,
+  );
+  assert.equal(
+    await lookup({}, [{ ...past, systemid: 4, aglocation: "elders" }]),
+    undefined,
+  );
+  assert.equal(
+    await lookup({}, [], [project, { ...project, id: "q" }]),
+    undefined,
+  );
+});
+
+test("Controlebewijs mag een verwijderde of gewijzigde koppeling nooit herstellen", async () => {
+  const visit = {
+    ...a,
+    projectId: p.id,
+    agbegin: new Date("2026-02-05T12:00Z"),
+    agend: new Date("2026-02-05T13:00Z"),
+  };
+  const project = { ...p, createdAt: visit.agbegin };
+  const tx = {
+    knowledgeSource: { findMany: async () => [] },
+    agendaAfspraak: { findMany: async () => [visit] },
+    appSetting: {
+      findMany: async () => [
+        {
+          key: reviewPrefix + visit.systemid,
+          value: { ...reviewIdentity(visit, p.id), source: "realworks-nwwi" },
+        },
+      ],
+    },
+  } as unknown as Parameters<typeof valuationEvidence>[0];
+  assert.equal((await valuationEvidence(tx, [visit], [project])).size, 1);
+  const mismatch = {
+    ...tx,
+    knowledgeSource: {
+      findMany: async () => [
+        { realworksTaxcode: visit.agobjcode, projectId: "another" },
+      ],
+    },
+  } as unknown as typeof tx;
+  const conflicts = new Set<number>();
+  assert.equal(
+    (await valuationEvidence(mismatch, [visit], [project], conflicts)).size,
+    0,
+  );
+  assert.equal(conflicts.has(visit.systemid), true);
+  for (const patch of [
+    { projectId: null },
+    { projectId: "q" },
+    { agobjcode: "T222222" },
+    { agend: new Date("2026-02-05T13:30Z") },
+    { aglocation: "ander adres" },
+    { id: "nieuwe-afspraak" },
+  ])
+    assert.equal(
+      (await valuationEvidence(tx, [{ ...visit, ...patch }], [project])).size,
+      0,
+    );
 });

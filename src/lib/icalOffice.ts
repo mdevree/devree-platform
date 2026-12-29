@@ -1,3 +1,4 @@
+import { valuationEvidence } from "./agendaValuation";
 import type { Prisma } from "@prisma/client";
 import { compareSlot, maxAge, type OfficeSlot, type Snapshot } from "./ical";
 import { uniqueCodes, valuationMatch } from "./agendaProject";
@@ -100,8 +101,19 @@ SELECT a.id,a.updatedAt,a.agobjcode,a.aglocation,a.projectId,a.systemid,a.agbegi
     ids.add(message.projectId);
     mail.set(matches[0], ids);
   }
-  const changes: { systemid: number; contact?: number; project?: string }[] =
-    [];
+  const conflicts = new Set<number>();
+  const evidence = await valuationEvidence(
+    tx,
+    rows,
+    projects.filter((p) => p.type === "TAXATIE"),
+    conflicts,
+  );
+  const changes: {
+    systemid: number;
+    contact?: number;
+    project?: string;
+    evidence?: string;
+  }[] = [];
   const result = [];
   for (const slot of feed.slots) {
     const a = byId.get(slot[0]);
@@ -121,8 +133,17 @@ SELECT a.id,a.updatedAt,a.agobjcode,a.aglocation,a.projectId,a.systemid,a.agbegi
         code && a.agtype === "Taxatie"
           ? valuationMatch(a, valuations, mail.get(code) ?? new Set())
           : null;
-      const target = direct?.id ?? (tax?.proven ? tax.id : null);
+      const proof =
+        !direct &&
+        tax &&
+        !tax.proven &&
+        !Array.from(mail.values()).some((ids) => ids.has(tax.id))
+          ? evidence.get(a.systemid)
+          : undefined;
+      const target =
+        direct?.id ?? (tax && (tax.proven || proof) ? tax.id : null);
       conflict =
+        (conflicts.has(a.systemid) && Boolean(target || a.projectId)) ||
         direct === null ||
         Boolean(
           direct &&
@@ -167,7 +188,12 @@ SELECT a.id,a.updatedAt,a.agobjcode,a.aglocation,a.projectId,a.systemid,a.agbegi
             });
             if (saved.count !== 1) throw Error("Afspraak intussen gewijzigd");
           }
-          changes.push({ systemid: a.systemid, contact, project: link });
+          changes.push({
+            systemid: a.systemid,
+            contact,
+            project: link,
+            ...(link && proof ? { evidence: proof } : {}),
+          });
         }
       }
     }
