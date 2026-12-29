@@ -1,16 +1,19 @@
+import { allowedChance, staleChance } from "@/lib/currentChance";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/apiAuth";
 import { prisma } from "@/lib/prisma";
 
 function draftWebhookUrl() {
-  if (process.env.KANSEN_DRAFT_WEBHOOK_URL) return process.env.KANSEN_DRAFT_WEBHOOK_URL;
-  if (process.env.N8N_URL) return `${process.env.N8N_URL.replace(/\/$/, "")}/webhook/kansen-concept`;
+  if (process.env.KANSEN_DRAFT_WEBHOOK_URL)
+    return process.env.KANSEN_DRAFT_WEBHOOK_URL;
+  if (process.env.N8N_URL)
+    return `${process.env.N8N_URL.replace(/\/$/, "")}/webhook/kansen-concept`;
   return null;
 }
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   if (!(await isAuthorized(request))) {
     return NextResponse.json({ error: "Niet ingelogd" }, { status: 401 });
@@ -19,38 +22,38 @@ export async function POST(
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
   const channel = body.channel === "whatsapp" ? "whatsapp" : "email";
-  const opportunity = await prisma.actionOpportunity.findUnique({ where: { id } });
+  const opportunity = await prisma.actionOpportunity.findUnique({
+    where: { id },
+  });
   if (!opportunity) {
     return NextResponse.json({ error: "Kans niet gevonden" }, { status: 404 });
   }
+  if (!(await allowedChance(opportunity, "draft"))) return staleChance();
 
   const webhookUrl = draftWebhookUrl();
-  if (!webhookUrl) {
-    const updated = await prisma.actionOpportunity.update({
-      where: { id },
-      data: {
-        draftStatus: "requested",
-        draftChannel: channel,
-        draftRequestedAt: new Date(),
-      },
-    });
-    return NextResponse.json({
-      success: true,
-      queued: false,
-      reason: "Geen KANSEN_DRAFT_WEBHOOK_URL of N8N_URL geconfigureerd",
-      opportunity: updated,
-    });
-  }
-
-  const updated = await prisma.actionOpportunity.update({
-    where: { id },
+  if (!webhookUrl)
+    return NextResponse.json(
+      { error: "Geen verwerking ingericht. Er is geen concept aangevraagd." },
+      { status: 503 },
+    );
+  const claimed = await prisma.actionOpportunity.updateMany({
+    where: {
+      id,
+      status: opportunity.status,
+      updatedAt: opportunity.updatedAt,
+      draftStatus: opportunity.draftStatus,
+      draftText: opportunity.draftText,
+    },
     data: {
       draftStatus: "requested",
       draftChannel: channel,
       draftRequestedAt: new Date(),
     },
   });
-
+  if (!claimed.count) return staleChance();
+  const updated = await prisma.actionOpportunity.findUniqueOrThrow({
+    where: { id },
+  });
   const res = await fetch(webhookUrl, {
     method: "POST",
     headers: {
@@ -80,12 +83,12 @@ export async function POST(
         suggestedAction: updated.suggestedAction,
       },
     }),
-  });
+  }).catch(() => null);
 
   return NextResponse.json({
     success: true,
-    queued: res.ok,
-    webhookStatus: res.status,
+    queued: res?.ok ?? false,
+    webhookStatus: res?.status,
     opportunity: updated,
   });
 }

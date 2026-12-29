@@ -19,8 +19,6 @@ type Item = {
 };
 type Data = {
   items: Item[];
-  waiting?: { id: string; name: string; next: string; from: string }[];
-  history?: { id: string; title: string; updatedAt: string }[];
   run: null | { at: string; created: number; errors: number };
 };
 const endpoint = "/api/opvolging/move";
@@ -410,33 +408,8 @@ export function SearchReviews() {
               report={report}
             />
           ))}
-          {!!data.waiting?.length && (
-            <details className="text-sm">
-              <summary>
-                In afwachting van reactie · {data.waiting.length}
-              </summary>
-              {data.waiting.map((t) => (
-                <p key={t.id}>
-                  {t.name} · {t.next} vanaf{" "}
-                  {new Date(t.from).toLocaleString("nl-NL", {
-                    timeZone: "Europe/Amsterdam",
-                  })}
-                </p>
-              ))}
-            </details>
-          )}
-          {!!data.history?.length && (
-            <details className="text-sm">
-              <summary>Verzending bevestigd · afgelopen zeven dagen</summary>
-              {data.history.map((h) => (
-                <p key={h.id}>
-                  {new Date(h.updatedAt).toLocaleString("nl-NL", {
-                    timeZone: "Europe/Amsterdam",
-                  })}{" "}
-                  · {h.title}
-                </p>
-              ))}
-            </details>
+          {!data.items.length && (
+            <p className="text-sm">Geen zoekadviezen om te beoordelen.</p>
           )}
         </>
       )}

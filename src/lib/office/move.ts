@@ -1,3 +1,4 @@
+import {archivedMove,waitingMove,type Tab} from "./hub";
 import { channels, periods, outcomes, windowFits } from "./channel";
 import {
   original,
@@ -955,22 +956,26 @@ export async function notify() {
   }
   return "intern aangeboden";
 }
-export async function list() {
-  const archived = ["gesloten", "verzonden"];
-  const recent = await prisma.moveCase.findMany({
+export async function list(focus?:string,tab?:Tab,page=1) {
+  const archived = archivedMove;
+  const recent = focus || tab ? [] : await prisma.moveCase.findMany({
     where: { state: { in: archived } },
     orderBy: { updatedAt: "desc" },
     take: 100,
     select: { id: true },
   });
   const rows = await prisma.moveCase.findMany({
-    where: {
+    where: focus?{id:focus,state:{not:"gekoppeld"}}:
+      tab==="archief"?{state:{in:archived}}:
+      tab==="wacht"?{state:{in:waitingMove}}:
+      tab==="werk"?{state:{notIn:[...archived,...waitingMove,"gekoppeld"]}}:{
       OR: [
         { state: { notIn: [...archived, "gekoppeld"] } },
         { id: { in: recent.map((r) => r.id) }, state: { in: archived } },
       ],
     },
-    orderBy: { updatedAt: "desc" },
+    orderBy: [{ updatedAt:"desc" },{id:"desc"}],
+    ...(!focus&&tab==="archief"?{skip:(page-1)*100,take:101}:{}),
     select: {
       id: true,
       channelAdvice: true,

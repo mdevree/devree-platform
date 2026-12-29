@@ -1,7 +1,7 @@
 import type { ZoekRegel } from "@/lib/zoekersBalie";
 import { OpenKans } from "./ZoekersOverzicht";
 import Link from "next/link";
-import { leesConcepten, leesKansen, type Werkregel } from "@/lib/zoekerWerk";
+import { leesKansen, type Werkregel } from "@/lib/zoekerWerk";
 const tijd = new Intl.DateTimeFormat("nl-NL", {
   day: "numeric",
   month: "short",
@@ -22,7 +22,9 @@ export function Werkvak({
     <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-100 p-4">
         <h2 className="flex items-center justify-between gap-3 text-lg font-semibold text-slate-900">
-          {concept ? "Concepten beoordelen" : "Extra kansen onderzoeken"}
+          {concept
+            ? "Andere e-mail- en WhatsApp-concepten"
+            : "Woningkansen bij zoekprofielen"}
           {items && (
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-sm tabular-nums">
               {items.length}
@@ -31,8 +33,8 @@ export function Werkvak({
         </h2>
         <p className="mt-1 text-sm text-slate-600">
           {concept
-            ? "Kantoorbreed, volgens je toegangsrechten. Open het concept voor controle."
-            : "Maximaal vijf mogelijke matches. Open eerst het zoekprofiel. Controleer beschikbaarheid, e-mail en eerder contact vóór opvolging."}
+            ? "Open de bestaande tekst en controleer bij oudere concepten eerst of contact nog passend is."
+            : "Maximaal vijf matches uit Opvolgkansen. Open eerst het zoekprofiel. Controleer beschikbaarheid, e-mail en eerder contact vóór opvolging."}
         </p>
       </div>
       {!items ? (
@@ -100,27 +102,13 @@ export function Werkvak({
     </section>
   );
 }
-export default async function ZoekerWerk({
-  email,
-  regels,
-}: {
-  email: string;
-  regels: ZoekRegel[];
-}) {
-  const [drafts, leads] = await Promise.all([
-    leesConcepten(
-      email,
-      process.env.WHATSAPP_REPLY_OFFICE_ENABLED === "1",
-    ).catch(() => null),
-    leesKansen().catch(() => null),
-  ]);
+export default async function ZoekerWerk({ regels }: { regels: ZoekRegel[] }) {
+  const leads = await leesKansen().catch(() => null);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-bold text-slate-950">
-            Zoekers en opvolging
-          </h1>
+          <h2 className="text-2xl font-bold text-slate-950">Zoekers</h2>
           <p className="mt-1 text-sm text-slate-600">
             Deze pagina verstuurt geen berichten. Je beoordeelt zelf wat er
             nodig is.
@@ -133,8 +121,7 @@ export default async function ZoekerWerk({
           Zoeker opzoeken ↓
         </a>
       </div>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Werkvak concept items={drafts} />
+      <div className="space-y-4">
         <Werkvak
           concept={false}
           items={

@@ -1,3 +1,5 @@
+import { reviewEmail } from "./listingSearch";
+import { archivedMove } from "./office/hub";
 import { prisma } from "./prisma";
 import { visiblePurposes, isViewing } from "./office/draft";
 import { heldAppointments } from "./office/hold";
@@ -30,7 +32,7 @@ export function conceptStap(status: string, delivery?: string | null) {
   return "Controleer ontvanger, actuele afspraken en inhoud.";
 }
 export async function leesConcepten(email: string, office: boolean) {
-  const [drafts, replies, reviews] = await Promise.all([
+  const [drafts, replies, linked] = await Promise.all([
     prisma.followUpDraft.findMany({
       where: {
         AND: [
@@ -73,18 +75,21 @@ export async function leesConcepten(email: string, office: boolean) {
           },
         })
       : [],
-    prisma.officeReview.findMany({
-      where: {
-        kind: { notIn: ["feedback", "origin"] },
-        state: { in: ["open", "controle"] },
-        body: { not: "" },
-      },
-      select: { id: true, title: true, updatedAt: true, state: true },
-    }),
+    email.toLowerCase() === reviewEmail
+      ? prisma.moveCase.findMany({
+          where: {
+            viewingDraftId: { not: null },
+            state: { notIn: [...archivedMove, "gekoppeld"] },
+          },
+          select: { viewingDraftId: true },
+        })
+      : [],
   ]);
   const held = await heldAppointments(prisma, drafts);
+  const inMove = new Set(linked.map((r) => r.viewingDraftId));
   const data: Werkregel[] = [];
   for (const d of drafts) {
+    if (inMove.has(d.id)) continue;
     const isWa = d.channel === "whatsapp";
     const onzeker =
       ["sending", "uncertain", "failed"].includes(d.status) ||
@@ -128,15 +133,6 @@ export async function leesConcepten(email: string, office: boolean) {
       tijd: d.updatedAt,
       check: d.status !== "ready",
       href: whatsappDraftPath("reply-" + d.id),
-    });
-  for (const d of reviews)
-    data.push({
-      wie: d.title,
-      soort: "Interne opvolging",
-      reden: "Beoordeel de aanleiding en het voorstel in Opvolging.",
-      tijd: d.updatedAt,
-      check: d.state === "controle",
-      href: "/opvolging?id=" + encodeURIComponent(d.id),
     });
   return data.sort(
     (a, b) =>
@@ -254,6 +250,6 @@ export async function leesKansen() {
       reden: [o.objectAddress, o.objectCity].filter(Boolean).join(", "),
       tijd: o.createdAt,
       check: false,
-      href: "/kansen?kans=" + encodeURIComponent(o.id),
+      href: "/opvolging?lijst=kansen&kans=" + encodeURIComponent(o.id),
     }));
 }

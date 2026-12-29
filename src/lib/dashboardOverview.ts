@@ -426,7 +426,7 @@ export async function getDashboardOverview(now = new Date(), email?:string|null)
       label: "Kans",
       title: opportunity.title,
       meta: [opportunity.contactName, opportunity.objectAddress, relativeLabel(opportunity.createdAt, now)].filter(Boolean).join(" · "),
-      href: "/kansen",
+      href: "/opvolging?lijst=kansen",
       cta: "Kans bekijken",
       createdAt: opportunity.createdAt.toISOString(),
     });

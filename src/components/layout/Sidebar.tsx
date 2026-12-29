@@ -22,7 +22,6 @@ import {
   CalendarDaysIcon,
   ChatBubbleLeftRightIcon,
   ChatBubbleBottomCenterTextIcon,
-  FireIcon,
   SparklesIcon,
   NewspaperIcon,
   ShieldCheckIcon,
@@ -33,7 +32,6 @@ import {
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: HomeIcon },
   { name: "Opvolging",href:"/opvolging",icon:ClipboardDocumentListIcon },
-  { name: "Kansen", href: "/kansen", icon: FireIcon },
   { name: "Telefonie", href: "/telefonie", icon: PhoneIcon },
   { name: "Digitale medewerker", href: "/digitale-medewerker", icon: SparklesIcon },
   { name: "Kennisbank", href: "/kennisbank", icon: BookOpenIcon },

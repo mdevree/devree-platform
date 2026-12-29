@@ -36,15 +36,28 @@ export async function GET(req: NextRequest) {
     return json(await searchList());
   }
   if (!req.nextUrl.searchParams.has("overzicht")) return json(await list());
-  const { getBezichtigingFollowUpLastRun } =
-    await import("@/lib/bezichtigingFollowUp");
-  const [items, run, stats] = await Promise.all([
-    list(),
+  const { getBezichtigingFollowUpLastRun } = await import(
+    "@/lib/bezichtigingFollowUp"
+  );
+  const q = req.nextUrl.searchParams;
+  const tab = q.get("lijst");
+  const page = Math.min(
+    10000,
+    Math.max(1, Math.floor(Number(q.get("pagina")) || 1)),
+  );
+  const [rows, run, stats] = await Promise.all([
+    list(
+      q.get("move") || undefined,
+      tab === "archief" || tab === "wacht" || tab === "werk" ? tab : undefined,
+      page,
+    ),
     getBezichtigingFollowUpLastRun(),
     measurements().catch(() => null),
   ]);
+  const more = tab === "archief" && rows.length > 100;
+  const items = more ? rows.slice(0, 100) : rows;
   if (!run || typeof run !== "object" || Array.isArray(run))
-    return json({ items, run: null, stats });
+    return json({ items, more, run: null, stats });
   const {
     at,
     enabled,
@@ -70,6 +83,7 @@ export async function GET(req: NextRequest) {
     }
   return json({
     items,
+    more,
     stats,
     run: {
       at,

@@ -176,6 +176,24 @@ export async function scanSearch(now = new Date()) {
   });
   return stats;
 }
+export async function waitingSearch(){
+  const timers = await prisma.officeReview.findMany({
+    where: {
+      kind,
+      sourceKey: { startsWith: followPrefix },
+      state: { in: ["reactietermijn", "na_poging"] },
+    },
+    select: { id: true, title: true, updatedAt: true, state: true,body:true },
+    orderBy: { updatedAt: "asc" },
+  });
+  return timers.map((t) => ({
+      id: t.id,
+      name: t.title.split(" · ")[1]||t.title,
+      attempt:t.state==="na_poging"?t.body:null,
+      next: t.state === "na_poging" ? "Eindcontrole" : "Controle tweede kanaal",
+      from: new Date(+t.updatedAt + (t.state === "na_poging" ? 30 : 14) * DAY),
+    })).sort((a,b)=>+a.from-+b.from);
+}
 export async function searchList() {
   const [items, run] = await Promise.all([
     prisma.officeReview.findMany({
@@ -213,15 +231,7 @@ export async function searchList() {
     orderBy: { updatedAt: "desc" },
     take: 20,
   });
-  const timers = await prisma.officeReview.findMany({
-    where: {
-      kind,
-      sourceKey: { startsWith: followPrefix },
-      state: { in: ["reactietermijn", "na_poging"] },
-    },
-    select: { id: true, title: true, updatedAt: true, state: true },
-    orderBy: { updatedAt: "asc" },
-  });
+  const waiting=await waitingSearch();
   const blocked = new Set<string>();
   for (const row of items.filter(
     (r) => visibleSteps.includes(r.state) && r.state !== "dossiercheck",
@@ -238,12 +248,7 @@ export async function searchList() {
   }
   return {
     history,
-    waiting: timers.map((t) => ({
-      id: t.id,
-      name: t.title.split(" · ")[1],
-      next: t.state === "na_poging" ? "Eindcontrole" : "Controle tweede kanaal",
-      from: new Date(+t.updatedAt + (t.state === "na_poging" ? 30 : 14) * DAY),
-    })),
+    waiting,
     items: items.map(({ evidence, sourceKey, ...r }) => {
       if (sourceKey.startsWith(followPrefix)) {
         const state = blocked.has(r.id) ? "dossiercheck" : r.state;
