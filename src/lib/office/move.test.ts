@@ -1,13 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../prisma";
-import { act, claim, draft, ingest, reply } from "./move";
+import nodemailer from "nodemailer";
 import { DAY } from "./moveRules";
 import { localDay } from "./time";
 import type { MoveCase, MoveSource } from "@prisma/client";
 
 test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", async (t) => {
+  const delivered: { to: string; text: string; messageId?: string }[] = [];
+  t.mock.method(nodemailer, "createTransport", () => ({
+    sendMail: async (mail: (typeof delivered)[number]) => {
+      delivered.push(mail);
+      return { accepted: [mail.to] };
+    },
+  }));
+  const { act, claim, draft, ingest, reply, notify } = await import("./move");
   const email = "test@example.org";
+  let successful = false;
+  const notes: { id: number; type: string; text: string; dateTime: string }[] =
+    [];
   let current: MoveCase;
   const sources: MoveSource[] = [],
     log: string[] = [];
@@ -69,13 +80,13 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     prisma.moveCase,
     "create",
     ({ data }: { data: MoveCase }) =>
-      (current = { ...data, notBefore: null, version: 1 }),
+      (current = { ...data, id: "fictief", notBefore: null, version: 1 }),
   );
   mock(
     prisma.moveCase,
     "findFirst",
-    ({ where }: { where: { until?: unknown; notice?: string } }) =>
-      "contactId" in where || where.until
+    ({ where }: { where: { until?: { lte?: Date }; notice?: string } }) =>
+      "contactId" in where || where.until?.lte
         ? null
         : where.notice && where.notice !== current.notice
           ? null
@@ -89,7 +100,11 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     ({ where, data }: { where: MoveCase; data: MoveCase }) => {
       if (current.version !== where.version || current.state !== where.state)
         return { count: 0 };
-      current = { ...current, ...data, version: current.version + 1 };
+      current = {
+        ...current,
+        ...data,
+        version: current.version + (data.version ? 1 : 0),
+      };
       return { count: 1 };
     },
   );
@@ -105,7 +120,7 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     };
     if (path === "/api/contacts/12") return ok({ contact });
     if (path === "/api/contacts") return ok({ contacts: [contact], total: 1 });
-    if (path.endsWith("/notes")) return ok({ notes: [], total: 0 });
+    if (path.endsWith("/notes")) return ok({ notes, total: notes.length });
     if (path === "/api/emails/20") {
       const office = "info@devreemakelaardij.nl";
       return ok({
@@ -132,6 +147,7 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     }
     if (path === "/api/emails/20/contact/12/send") {
       writes++;
+      if (successful) return ok({ success: true });
       throw Error("timeout");
     }
     throw Error("offline");
@@ -161,12 +177,37 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
   };
   assert.ok(await claim(), get().reason);
   await draft(get(), concept, "Umbrel");
-  const notice = "a".repeat(48);
-  current = { ...get(), notice };
+  assert.equal(await notify(), "intern aangeboden");
+  const notice = get().notice!;
+  assert.equal(
+    delivered[0].messageId,
+    "<move-" + notice + "@devreemakelaardij.nl>",
+  );
+  assert.match(delivered[0].text, /Is het gelukt/);
+  assert.equal(delivered[0].to, "info@devreemakelaardij.nl");
   const msg = { notice, who: "info@devreemakelaardij.nl", feedback: "akkoord" };
   await reply({ ...msg, feedback: "Akkoord maar korter" });
   assert.equal(get().state, "wachten");
   assert.equal(await reply(msg), "niet meer actueel");
+  const rewrite = await claim();
+  assert.equal(rewrite?.feedback, "Akkoord maar korter");
+  assert.equal(rewrite?.vorigeVersie, concept.body);
+  await draft(get(), { ...concept, body: "Lukte het?" }, "Umbrel");
+  assert.equal(await notify(), "intern aangeboden");
+  assert.notEqual(get().notice, notice);
+  assert.equal(await reply(msg), "niet meer actueel");
+  assert.match(delivered[1].text, /Lukte het/);
+  const ready = get();
+  notes.push({
+    id: 42,
+    type: "email",
+    dateTime: new Date().toISOString(),
+    text: "Email ontvangen\nVan: test@example.org\nOnderwerp: Voorbeeld 1\nDe afspraak is al geregeld.",
+  });
+  assert.equal(await reply({ ...msg, notice: ready.notice }), "geblokkeerd");
+  assert.equal(writes, 0);
+  notes.pop();
+  await act(get(), { action: "refresh" }, "kantoor");
   assert.ok(await claim());
   await draft(get(), concept, "Umbrel");
   blocked = true;
@@ -176,11 +217,24 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
   await act(get(), { action: "refresh" }, "kantoor");
   assert.ok(await claim());
   await draft(get(), concept, "Umbrel");
-  current = { ...get(), notice };
-  await Promise.allSettled([reply(msg), reply(msg)]);
+  await notify();
+  const latest = { ...msg, notice: get().notice };
+  await Promise.allSettled([reply(latest), reply(latest)]);
   assert.equal(writes, 1);
   assert.equal(get().state, "onzeker");
   assert.equal(log.filter((v) => v === "akkoord").length, 1);
-  await reply(msg);
+  await reply(latest);
   assert.equal(writes, 1);
+  // A separate synthetic run with confirmation from both delivery doubles.
+  current = ready;
+  successful = true;
+  assert.equal(await reply({ ...msg, notice: ready.notice }), "verzonden");
+  assert.equal(get().state, "verzonden");
+  assert.equal(delivered.at(-1)?.to, "info@devreemakelaardij.nl");
+  assert.match(delivered.at(-1)!.text, /Lukte het/);
+  assert.equal(
+    await reply({ ...msg, notice: ready.notice }),
+    "niet meer actueel",
+  );
+  assert.equal(writes, 2);
 });

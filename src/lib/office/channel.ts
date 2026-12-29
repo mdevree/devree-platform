@@ -21,6 +21,7 @@ type Input = {
   messages: { direction: string; createdAt: Date; body: string }[];
   notes: { dateTime: string; text: string }[];
   confirmed: string[];
+  incomingMail?: string;
 };
 
 function request(text: string): Channel | null {
@@ -88,6 +89,7 @@ export function advise(
       ["answered", "completed"].includes(a.reason || "")
     )
       add("Bellen", a.timestamp);
+  if (input.incomingMail) signal(input.incomingMail);
   for (const t of input.confirmed) signal(t);
   const ranked = channels
     .map((channel) => ({ channel, n: days.get(channel)?.size || 0 }))

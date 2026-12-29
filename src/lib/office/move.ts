@@ -334,6 +334,7 @@ async function context(c: MoveCase, now = new Date(), inspect = false) {
     items.map((r) => r.woning),
     now,
     c,
+    new Date(Math.min(...all.map((r) => +r.received))),
   );
   if (
     items.some(
@@ -605,8 +606,9 @@ async function deliver(c: MoveCase, actor: string) {
       throw new Stale();
     const d = await original(c);
     const approved = await updateOriginal(c, d, actor, "approved", d.body);
-    const { sendFollowUpDraft, FollowUpDraftConflict } =
-      await import("../aiBelassistent");
+    const { sendFollowUpDraft, FollowUpDraftConflict } = await import(
+      "../aiBelassistent"
+    );
     const fromMail = actor.startsWith("Mail ");
     try {
       const sent = await sendFollowUpDraft(
@@ -1081,6 +1083,12 @@ export async function inspect() {
           sources: x.info.aanvragen.length,
           agenda: x.info.agenda.length,
           mail: x.info.mail.length,
+          ontvangen: x.info.mail.filter((m) => m.richting === "ontvangen")
+            .length,
+          verzonden: x.info.mail.filter((m) => m.richting === "verzonden")
+            .length,
+          komendeAfspraken: x.info.agenda.filter((m) => m.komend).length,
+          kanaal: x.advice.channelAdvice,
           context: true,
         };
       } catch (e) {

@@ -1,3 +1,12 @@
+import {
+  serviceMail,
+  relevantMeeting,
+  reviewContactRequest,
+  mailSelection,
+  serviceAgenda,
+  officeSummary,
+  mentions,
+} from "./serviceHistory";
 import { searchContactByPhone } from "../mautic";
 import { advise, type Preference } from "../office/channel";
 import { toWhatsAppJid } from "../phone";
@@ -66,6 +75,35 @@ const clean = (value: unknown, max = 300) =>
 const snippet = (value: unknown) =>
   value ? clean(JSON.stringify(value), 400) : undefined;
 
+async function history(id: number) {
+  const rows: Awaited<ReturnType<typeof getMauticNotesPage>>["notes"] = [];
+  let start = 0;
+  for (let i = 0; i < 8; i++) {
+    const page = await getMauticNotesPage(id, start);
+    // Mautic can omit lead.id on the contact-scoped notes endpoint.
+    if (
+      page.notes.some((n) => {
+        const ref = typeof n.lead === "object" ? n.lead?.id : n.lead;
+        return ref != null && Number(ref) !== id;
+      })
+    )
+      throw new Hold("De mailhistorie hoort niet eenduidig bij deze relatie.");
+    rows.push(...page.notes);
+    if (page.nextStart === null) {
+      if (new Set(rows.map((n) => n.id)).size !== rows.length) break;
+      return {
+        notes: rows.sort(
+          (a, b) =>
+            +new Date(b.dateTime) - +new Date(a.dateTime) || b.id - a.id,
+        ),
+      };
+    }
+    if (page.nextStart <= start) break;
+    start = page.nextStart;
+  }
+  throw new Hold("Controleer de onvolledige contacthistorie.");
+}
+
 // Rebuild across channels. The live sources stay authoritative. No transcript or profile snapshot in the queue.
 export async function serviceContext(
   id: number,
@@ -73,6 +111,7 @@ export async function serviceContext(
   topics: string[],
   now: Date,
   pref?: Preference | null,
+  received?: Date,
 ) {
   const c = await identity(id, emailHash);
   const since = new Date(+now - 90 * DAY);
@@ -96,8 +135,8 @@ export async function serviceContext(
         OR: [{ deliveryStatus: null }, { deliveryStatus: { not: "FAILED" } }],
       },
       select: { direction: true, createdAt: true, body: true },
-      orderBy: { createdAt: "desc" },
-      take: 16,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...(received ? {} : { take: 16 }),
     }),
     prisma.agendaAfspraak.findMany({
       where: {
@@ -118,9 +157,8 @@ export async function serviceContext(
         agbegin: { gte: since },
         AND: [{ OR: [{ aginactive: false }, { aginactive: null }] }],
       },
-      select: { agbegin: true, agtype: true, aglocation: true },
-      orderBy: { agbegin: "desc" },
-      take: 12,
+      select: { agbegin: true, agtype: true, aglocation: true, agstatus: true },
+      orderBy: [{ agbegin: "desc" }, { id: "desc" }],
     }),
     prisma.call.findMany({
       where: { mauticContactId: id, timestamp: { gte: since } },
@@ -156,7 +194,7 @@ export async function serviceContext(
       select: { status: true, projectStatus: true },
       orderBy: { id: "asc" },
     }),
-    getMauticNotesPage(id),
+    history(id),
     loadProgress(id),
     prisma.followUpDraft.findMany({
       where: { mauticContactId: id, sentAt: { gte: since } },
@@ -175,10 +213,17 @@ export async function serviceContext(
       take: 4,
     }),
   ]);
+  const mailHistory = serviceMail(notes.notes, c.email, new Date(0));
+  const knownMail = new Set(
+    mailHistory.filter((m) => m.direction !== "onbekend").map((m) => m.id),
+  );
   if (
     holds.some((r) => r.state === "rust" || r.kind === "pause") ||
     messages.some((m) => m.direction === "INBOUND" && generalPause(m.body)) ||
-    notes.notes.some((n) => generalPause(n.text)) ||
+    notes.notes.some((n) => !knownMail.has(n.id) && generalPause(n.text)) ||
+    mailHistory.some(
+      (m) => m.direction === "ontvangen" && generalPause(m.text),
+    ) ||
     progress?.title.includes("contactverzoek")
   )
     throw new Hold("Controleer het verzoek om contact of de rustperiode.");
@@ -205,19 +250,73 @@ export async function serviceContext(
       )
       .join(" ")
       .slice(0, 360);
-  const mail = notes.notes
-    .filter(
-      (n) =>
-        +new Date(n.dateTime) >= +since &&
-        (n as { type?: string }).type === "email",
+  const correspondence = mailHistory.filter((m) => m.at >= since);
+  const timeline = serviceAgenda(meetings, now);
+  const inboundMail = correspondence.filter((m) => m.direction === "ontvangen");
+  const mail = mailSelection(correspondence).map((m) => ({
+    datum: m.at,
+    richting: m.direction,
+    tekst: relevant(m.text),
+  }));
+  if (received) {
+    if (
+      inboundMail.some((m) => reviewContactRequest(m.text)) ||
+      messages.some(
+        (m) => m.direction === "INBOUND" && reviewContactRequest(m.body),
+      )
     )
-    .map((n) => ({ datum: n.dateTime, tekst: relevant(n.text) }))
-    .slice(0, 3);
+      throw new Hold(
+        "Controleer het contactverzoek in de ontvangen mail of WhatsApp en voor welke woning het geldt.",
+      );
+    const next = relevantMeeting(timeline.future, topics);
+    if (next)
+      throw new Hold(
+        next.agstatus === "Definitief"
+          ? "Er staat al een relevante afspraak in de agenda. Stem de opvolging daarop af."
+          : "Controleer de nog onbevestigde afspraak voordat u over deze aanvraag mailt.",
+      );
+    if (
+      projects.some(
+        (p) =>
+          p.projectStatus &&
+          !["LEAD", "AFGEROND", "GEANNULEERD", "GEPASSEERD"].includes(
+            p.projectStatus,
+          ),
+      )
+    )
+      throw new Hold(
+        "Controleer de lopende aankoopbegeleiding voordat u deze aanvraag opvolgt.",
+      );
+    if (
+      correspondence.some((m) => m.direction === "onbekend" && m.at >= received)
+    )
+      throw new Hold(
+        "Controleer de afzender en inhoud van de mail na de aanvraag.",
+      );
+    if (
+      [
+        ...correspondence
+          .filter((m) => m.at >= received)
+          .map((m) => m.subject + " " + m.text),
+        ...messages.filter((m) => m.createdAt >= received).map((m) => m.body),
+        ...timeline.past
+          .filter((a) => a.agbegin! >= received)
+          .map((a) => a.aglocation || ""),
+      ].some((t) => topics.some((topic) => mentions(t, topic)))
+    )
+      throw new Hold(
+        "Na de aanvraag kwam hetzelfde adres terug in de mail, WhatsApp of agenda. Controleer eerst wat al is afgesproken.",
+      );
+  }
   const advice = advise(
     {
       calls,
       messages,
-      notes: notes.notes.filter((n) => +new Date(n.dateTime) >= +since),
+      notes: inboundMail.map((m) => ({
+        text: "Email ontvangen",
+        dateTime: m.at.toISOString(),
+      })),
+      incomingMail: inboundMail[0]?.text,
       confirmed: verified
         .map((r) => conceptView(r.note)?.parts.next || "")
         .filter(Boolean)
@@ -226,6 +325,7 @@ export async function serviceContext(
     typeof emailHash === "string" ? "E-mail" : "WhatsApp",
     pref,
   );
+  advice.adviceReason += officeSummary(correspondence, timeline);
   const facts = {
     wensen: snippet(zoek.activePersonalPreferences),
     profielTerControle: hints,
@@ -237,7 +337,7 @@ export async function serviceContext(
       }))
       .filter((r) => r.wens),
     contactmomenten: calls.slice(0, 3),
-    agenda: meetings.map((r) => ({ datum: r.agbegin, soort: r.agtype })),
+    agenda: timeline.agenda,
     aankoopdossiers: projects,
     berichten: messages.slice(0, 6).map((m) => ({
       datum: m.createdAt,
@@ -258,6 +358,9 @@ export async function serviceContext(
   const inbound = [
     ...topics,
     hints.wonen,
+    ...mail
+      .filter((m) => m.richting === "ontvangen" && m.tekst)
+      .map((m) => m.tekst),
     ...facts.telefoon.map((r) => r.wens),
     ...facts.berichten
       .filter((m) => m.richting === "INBOUND")
@@ -270,12 +373,23 @@ export async function serviceContext(
           inbound,
         ).catch(() => null)
       : null;
+  const shared = [
+    ...notes.notes.map((n) => n.text),
+    ...messages.map((m) => m.body),
+    ...sent.map((s) => s.body),
+  ].join("\n");
   const pages =
     resources?.pages
-      .filter((p) => p.information && !JSON.stringify(facts).includes(p.url))
+      .filter(
+        (p) =>
+          p.information &&
+          !shared.includes(p.url) &&
+          !JSON.stringify(facts).includes(p.url),
+      )
       .slice(0, 6) ?? [];
   const hash = digest([
     facts,
+    advice,
     c.email,
     c.firstname,
     c.lastname,
