@@ -41,6 +41,7 @@ function chunksFor(input: KnowledgeImport) {
 }
 
 export async function ingestKnowledge(input: KnowledgeImport, withEmbeddings = true) {
+  if(input.sourceType==="REGISTERED_REPORT" || input.validationStatus==="NWWI_REGISTERED") throw Error("Registratie vereist controle in het mailarchief");
   const chunks = chunksFor(input);
   if (!input.slug || !input.title || !input.sourceType || !chunks.length) throw new Error("Bron mist slug, titel, type of inhoud");
   const sanitized = chunks.map((chunk) => sanitizeForExternal(chunk.content));
@@ -51,6 +52,9 @@ export async function ingestKnowledge(input: KnowledgeImport, withEmbeddings = t
     ...(input.realworksTaxcode ? [{ realworksTaxcode: input.realworksTaxcode }] : []),
   ] };
   const previousSource = await prisma.knowledgeSource.findFirst({ where: matchWhere, include: { chunks: true } });
+  if (previousSource?.validationStatus === "NWWI_REGISTERED" || (previousSource && input.sourceType==="DRAFT_REPORT" && (previousSource.slug!==input.slug || (previousSource.notionPageId&&previousSource.notionPageId!==input.notionPageId))) || (previousSource?.sourceType === "VALIDATED_REPORT" && input.sourceType === "DRAFT_REPORT")) {
+    return { ...previousSource, chunkCount: previousSource.chunks.length, embeddedCount: previousSource.chunks.filter(c=>c.embedding).length, ignored: true };
+  }
   const previousChunks = new Map(previousSource?.chunks.map((chunk) => [`${chunk.fieldKey || ""}:${chunk.contentHash}`, chunk]) || []);
   const newEmbeddings = new Map<number, number[]>();
   const missingIndexes = chunks
@@ -72,6 +76,7 @@ export async function ingestKnowledge(input: KnowledgeImport, withEmbeddings = t
   }
   return prisma.$transaction(async (tx) => {
     const existing = await tx.knowledgeSource.findFirst({ where: matchWhere });
+    if (existing?.id !== previousSource?.id || existing?.updatedAt.getTime() !== previousSource?.updatedAt.getTime()) throw Error("Bron intussen gewijzigd");
     const values = {
         slug: input.slug, title: input.title, sourceType: input.sourceType,
         authorityRank: input.authorityRank ?? 50, publisher: input.publisher, sourceUrl: input.sourceUrl,
@@ -83,7 +88,7 @@ export async function ingestKnowledge(input: KnowledgeImport, withEmbeddings = t
         projectId: input.projectId, status: input.status || "ACTIVE", checksum, metadata: json(input.metadata),
     };
     const source = existing
-      ? await tx.knowledgeSource.update({ where: { id: existing.id }, data: { ...values, slug: existing.slug, notionPageId: input.notionPageId ?? existing.notionPageId } })
+      ? await tx.knowledgeSource.update({ where: { id: existing.id,updatedAt:existing.updatedAt }, data: { ...values, slug: existing.slug, notionPageId: input.notionPageId ?? existing.notionPageId } })
       : await tx.knowledgeSource.create({ data: values });
     await tx.knowledgeChunk.deleteMany({ where: { sourceId: source.id } });
     await tx.knowledgeChunk.createMany({ data: chunks.map((chunk, position) => ({

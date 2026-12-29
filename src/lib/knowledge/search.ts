@@ -48,7 +48,7 @@ export function selectDiverseResults<T extends RankedKnowledgeResult>(items: T[]
     // Een exact passende gevalideerde taxatie mag meerdere relevante passages leveren.
     // De omvangrijke NWWI-invulinstructie krijgt één plaats; andere bronnen maximaal
     // twee, zodat één document niet de volledige antwoordcontext kan bezetten.
-    const maximum = item.sourceType === "VALIDATED_REPORT" && item.sourceMatch >= 0.35
+    const maximum = ["REGISTERED_REPORT","VALIDATED_REPORT"].includes(item.sourceType) && item.sourceMatch >= 0.35
       ? 4
       : item.sourceType === "NWWI_INSTRUCTION" ? 1 : 2;
     if (current >= maximum) continue;
@@ -89,10 +89,10 @@ export async function searchKnowledge(options: KnowledgeSearchOptions) {
     const typeScore = options.propertyType && chunk.source.reportPropertyType?.toLowerCase().includes(options.propertyType.toLowerCase()) ? 1 : 0;
     const yearScore = options.buildYear && chunk.source.reportBuildYear ? Math.max(0, 1 - Math.abs(options.buildYear - chunk.source.reportBuildYear) / 50) : 0;
     const authority = chunk.source.authorityRank / 100;
-    const practiceBoost = queryType === "PRAKTIJKVRAAG" && chunk.source.sourceType === "VALIDATED_REPORT" ? 0.08 : 0;
-    const rulePenalty = queryType === "REGELVRAAG" && chunk.source.sourceType === "VALIDATED_REPORT" ? -0.15 : 0;
-    const exactReportBoost = chunk.source.sourceType === "VALIDATED_REPORT" && sourceCoverage >= 0.7 ? 0.75 : 0;
-    const relevance = (queryEmbedding.length ? semantic * 0.38 + lexicalScore * 0.16 : lexicalScore * 0.54)
+    const practiceBoost = queryType === "PRAKTIJKVRAAG" && ["REGISTERED_REPORT","VALIDATED_REPORT"].includes(chunk.source.sourceType) ? 0.08 : 0;
+    const rulePenalty = queryType === "REGELVRAAG" && ["REGISTERED_REPORT","VALIDATED_REPORT"].includes(chunk.source.sourceType) ? -0.15 : 0;
+    const exactReportBoost = ["REGISTERED_REPORT","VALIDATED_REPORT"].includes(chunk.source.sourceType) && sourceCoverage >= 0.7 ? 0.75 : 0;
+    const relevance = (queryEmbedding.length && chunk.embedding ? semantic * 0.38 + lexicalScore * 0.16 : lexicalScore * 0.54)
       + sourceMatch * 0.28
       + geoScore * 0.14 + typeScore * 0.05 + yearScore * 0.03 + authority * 0.1 + practiceBoost + rulePenalty + exactReportBoost;
     return {

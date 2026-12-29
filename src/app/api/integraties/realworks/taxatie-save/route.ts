@@ -35,5 +35,5 @@ export async function POST(request: NextRequest) {
     realworksTaxcode: taxcode, realworksDossierNumber: normalizeText(body.rapportnummer), validationStatus: "AWAITING_NWWI",
     status: "PENDING", fields, metadata: { savedAt: new Date().toISOString(), source: "realworks-extension" },
   });
-  return NextResponse.json({ success: true, sourceId: result.id, status: "PENDING" });
+  return NextResponse.json({ success: true, sourceId: result.id, status: result.status, ignored: "ignored" in result });
 }

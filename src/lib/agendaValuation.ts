@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { origin, sender } from "./knowledge/registration";
 import { valuationMatch } from "./agendaProject";
 
 type Visit = Parameters<typeof valuationMatch>[0] & {
@@ -54,6 +55,36 @@ export async function valuationEvidence(
       metadata: true,
     },
   });
+  const registeredIds = reports
+    .filter((r) => r.validationStatus === "NWWI_REGISTERED")
+    .map((r) => r.id);
+  const registrations = registeredIds.length
+    ? await tx.knowledgeValidationEvent.findMany({
+        where: {
+          sourceId: { in: registeredIds },
+          eventType: "NWWI_REGISTERED",
+          matchStatus: "MATCHED",
+          matchedBy: origin,
+        },
+        select: { sourceId: true, archiveId: true },
+      })
+    : [];
+  const originals = registrations.length
+    ? await tx.taxatieMailArchive.findMany({
+        where: {
+          id: {
+            in: registrations.flatMap((e) =>
+              e.archiveId ? [e.archiveId] : [],
+            ),
+          },
+          fromEmail: sender,
+          matchStatus: "matched",
+          archiveStatus: "archived",
+          matchScore: 100,
+        },
+        select: { id: true, projectId: true },
+      })
+    : [];
   const reviews = await tx.appSetting.findMany({
     where: { key: { in: visits.map((a) => reviewPrefix + a.systemid) } },
     select: { key: true, value: true },
@@ -119,14 +150,29 @@ export async function valuationEvidence(
     const m = r?.metadata;
     if (
       !r ||
-      r.sourceType !== "VALIDATED_REPORT" ||
-      r.validationStatus !== "NWWI_VALIDATED" ||
       r.status !== "ACTIVE" ||
       (r.projectId !== null && r.projectId !== p.id) ||
       !m ||
       typeof m !== "object" ||
       Array.isArray(m) ||
       m.inspectionDate !== dateNL.format(a.agbegin)
+    )
+      continue;
+    if (
+      !(
+        r.sourceType === "VALIDATED_REPORT" &&
+        r.validationStatus === "NWWI_VALIDATED"
+      ) &&
+      !(
+        r.sourceType === "REGISTERED_REPORT" &&
+        r.validationStatus === "NWWI_REGISTERED" &&
+        r.projectId === p.id &&
+        m.origin === origin &&
+        registrations.some(
+          (e) => e.sourceId === r.id && e.archiveId === m.archiveId,
+        ) &&
+        originals.some((o) => o.id === m.archiveId && o.projectId === p.id)
+      )
     )
       continue;
     const parts = r.reportAddress?.split(",");

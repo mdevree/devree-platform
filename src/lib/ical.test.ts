@@ -216,3 +216,44 @@ test("Controlebewijs mag een verwijderde of gewijzigde koppeling nooit herstelle
       0,
     );
 });
+
+test("Een Notion-rapport vereist een eigen registratie en het originele archief bij dit project", async () => {
+  const visit = {
+    ...a,
+    agbegin: new Date("2026-09-05T12:00Z"),
+    agend: new Date("2026-09-05T13:00Z"),
+  };
+  const project = { ...p, createdAt: visit.agbegin };
+  const report = {
+    id: "reg",
+    realworksTaxcode: visit.agobjcode,
+    projectId: p.id,
+    reportAddress: p.woningAdres,
+    reportPostcode: p.woningPostcode,
+    reportCity: p.woningPlaats,
+    sourceType: "REGISTERED_REPORT",
+    status: "ACTIVE",
+    validationStatus: "NWWI_REGISTERED",
+    metadata: {
+      inspectionDate: "2026-09-05",
+      origin: "notion-nwwi-v1",
+      archiveId: "mail",
+    },
+  };
+  const check = async (archiveId: string, projectId: string, events = true) => {
+    const tx = {
+      knowledgeSource: { findMany: async () => [report] },
+      knowledgeValidationEvent: {
+        findMany: async () => (events ? [{ archiveId, sourceId: "reg" }] : []),
+      },
+      taxatieMailArchive: { findMany: async () => [{ id: "mail", projectId }] },
+      agendaAfspraak: { findMany: async () => [visit] },
+      appSetting: { findMany: async () => [] },
+    } as unknown as Parameters<typeof valuationEvidence>[0];
+    return (await valuationEvidence(tx, [visit], [project])).size;
+  };
+  assert.equal(await check("mail", p.id), 1);
+  assert.equal(await check("mail", p.id, false), 0);
+  assert.equal(await check("ander", p.id), 0);
+  assert.equal(await check("mail", "ander"), 0);
+});

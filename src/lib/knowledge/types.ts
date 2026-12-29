@@ -5,6 +5,7 @@ export const SOURCE_TYPES = [
   "INTERNAL_GUIDE",
   "LITERATURE",
   "VALIDATED_REPORT",
+  "REGISTERED_REPORT",
   "DRAFT_REPORT",
 ] as const;
 
