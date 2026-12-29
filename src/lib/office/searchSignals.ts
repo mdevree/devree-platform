@@ -1,3 +1,4 @@
+import type { SearchMemory } from "../profile/searchMemory";
 import { feedbackReason, type SearchFeedback } from "../profile/searchFeedback";
 import { localDay } from "./time";
 import { DAY, digest } from "./moveRules";
@@ -69,7 +70,13 @@ const euros = (n: number) => "€ " + n.toLocaleString("nl-NL");
 const sign = "\n\nMet vriendelijke groet,\nMelvin de Vree";
 const stop =
   /\b(stop|niet meer|geen|niet (?:sturen|mailen|benaderen|op de hoogte)|gekocht|afmelden|unsubscribe|bought|no longer|don['’]t|do not|not interested|no more|leave me alone)\b/i;
-export type Alternative = { when: Date; object: string; feature: string };
+export type Alternative = {
+  when: Date;
+  object: string;
+  feature: string;
+  previous?: string;
+  wanted?: number;
+};
 export function improved(
   field: string,
   wanted: number,
@@ -124,6 +131,59 @@ export function followThrough(
       sign;
   }
   return { ...c, reason, body };
+}
+
+// Called only after a fresh cause and a verified contact. A historic topic
+// can inform a question, never a claim about a buyer or a property.
+export function applySearchHistory(
+  c: Cause,
+  context: {
+    summary?: SearchMemory["summary"];
+    motives?: string[];
+    wishes?: { onderwerp: string }[];
+    previous?: string[];
+    budget?: boolean;
+  },
+): Cause | null {
+  const { summary: h, previous = [], wishes = [], motives = [] } = context;
+  const generic = c.key.startsWith("selectie/");
+  if (
+    (generic || c.project) &&
+    previous.some(
+      (t) =>
+        t === "Aansluiting van de zoekopdracht" ||
+        t === "Verkoopgesprek en zoektocht",
+    )
+  )
+    return null;
+  const topic =
+    wishes[0]?.onderwerp ??
+    h?.afwijzingOnderwerpenControleren[0] ??
+    h?.oudereMailOnderwerpenControleren[0]?.onderwerp ??
+    motives[0];
+  const price = c.key.startsWith("prijs/");
+  if (!generic) {
+    const check =
+      price && context.budget
+        ? "Toets budget opnieuw. "
+        : topic
+          ? "Controleer " + topic + ". "
+          : "";
+    return check ? { ...c, reason: check + c.reason } : c;
+  }
+  if (!h?.langdurig && !topic) return c;
+  const reason = [
+    h?.langdurig ? "Zoekopdracht sinds " + h.sinds + "." : "",
+    topic ? "Controleer " + topic + "." : "",
+    context.budget ? "Toets budget opnieuw." : "",
+    "Controleer eerder contact.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const question = topic
+    ? "Welke wens weegt voor u op dit moment het zwaarst? Dan kijk ik graag even mee of de selectie daar nog bij past."
+    : "Wat miste u tot nu toe vooral bij de woningen die we hebben toegestuurd? Ik denk graag even met u mee.";
+  return { ...c, reason, body: "Goedendag,\n\n" + question + sign };
 }
 
 export function choice({

@@ -22,6 +22,7 @@ type Input = {
   notes: { dateTime: string; text: string }[];
   confirmed: string[];
   incomingMail?: string;
+  earlier?: { channel: Channel; at: Date }[];
 };
 
 function request(text: string): Channel | null {
@@ -91,9 +92,24 @@ export function advise(
       add("Bellen", a.timestamp);
   if (input.incomingMail) signal(input.incomingMail);
   for (const t of input.confirmed) signal(t);
+  // Recent contact is primary. Four older days count as one supporting day,
+  // up to two, and cannot select a channel without recent contact.
+  const old = new Map<Channel, Set<string>>();
+  for (const { channel, at } of input.earlier ?? []) {
+    if (!Number.isFinite(+at)) continue;
+    const day = localStamp(at).slice(0, 10);
+    if (days.get(channel)?.has(day)) continue;
+    const seen = old.get(channel) ?? new Set<string>();
+    seen.add(day);
+    old.set(channel, seen);
+  }
   const ranked = channels
-    .map((channel) => ({ channel, n: days.get(channel)?.size || 0 }))
-    .sort((a, b) => b.n - a.n);
+    .map((channel) => {
+      const n = days.get(channel)?.size || 0,
+        past = old.get(channel)?.size || 0;
+      return { channel, n, past, weight: n + (n ? Math.min(2, past / 4) : 0) };
+    })
+    .sort((a, b) => b.weight - a.weight || b.n - a.n);
   let channel = baseline,
     reason =
       "Te weinig duidelijke signalen. Controleer het gebruikelijke kanaal bij deze aanleiding.";
@@ -109,14 +125,17 @@ export function advise(
       "Mogelijk uitdrukkelijk verzoek in het laatste bericht of een bevestigde notitie. Controleer de afspraak.";
   } else if (
     !hints.size &&
-    ranked[0].n >= 3 &&
-    ranked[0].n >= 2 * ranked[1].n + 1
+    ranked[0].n >= 2 &&
+    ranked[0].weight >= 3 &&
+    ranked[0].weight >= 2 * ranked[1].weight + 1
   ) {
     channel = ranked[0].channel;
     reason =
       "Op " +
       ranked[0].n +
-      " verschillende dagen inkomend contact via dit kanaal. Dit is een aanwijzing.";
+      " recente contactdagen" +
+      (ranked[0].past ? " en " + ranked[0].past + " oudere contactdagen" : "") +
+      " via dit kanaal. Dit is een aanwijzing.";
   }
   const values = Array.from(days.get(channel)?.values() || []);
   const part = periods.find(

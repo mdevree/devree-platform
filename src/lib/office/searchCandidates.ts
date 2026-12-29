@@ -13,6 +13,7 @@ import {
 import {
   choice,
   followThrough,
+  applySearchHistory,
   decrease,
   improved,
   type Alternative,
@@ -117,7 +118,7 @@ export async function shortlist(now: Date, only?: number) {
           lastSyncedAt: { gte: fresh },
           OR: [
             { dateSent: { gte: recent } },
-            { isLiked: false, dateSent: { gte: new Date(+now - 90 * DAY) } },
+            { isLiked: false, dateSent: { lte: now } },
             { dateContactFormClicked: { gte: recent } },
             { exchangeObjectId: { in: objects } },
           ],
@@ -344,7 +345,7 @@ export async function shortlist(now: Date, only?: number) {
       const event = events.find((e) => e.preferences.includes(pref));
       if (!event || !event.sourceText.includes(pref.quote)) continue;
       const when = new Date(event.receivedAt);
-      if (!Number.isFinite(+when) || +when < +now - 90 * DAY) continue;
+      if (!Number.isFinite(+when) || when > now) continue;
       const field = pref.key === "bedrooms" ? "bedrooms" : "livingArea";
       for (const r of rs) {
         const property = byId.get(r.exchangeObjectId);
@@ -373,7 +374,13 @@ export async function shortlist(now: Date, only?: number) {
             property[field],
           );
           if (feature)
-            alternativeMatch = { object: r.exchangeObjectId, feature, when };
+            alternativeMatch = {
+              object: r.exchangeObjectId,
+              feature,
+              when,
+              previous: earlier.exchangeObjectId,
+              wanted: pref.value,
+            };
         }
       }
     }
@@ -532,6 +539,30 @@ export async function assess(item: Candidate, now: Date) {
   )
     return null;
   const f = x.facts;
+  if (x.searchId && x.searchId !== s.searcherId) return null;
+  if (
+    cause.key.startsWith("prijs/") &&
+    input.drop &&
+    x.rejected.has(input.drop.id)
+  )
+    return null;
+  if (cause.key.startsWith("alternatief/") && input.alternativeMatch) {
+    const a = input.alternativeMatch;
+    if (
+      !x.searchId ||
+      !a.previous ||
+      !f.wensen?.some(
+        (w) =>
+          w.onderwerp === a.feature &&
+          w.richting === "gewenst" &&
+          w.waarde === a.wanted &&
+          w.datum === localDay(a.when),
+      ) ||
+      !x.rejected.has(a.previous) ||
+      x.rejected.has(a.object)
+    )
+      return null;
+  }
   if (
     f.agenda.some((a) => a.komend) ||
     f.openstaand.length ||
@@ -560,21 +591,28 @@ export async function assess(item: Candidate, now: Date) {
       r.dateSent &&
       +r.dateSent > cutoff,
   );
+  const shape = (c: NonNullable<ReturnType<typeof choice>> | null) =>
+    c &&
+    applySearchHistory(c, {
+      summary: f.profielTerControle.zoekverleden,
+      motives: f.profielTerControle.verhuismotiefControleren,
+      wishes: f.wensen,
+      budget: f.profielTerControle.budgetOpnieuwToetsen,
+      previous: f.profielTerControle.eerdereZoekadviezen?.onderwerpen,
+    });
   if (input.priceOnly) {
     const first = choice({ ...input, name: "", priceOnly: false });
-    if (
-      !first ||
-      !feedback.besproken ||
-      followThrough(first, feedback, now, freshAlternative)
-    )
+    if (!first || shape(followThrough(first, feedback, now, freshAlternative)))
       return null;
   }
-  const proposal = followThrough(
+  const tailored = followThrough(
     choice({ ...input, name: x.name.split(" ")[0] })!,
     feedback,
     now,
     freshAlternative,
   );
+  if (!tailored) return null;
+  const proposal = shape(tailored);
   if (!proposal) return null;
   const hash = digest([
     x.hash,

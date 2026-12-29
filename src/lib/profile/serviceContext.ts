@@ -1,4 +1,9 @@
-import { profileWishes, searchFeedback } from "./searchFeedback";
+import {
+  currentSearch,
+  lastingPreferences,
+  searchMemory,
+} from "./searchMemory";
+import { searchFeedback } from "./searchFeedback";
 import {
   serviceMail,
   relevantMeeting,
@@ -117,6 +122,15 @@ export async function serviceContext(
 ) {
   const c = await identity(id, emailHash);
   const since = new Date(+now - 90 * DAY);
+  const ai = readProfile(c.aiProfile),
+    zoek = readProfile(c.zoekerData);
+  const links = await prisma.realworksSearcher.findMany({
+    where: { mauticContactId: id, type: "BUYING", status: "LOPEND" },
+    select: { searcherId: true, relationSystemId: true, lastSyncedAt: true },
+    take: 2,
+  });
+  const active = currentSearch(zoek, links, c.realworksSystemId, now);
+  const start = active?.start ?? since;
   const [
     messages,
     meetings,
@@ -130,6 +144,10 @@ export async function serviceContext(
     sent,
     forms,
     searchHistory,
+    localWishes,
+    earlierChannels,
+    olderDrafts,
+    archiveSignals,
   ] = await Promise.all([
     prisma.waMessage.findMany({
       where: {
@@ -220,10 +238,62 @@ export async function serviceContext(
         contactId: id,
         kind: "zoekadvies",
         state: "verzonden",
-        updatedAt: { gte: since, lte: now },
+        updatedAt: { gte: start, lte: now },
       },
       select: { updatedAt: true, title: true, body: true },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    }),
+    prisma.appSetting.findUnique({
+      where: { key: "wa_preferences:" + id },
+      select: { value: true },
+    }),
+    // Only timestamps for channel behaviour. Old conversations never go to the editor.
+    prisma.$queryRaw<
+      { channel: "WhatsApp" | "Bellen"; at: Date }[]
+    >`SELECT 'WhatsApp' channel, m.createdAt AS \`at\` FROM wa_messages m JOIN wa_conversations w ON w.id=m.conversationId
+      WHERE w.mauticContactId=${id} AND m.direction='INBOUND' AND m.createdAt<${since} AND (m.deliveryStatus IS NULL OR m.deliveryStatus<>'FAILED') AND CHAR_LENGTH(TRIM(m.body))>=5 AND m.body<>'[media bericht]'
+      UNION ALL SELECT 'Bellen',timestamp FROM calls WHERE mauticContactId=${id} AND direction='inbound' AND reason IN ('completed','answered') AND timestamp<${since}`,
+    prisma.followUpDraft.aggregate({
+      where: { mauticContactId: id, sentAt: { lt: since } },
+      _max: { sentAt: true },
+      _count: { id: true },
+    }),
+    // Retrieve only matching historic service/stop statements for local checks.
+    prisma.waMessage.findMany({
+      where: {
+        conversation: { mauticContactId: id },
+        direction: "INBOUND",
+        createdAt: { lt: since },
+        AND: [
+          {
+            OR: [
+              { deliveryStatus: null },
+              { deliveryStatus: { not: "FAILED" } },
+            ],
+          },
+          {
+            OR: [
+              "contact",
+              "mailen",
+              "bellen",
+              "appen",
+              "met rust",
+              "benaderen",
+              "afmeld",
+              "uitschrij",
+              "gekocht",
+              "gevonden",
+              "geslaagd",
+              "zoek",
+              "looking",
+              "bought",
+              "unsubscribe",
+            ].map((contains) => ({ body: { contains } })),
+          },
+        ],
+      },
+      select: { body: true, direction: true, createdAt: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     }),
   ]);
   const mailHistory = serviceMail(notes.notes, c.email, new Date(0));
@@ -233,6 +303,7 @@ export async function serviceContext(
   if (
     holds.some((r) => r.state === "rust" || r.kind === "pause") ||
     messages.some((m) => m.direction === "INBOUND" && generalPause(m.body)) ||
+    archiveSignals.some((m) => generalPause(m.body)) ||
     notes.notes.some((n) => !knownMail.has(n.id) && generalPause(n.text)) ||
     mailHistory.some(
       (m) => m.direction === "ontvangen" && generalPause(m.text),
@@ -240,10 +311,38 @@ export async function serviceContext(
     progress?.title.includes("contactverzoek")
   )
     throw new Hold("Controleer het verzoek om contact of de rustperiode.");
-  const ai = readProfile(c.aiProfile),
-    zoek = readProfile(c.zoekerData);
-  const wishes = profileWishes(zoek, ai);
+  const wishes = lastingPreferences(
+    zoek,
+    ai,
+    (localWishes?.value as { events?: unknown } | null)?.events,
+    now,
+  );
+  const memory = searchMemory({
+    active,
+    ai,
+    now,
+    mail: mailHistory,
+    wishes,
+    motivation: c.aiHousingMotivation,
+    budget: c.aiBudgetIndication,
+    reason: c.aiCurrentSituation,
+  });
+  const olderAdvice = searchHistory.filter((r) => r.updatedAt < since);
   const hints = {
+    zoekverleden: memory.summary,
+    ...memory.checks,
+    eerdereOpvolging: olderDrafts._count.id
+      ? { aantal: olderDrafts._count.id, laatste: olderDrafts._max.sentAt }
+      : undefined,
+    eerdereZoekadviezen: olderAdvice.length
+      ? {
+          aantal: olderAdvice.length,
+          laatste: olderAdvice[0].updatedAt,
+          onderwerpen: [
+            ...new Set(olderAdvice.map((r) => r.title.split(" · ")[0])),
+          ].slice(0, 5),
+        }
+      : undefined,
     buurt: snippet(ai.buurt_wensen),
     wonen: clean(c.aiLifestylePreference),
     vragen: snippet(ai.vragen_gesteld),
@@ -271,9 +370,10 @@ export async function serviceContext(
     now,
     profile: ai,
     motivation: c.aiHousingMotivation,
-    mail: correspondence,
+    mail: mailHistory,
+    searchStart: active?.start,
     notes: notes.notes,
-    messages,
+    messages: [...messages, ...archiveSignals],
     calls,
     history: searchHistory,
   });
@@ -347,6 +447,12 @@ export async function serviceContext(
     {
       calls,
       messages,
+      earlier: [
+        ...earlierChannels,
+        ...mailHistory
+          .filter((m) => m.direction === "ontvangen" && m.at < since)
+          .map((m) => ({ channel: "E-mail" as const, at: m.at })),
+      ],
       notes: inboundMail.map((m) => ({
         text: "Email ontvangen",
         dateTime: m.at.toISOString(),
@@ -362,13 +468,17 @@ export async function serviceContext(
   );
   advice.adviceReason += officeSummary(correspondence, timeline);
   const facts = {
-    wensen: snippet(wishes.values),
+    wensen: wishes.values,
     controleWoonwensen: wishes.conflict
       ? "Woonwensen verschillen in Mautic. Controleer de bron."
       : undefined,
     zoekopvolging: feedback,
     eerdereZoekadviezen: searchHistory
-      .filter((s) => +s.updatedAt !== Number(feedback.reactie?.verzonden))
+      .filter(
+        (s) =>
+          s.updatedAt >= since &&
+          +s.updatedAt !== Number(feedback.reactie?.verzonden),
+      )
       .slice(0, 3)
       .map((s) => ({
         datum: s.updatedAt,
@@ -457,6 +567,8 @@ export async function serviceContext(
   return {
     hash,
     advice,
+    searchId: active?.id,
+    rejected: memory.rejected,
     recipient: c.email,
     name: [c.firstname, c.lastname].filter(Boolean).join(" "),
     facts,

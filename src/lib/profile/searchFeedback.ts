@@ -20,7 +20,7 @@ export function profileWishes(search: Data, ai: Data) {
 const normalize = (text: string) =>
   text.toLowerCase().replace(/\s+/g, " ").trim();
 const endedPattern =
-  /\b(?:niet meer (?:op zoek|zoekend)|zoek(?:en)? niet meer|zoek(?:en)? (?:is )?gestopt|zoekopdracht (?:stoppen|gestopt|beëindigd)|(?:woning|huis|appartement|iets) (?:al )?(?:gekocht|gevonden)|(?:al |inmiddels )geslaagd|afmelden|uitschrijven|no longer looking|bought a (?:home|house))\b/i;
+  /\b(?:niet meer (?:op zoek|zoekend)|zoek(?:en)? niet meer|zoek(?:en)? (?:is )?gestopt|zoekopdracht (?:stoppen|gestopt|beëindigd)|(?:woning|huis|appartement|iets) (?:al )?(?:gekocht|gevonden)|(?:al |inmiddels )geslaagd|afmelden|uitschrijven|unsubscribe|no longer looking|bought a (?:home|house))\b/i;
 const ended = (s: string) =>
   endedPattern.test(
     normalize(s).replace(
@@ -89,26 +89,30 @@ export function searchFeedback(input: {
   messages: Message[];
   calls: { timestamp: Date }[];
   history: Sent[];
+  searchStart?: Date;
 }) {
   const { now, profile, motivation, mail, notes, messages, calls, history } =
     input;
   const state = profileState(profile, motivation);
   const recent = (d: Date) => +d >= +now - 90 * DAY && d <= now;
+  const within = (d: Date) =>
+    d <= now && (input.searchStart ? d >= input.searchStart : recent(d));
   const received = mail.filter(
-    (m) => m.direction === "ontvangen" && recent(m.at),
+    (m) => m.direction === "ontvangen" && within(m.at),
   );
   const wa = messages.filter(
-    (m) => m.direction === "INBOUND" && recent(m.createdAt),
+    (m) => m.direction === "INBOUND" && within(m.createdAt),
   );
   const events = [
     ...received.map((m) => ({ at: m.at, text: m.text, mail: m })),
     ...wa.map((w) => ({ at: w.createdAt, text: w.body, mail: undefined })),
   ].sort((a, b) => +b.at - +a.at);
   const last = events[0];
+  const scoped = history.filter((h) => within(h.updatedAt));
   const answered = received
     .map((m) => ({
       m,
-      s: matchReply(m, notes.find((n) => n.id === m.id)?.text || "", history),
+      s: matchReply(m, notes.find((n) => n.id === m.id)?.text || "", scoped),
     }))
     .filter((a) => a.s);
   // Group follow-ups on the same quoted question and measure its first reply once.
@@ -136,8 +140,38 @@ export function searchFeedback(input: {
             /\b(zoektocht|woning|zoekopdracht)\b/i.test(e.mail.subject))))
     );
   });
-  const direct = !!discussed && discussed === last;
-  const stop = state === "stop" || events.some((e) => ended(e.text));
+  const direct = !!discussed && discussed === last && recent(last.at);
+  // A new sync, incoming "thanks" or a mail opening cannot resume a search.
+  const resumed = events.find((e) =>
+    /^(?:ik ben|wij zijn|we zijn) (?:weer|opnieuw) op zoek naar een (?:woning|huis|appartement)[.!]*$/i.test(
+      normalize(e.text),
+    ),
+  );
+  const stop =
+    state === "stop" ||
+    mail.some(
+      (m) =>
+        m.direction === "ontvangen" &&
+        m.at <= now &&
+        /^(?:graag )?(?:afmelden|uitschrijven|unsubscribe)[.!]*$/i.test(
+          normalize(m.text),
+        ),
+    ) ||
+    messages.some(
+      (m) =>
+        m.direction === "INBOUND" &&
+        m.createdAt <= now &&
+        /^(?:graag )?(?:afmelden|uitschrijven|unsubscribe)[.!]*$/i.test(
+          normalize(m.body),
+        ),
+    ) ||
+    events.some(
+      (e) =>
+        ended(e.text) &&
+        (!resumed ||
+          e.at >= resumed.at ||
+          /\b(?:afmelden|uitschrijven|unsubscribe)\b/i.test(e.text)),
+    );
   // A later conversation or a simultaneous different reply invalidates personalization.
   const reliable =
     direct &&
