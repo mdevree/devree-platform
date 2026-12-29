@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import {useRouter} from "next/navigation";
+import ProjectCheck from "@/components/projects/ProjectCheck";
+import type {CheckResult, SimilarProject} from "@/lib/projectDuplicates";
 import Offertecontrole from "@/components/projects/Offertecontrole";
 import { useEffect, useState, useCallback, useRef } from "react";
 import {
@@ -131,6 +134,9 @@ export default function ProjectenPage() {
   const [defaults, setDefaults] = useState<Record<string, Record<string, unknown>>>({});
 
   // Nieuw project modal
+  const router=useRouter();
+  const [conflict,setConflict]=useState<{query:string;check:CheckResult}|null>(null);
+  const checkArea=useRef<HTMLDivElement>(null);
   const [showNew, setShowNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -145,6 +151,7 @@ export default function ProjectenPage() {
     startdatum: "",
     startReden: "",
     address: "",
+    realworksId: "",
     contactName: "",
     contactPhone: "",
     contactEmail: "",
@@ -242,6 +249,7 @@ export default function ProjectenPage() {
   }, [fetchProjects]);
 
   function resetNewProject() {
+    setConflict(null);
     setSaveError("");
     setNewProject({
       name: "",
@@ -252,6 +260,7 @@ export default function ProjectenPage() {
       startdatum: "",
       startReden: "",
       address: "",
+      realworksId: "",
       contactName: "",
       contactPhone: "",
       contactEmail: "",
@@ -272,15 +281,48 @@ export default function ProjectenPage() {
     setShowCommercieelSection(false);
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  const {name,type,realworksId,woningAdres,woningPostcode,woningPlaats}=newProject;
+  const query=(name.trim() || realworksId.trim() || woningAdres.trim()) ?
+    JSON.stringify({name,type,realworksId,woningAdres,woningPostcode,woningPlaats}) : "";
+  const check=conflict?.query===query ? conflict.check : null;
+  const blocked=Boolean(check?.matches.length && !check.separate);
+  const onResult=useCallback((value:CheckResult)=>setConflict({query,check:value}),[query]);
+  function revealCheck(){checkArea.current?.scrollIntoView({block:"center"});}
+  async function activateLead(lead:SimilarProject){
+    if(saving || !lead.lead)return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const res=await fetch("/api/projecten",{
+        method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:lead.id,projectStatus:"ACTIEF",updatedAt:lead.version})
+      });
+      const data=await res.json();
+      if(!res.ok || data.project?.id!==lead.id || data.project?.projectStatus!=="ACTIEF"){
+        setSaveError(data.error||"Controleer de fase in het bestaande dossier.");
+        return;
+      }
+      setShowNew(false);
+      resetNewProject();
+      window.dispatchEvent(new Event("project-stage-change"));
+      router.push("/projecten/"+encodeURIComponent(lead.id));
+    } catch {setSaveError("Activering niet bevestigd. Controleer het bestaande dossier.");}
+    finally{setSaving(false)}
+  }
+
+  async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if(saving)return;
+    if(blocked){revealCheck();return;}
+    const separateFrom=new FormData(e.currentTarget).get("separateFrom");
     setSaving(true);
     setSaveError("");
 
     try {
       const payload = {
         ...newProject,
-        status: "lead", // legacy
+        separateFrom,
+        status: newProject.projectStatus==="ACTIEF" ? "actief" : "lead", // legacy
         vraagprijs: newProject.vraagprijs ? parseFloat(newProject.vraagprijs) : null,
         aanvaarding: newProject.aanvaarding || null,
         kostenPubliciteit: newProject.kostenPubliciteit ? parseInt(newProject.kostenPubliciteit) : null,
@@ -305,7 +347,10 @@ export default function ProjectenPage() {
         fetchProjects();
       } else {
         const data = await response.json();
-        setSaveError(data.error || "Project aanmaken is niet gelukt.");
+        if(data.check?.matches?.length){
+          setConflict({query,check:data.check});
+          requestAnimationFrame(()=>checkArea.current?.scrollIntoView({block:"center"}));
+        }else setSaveError(data.error || "Project aanmaken is niet gelukt.");
       }
     } catch {
       setSaveError("Opslaan kon niet worden bevestigd. Controleer het projectoverzicht.");
@@ -580,7 +625,7 @@ export default function ProjectenPage() {
                 Nieuw project
               </h2>
               <button
-                onClick={() => { setShowNew(false); resetNewProject(); }}
+                disabled={saving} onClick={() => { setShowNew(false); resetNewProject(); }}
                 className="rounded-full p-1 text-gray-400 hover:bg-gray-100"
               >
                 <XMarkIcon className="h-5 w-5" />
@@ -588,6 +633,7 @@ export default function ProjectenPage() {
             </div>
 
             <form onSubmit={handleCreate}>
+              <fieldset disabled={saving} className="min-w-0">
               <div className="max-h-[calc(100vh-200px)] overflow-y-auto px-6 py-4">
                 {/* Type selector */}
                 <div className="mb-4">
@@ -603,6 +649,7 @@ export default function ProjectenPage() {
                           setNewProject((p) => ({
                             ...p,
                             type: t,
+                            realworksId:t===p.type?p.realworksId:"",
                             projectStatus: "LEAD",
                             verkoopstart: "DIRECT",
                           }));
@@ -635,6 +682,16 @@ export default function ProjectenPage() {
                     className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none"
                     placeholder={`Bijv. ${newProject.type === "VERKOOP" ? "Verkoop" : newProject.type === "AANKOOP" ? "Aankoop" : "Taxatie"} Dorpsstraat 12`}
                   />
+                </div>
+
+                <label className="mb-3 block text-sm font-medium text-gray-700">
+                  Realworks-objectcode <span className="font-normal text-gray-500">(indien bekend)</span>
+                  <input value={newProject.realworksId} maxLength={191} autoComplete="off"
+                    onChange={e=>setNewProject(p=>({...p,realworksId:e.target.value}))}
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none"/>
+                </label>
+                <div ref={checkArea}>
+                  <ProjectCheck key={query} query={query} code={realworksId.trim()} conflict={check} onResult={onResult} onActivate={activateLead}/>
                 </div>
 
                 {/* Status */}
@@ -932,9 +989,10 @@ export default function ProjectenPage() {
                   disabled={saving}
                   className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-50"
                 >
-                  {saving ? "Opslaan..." : "Project aanmaken"}
+                  {saving ? "Opslaan..." : blocked ? "Bekijk bestaand dossier" : "Project aanmaken"}
                 </button>
               </div>
+              </fieldset>
             </form>
           </div>
         </div>

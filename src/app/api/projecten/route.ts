@@ -1,3 +1,4 @@
+import { DuplicateProject, InvalidCode, guardCreation, objectCode } from "@/lib/projectDuplicates";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { managedSaleStage } from "@/lib/saleStages";
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
   if (search) {
     where.OR = [
       { name: { contains: search } },
+      { realworksId: { contains: search } },
       { address: { contains: search } },
       { woningAdres: { contains: search } },
       { contactName: { contains: search } },
@@ -127,60 +129,70 @@ export async function POST(request: NextRequest) {
   if (waiting && (data.type || "VERKOOP") !== "VERKOOP") {
     return NextResponse.json({ error: "Mondeling akkoord kan alleen bij verkoop." }, { status: 400 });
   }
-  const project = await prisma.$transaction(async tx => {
-    const created = await tx.project.create({
-      data: {
-        name: data.name,
-        description: data.description || null,
-        // Nieuw type-systeem
-        type: data.type || "VERKOOP",
-        projectStatus: data.projectStatus || "LEAD",
-        verbalAgreementAt: waiting ? new Date() : null,
-        // Legacy status (backward-compat voor bestaande code)
-        status: data.status || "lead",
-        // Verkoopstart
-        verkoopstart: data.verkoopstart || null,
-        startdatum: data.startdatum ? new Date(data.startdatum) : null,
-        startReden: data.startReden || null,
-        // Legacy velden
-        address: data.address || null,
-        notionPageId: data.notionPageId || null,
-        mauticContactId: data.mauticContactId || null,
-        realworksId: data.realworksId || null,
-        contactName: data.contactName || null,
-        contactPhone: data.contactPhone || null,
-        contactEmail: data.contactEmail || null,
-        // Woning
-        woningAdres: data.woningAdres || null,
-        woningPostcode: data.woningPostcode || null,
-        woningPlaats: data.woningPlaats || null,
-        kadGemeente: data.kadGemeente || null,
-        kadSectie: data.kadSectie || null,
-        kadNummer: data.kadNummer || null,
-        kadGrootte: data.kadGrootte || null,
-        woningOppervlakte: data.woningOppervlakte || null,
-        // Commercieel
-        vraagprijs: data.vraagprijs ? parseInt(data.vraagprijs) : null,
-        courtagePercentage: data.courtagePercentage ? parseFloat(data.courtagePercentage) : null,
-        aanvaarding: data.aanvaarding || null,
-        verkoopmethode: data.verkoopmethode || null,
-        bijzondereAfspraken: data.bijzondereAfspraken || null,
-        // Kosten
-        kostenPubliciteit: data.kostenPubliciteit ?? null,
-        kostenEnergielabel: data.kostenEnergielabel ?? null,
-        kostenJuridisch: data.kostenJuridisch ?? null,
-        kostenBouwkundig: data.kostenBouwkundig ?? null,
-        kostenIntrekking: data.kostenIntrekking ?? null,
-        kostenBedenktijd: data.kostenBedenktijd ?? null,
-      },
-      include: {
-        _count: { select: { tasks: true, calls: true } },
-      },
-    });
-    if (waiting) await logChange(tx, "project", created.id, session.user?.id ?? "kantoor",
-      "Mondeling akkoord geregistreerd", null, created);
-    return created;
-  });
+  let project;
+  try {
+    project = await prisma.$transaction(async tx => {
+      await guardCreation(tx,data,data.separateFrom);
+      const created = await tx.project.create({
+        data: {
+          name: data.name,
+          description: data.description || null,
+          // Nieuw type-systeem
+          type: data.type || "VERKOOP",
+          projectStatus: data.projectStatus || "LEAD",
+          verbalAgreementAt: waiting ? new Date() : null,
+          // Legacy status (backward-compat voor bestaande code)
+          status: data.status || "lead",
+          // Verkoopstart
+          verkoopstart: data.verkoopstart || null,
+          startdatum: data.startdatum ? new Date(data.startdatum) : null,
+          startReden: data.startReden || null,
+          // Legacy velden
+          address: data.address || null,
+          notionPageId: data.notionPageId || null,
+          mauticContactId: data.mauticContactId || null,
+          realworksId: objectCode(data.realworksId),
+          contactName: data.contactName || null,
+          contactPhone: data.contactPhone || null,
+          contactEmail: data.contactEmail || null,
+          // Woning
+          woningAdres: data.woningAdres || null,
+          woningPostcode: data.woningPostcode || null,
+          woningPlaats: data.woningPlaats || null,
+          kadGemeente: data.kadGemeente || null,
+          kadSectie: data.kadSectie || null,
+          kadNummer: data.kadNummer || null,
+          kadGrootte: data.kadGrootte || null,
+          woningOppervlakte: data.woningOppervlakte || null,
+          // Commercieel
+          vraagprijs: data.vraagprijs ? parseInt(data.vraagprijs) : null,
+          courtagePercentage: data.courtagePercentage ? parseFloat(data.courtagePercentage) : null,
+          aanvaarding: data.aanvaarding || null,
+          verkoopmethode: data.verkoopmethode || null,
+          bijzondereAfspraken: data.bijzondereAfspraken || null,
+          // Kosten
+          kostenPubliciteit: data.kostenPubliciteit ?? null,
+          kostenEnergielabel: data.kostenEnergielabel ?? null,
+          kostenJuridisch: data.kostenJuridisch ?? null,
+          kostenBouwkundig: data.kostenBouwkundig ?? null,
+          kostenIntrekking: data.kostenIntrekking ?? null,
+          kostenBedenktijd: data.kostenBedenktijd ?? null,
+        },
+        include: {
+          _count: { select: { tasks: true, calls: true } },
+        },
+      });
+      if (waiting) await logChange(tx, "project", created.id, session.user?.id ?? "kantoor",
+        "Mondeling akkoord geregistreerd", null, created);
+      return created;
+    }, { isolationLevel:"Serializable" });
+  } catch (error) {
+    if (error instanceof DuplicateProject) return NextResponse.json({error:error.message,check:error.check},{status:409});
+    if (error instanceof InvalidCode) return NextResponse.json({error:"Controleer de Realworks-code en het type opdracht."},{status:400});
+    const message=stageError(error);
+    if(message) return NextResponse.json({error:message},{status:409});
+    throw error;
+  }
 
   return NextResponse.json({ success: true, project }, { status: 201 });
 }
@@ -263,8 +275,10 @@ export async function PATCH(request: NextRequest) {
   try {
     const actor = session.user?.id ?? null;
     project = await prisma.$transaction(tx =>
-      saveProjectFields(tx, data.id, updateData, data.updatedAt, actor));
+      saveProjectFields(tx, data.id, updateData, data.updatedAt, actor), { isolationLevel:"Serializable" });
   } catch (error) {
+    if (error instanceof DuplicateProject) return NextResponse.json({error:error.message,check:error.check},{status:409});
+    if (error instanceof InvalidCode) return NextResponse.json({error:"Controleer de Realworks-code en het type opdracht."},{status:400});
     const message = stageError(error);
     if (message) return NextResponse.json({ error: message }, { status: 409 });
     throw error;

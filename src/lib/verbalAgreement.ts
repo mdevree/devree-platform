@@ -1,3 +1,4 @@
+import { guardProjectEdit } from "./projectDuplicates";
 import type { Prisma, Project } from "@prisma/client";
 import { canRecordVerbalAgreement } from "./projectTypes";
 import { managedSaleStage } from "./saleStages";
@@ -6,7 +7,7 @@ import { logChange } from "./office/audit";
 export const WAITING = "MONDELING_AKKOORD";
 export class StageConflict extends Error {}
 type Stage = Pick<Project, "type" | "projectStatus" | "updatedAt" | "verbalAgreementAt" | "cancelledAt">;
-type Changes = { type?: string; projectStatus?: string | null; status?: string };
+type Changes = { realworksId?:string|null; type?: string; projectStatus?: string | null; status?: string };
 
 
 export function checkVerbalStage(current: Stage, change: Changes, version: unknown, now = new Date()) {
@@ -41,9 +42,12 @@ export async function saveProjectFields(tx: Prisma.TransactionClient, id: string
   if (change.projectStatus !== undefined || change.type !== undefined)
     await tx.$queryRaw`SELECT id FROM projects WHERE id = ${id} FOR UPDATE`;
   const current = await tx.project.findUniqueOrThrow({
-    where: { id }, select: { type: true, status: true, projectStatus: true, verbalAgreementAt: true, updatedAt: true, cancelledAt: true },
+    where: { id }, select: { id:true, realworksId:true, type: true, status: true, projectStatus: true, verbalAgreementAt: true, updatedAt: true, cancelledAt: true },
   });
   const stage = checkVerbalStage(current, change, version);
+  await guardProjectEdit(tx,current,change);
+  const activating=change.projectStatus==="ACTIEF" && (current.projectStatus==="LEAD" || (current.projectStatus===null && current.status==="lead"));
+  if(activating) change={...change,status:"actief"};
   const phaseChanged = change.projectStatus !== undefined && change.projectStatus !== current.projectStatus;
   if (managedSaleStage(current.projectStatus) || managedSaleStage(change.projectStatus)) {
     if (current.type !== "VERKOOP" || (change.type !== undefined && change.type !== current.type))
@@ -90,6 +94,8 @@ export async function saveProjectFields(tx: Prisma.TransactionClient, id: string
     stage.verbalAgreementAt ? "Mondeling akkoord geregistreerd" : "Wachtfase beëindigd", current, project);
   else if (phaseChanged && current.type === "VERKOOP")
     await logChange(tx, "project", id, actor ?? "kantoor", "Verkoopfase gewijzigd", current, project);
+  else if (activating)
+    await logChange(tx,"project",id,actor ?? "kantoor","Lead geactiveerd",current,project);
   return project;
 }
 

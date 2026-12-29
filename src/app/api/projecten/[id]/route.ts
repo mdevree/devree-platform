@@ -1,3 +1,4 @@
+import { DuplicateProject, InvalidCode } from "@/lib/projectDuplicates";
 import { calculatePromotion, RATES } from "@/lib/promotion";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -140,8 +141,10 @@ export async function PATCH(
   try {
     const actor = await apiActor(request);
     project = await prisma.$transaction(tx =>
-      saveProjectFields(tx, id, updateData, data.updatedAt, actor));
+      saveProjectFields(tx, id, updateData, data.updatedAt, actor), { isolationLevel:"Serializable" });
   } catch (error) {
+    if (error instanceof DuplicateProject) return NextResponse.json({error:error.message,check:error.check},{status:409});
+    if (error instanceof InvalidCode) return NextResponse.json({error:"Controleer de Realworks-code en het type opdracht."},{status:400});
     const message = stageError(error);
     if (message) return NextResponse.json({ error: message }, { status: 409 });
     throw error;

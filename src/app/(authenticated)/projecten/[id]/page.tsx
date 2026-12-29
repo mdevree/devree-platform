@@ -1005,6 +1005,7 @@ export default function ProjectDetailPage() {
     aankoopKostenNietDoorzetten: "", aankoopWerkgebied: "",
   });
   const [editSaving, setEditSaving] = useState(false);
+  const [existingProject,setExistingProject]=useState<string|null>(null);
   const [editError, setEditError] = useState("");
   const [showEditWoning, setShowEditWoning] = useState(false);
   const [showEditCommercieel, setShowEditCommercieel] = useState(false);
@@ -1472,6 +1473,7 @@ export default function ProjectDetailPage() {
       aankoopWerkgebied: project.aankoopWerkgebied || "",
     });
     setEditError("");
+    setExistingProject(null);
     setShowEdit(true);
   }
 
@@ -1572,6 +1574,7 @@ export default function ProjectDetailPage() {
     e.preventDefault();
     setEditSaving(true);
     setEditError("");
+    setExistingProject(null);
     try {
       const intOrNull = (v: string) => v ? parseInt(v) : null;
       const response = await fetch("/api/projecten", {
@@ -1609,6 +1612,7 @@ export default function ProjectDetailPage() {
         fetchProject();
       } else {
         const data = await response.json();
+        setExistingProject(data.check?.matches?.[0]?.id || null);
         setEditError(data.error || "Project bijwerken is niet gelukt.");
       }
     } catch {
@@ -5060,7 +5064,7 @@ export default function ProjectDetailPage() {
               </div>
 
               <div className="sticky bottom-0 flex justify-end gap-3 border-t border-gray-100 bg-white pt-4">
-                {editError && <p role="alert" className="mr-auto text-sm text-red-700">{editError}</p>}
+                {editError && <p role="alert" className="mr-auto text-sm text-red-700">{editError} {existingProject && <Link className="underline" target="_blank" rel="noopener" href={"/projecten/"+encodeURIComponent(existingProject)}>Dossier openen ↗</Link>}</p>}
                 <button type="button" onClick={() => setShowEdit(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">
                   Annuleren
                 </button>
