@@ -29,6 +29,25 @@ SQL;
         return [CoreEvents::VIEW_INJECT_CUSTOM_CONTENT => ['inject', 0]];
     }
 
+    private function mailSummary(int $id): string
+    {
+        try {
+            $r=$this->db->fetchAssociative(
+                'SET STATEMENT max_statement_time=0.9 FOR SELECT * FROM dv_mail_followup WHERE contact_id=?',
+                [$id]
+            );
+            if (!$r) return '';
+            return '<h4>E-mail · afgelopen 90 dagen</h4><p>Verzonden zonder gemelde fout <strong>'.(int)$r['sent'].
+                '</strong> · mogelijke opening <strong>'.(int)$r['possible_open'].
+                '</strong> · mogelijke klik <strong>'.(int)$r['possible_click'].
+                '</strong> · alleen onzeker signaal <strong>'.(int)$r['uncertain'].
+                '</strong></p><p class="text-muted">Per e-mail gedurende 14 dagen. Oude metingen en vermoedelijke automatisering tellen niet mee als interesse. '.
+                'Een opening of klik geldt niet als persoonlijk contact.</p>';
+        } catch (\Throwable) {
+            return '<p class="text-muted">E-mailmeting tijdelijk niet beschikbaar.</p>';
+        }
+    }
+
     /** Display fixed labels only. The view drops stale and revoked evidence at read time. */
     private function searchProgress(int $id): string
     {
@@ -134,7 +153,7 @@ SQL, [$id]);
             $body='<p>Contactoverzicht tijdelijk niet beschikbaar.</p>';
         }
         $event->addContent('<div class="tab-pane fade" id="dv-contacten" role="tabpanel">'.
-            $this->attention($id).$this->searchProgress($id).'<h4>Laatste dertig dagen</h4>'.$body.
+            $this->attention($id).$this->searchProgress($id).$this->mailSummary($id).'<h4>Laatste dertig dagen</h4>'.$body.
             '<p class="text-muted">Maximaal vijf beoordeelde telefoongesprekken, de laatste ontvangen WhatsApp en de laatste e-mailregistratie. Controleer actuele afspraken in het dossier.</p></div>');
     }
 }

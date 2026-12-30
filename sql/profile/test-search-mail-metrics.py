@@ -1,52 +1,71 @@
-"""Print a SELECT-only fixture for MariaDB. No real mail or tracking links required."""
+"""Run locally in SQLite only. Translate the MariaDB time functions to epoch seconds."""
 from pathlib import Path
 
-view = Path(__file__).with_name("search-mail-metrics.sql").read_text()
-query = view.split("VIEW dv_search_mail_metrics AS\n")[1].strip().removesuffix(";")
-query = query.replace("DeVreeMakelaardij_mautic.email_stats", "stats").replace(
-    "DeVreeMakelaardij_mautic.page_hits", "hits"
-)
-assert "DeVreeMakelaardij_" not in query
-print("""-- Injected before SELECT of search-mail-metrics.sql in a read-only test.
-WITH inputs AS (
- SELECT 1 AS n,300 AS delay,'Mozilla/5.0 (desktop)' AS agent,NULL AS click_delay
- UNION ALL SELECT 2,10,'Mozilla/5.0 (desktop)',10
- UNION ALL SELECT 3,600,'Mozilla/5.0 (GoogleImageProxy)',600
- UNION ALL SELECT 4,340,'Mozilla/5.0 (desktop)',340
- UNION ALL SELECT 5,340,'Mozilla/5.0 (desktop)',390
- UNION ALL SELECT 6,340,'Mozilla/5.0 (scanner)',390
- UNION ALL SELECT 7,340,'Mozilla/5.0',390
- UNION ALL SELECT 8,340,'Mozilla/5.0 (desktop)',390
- UNION ALL SELECT 9,340,'Mozilla/5.0 (desktop)',390
- UNION ALL SELECT 10,1300000,'Mozilla/5.0 (desktop)',1300000
- UNION ALL SELECT 11,300,'Mozilla/5.0 (desktop)',390
-),
+source = Path(__file__).with_name('mail-evidence.sql').read_text()
+metrics = source.split('VIEW dv_mail_metrics AS\n')[1].split(';\n')[0]
+summary = source.split('VIEW dv_mail_followup AS\n')[1].split(';\n')[0]
+projection = Path(__file__).with_name('search-mail-metrics.sql').read_text().split(
+    'VIEW dv_search_mail_metrics AS\n')[1].split(';\n')[0].replace('DeVreeMakelaardij_mautic.', '')
+sql = "".join(map(str, ("""
+WITH numbers(n) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13),(14),(15),(16)),
 sample AS (
- SELECT *,UTC_TIMESTAMP()-INTERVAL 16 DAY AS start_at,'0123456789012345678901' AS track FROM inputs
+ SELECT n,UTC_TIMESTAMP()-INTERVAL 16 DAY AS start_at,'0123456789012345678901' AS track FROM numbers
 ),
-stats AS (
- SELECT n AS id,n AS lead_id,21 AS email_id,start_at AS date_sent,0 AS is_failed,1 AS is_read,
- start_at+INTERVAL delay SECOND AS date_read,0 AS viewed_in_browser,track AS tracking_hash,
- CONCAT('s:9:"useragent";s:',LENGTH(agent),':"',agent,'";') AS open_details FROM sample
+email_stats AS (
+ SELECT n AS id,n AS lead_id,IF(n=16,22,21) AS email_id,start_at AS date_sent,n=12 AS is_failed,1 AS is_read,
+ start_at+INTERVAL 300 SECOND AS date_read,track AS tracking_hash,
+ CONCAT('"datetime";s:19:"',start_at+INTERVAL IF(n=14,301,300) SECOND,'";') AS open_details FROM sample
 ),
-clicks AS (
- SELECT n AS id,n AS lead_id,21 AS email_id,start_at+INTERVAL click_delay SECOND AS date_hit,
- 83 AS redirect_id,'email' AS source,21 AS source_id,agent AS user_agent,
- CONCAT('"stat";s:22:"',IF(n=8,'bad',track),'";') AS query FROM sample WHERE click_delay IS NOT NULL
+lead_tracking_preferences AS (SELECT 13 lead_id,'activity' purpose,0 allowed),
+page_redirects AS (
+ SELECT 83 id,'a' redirect_id,'https://www.devreemakelaardij.nl/vragen/' url
+ UNION ALL SELECT 84,'b','https://www.devreemakelaardij.nl/'
 ),
-hits AS (
- SELECT * FROM clicks UNION ALL
- SELECT id,lead_id,email_id,date_hit+INTERVAL 1 SECOND,IF(id=9,82,83),source,source_id,user_agent,query FROM clicks WHERE id IN (9,11)
+dv_mail_checks AS (
+ SELECT n stat_id,start_at+INTERVAL 300 SECOND happened,'open' kind,
+ CASE n WHEN 2 THEN 'early' WHEN 3 THEN 'automatic' WHEN 6 THEN 'copy' WHEN 7 THEN 'unknown' ELSE 'pass' END reason,
+ NULL link_key FROM sample WHERE n NOT IN (4,10,15)
+ UNION ALL SELECT n,start_at+INTERVAL 390 SECOND,'click',IF(n=3,'automatic','pass'),SHA2(IF(n=11,'b','a'),256)
+ FROM sample WHERE n IN (3,4,5,8,9,11,12,13,16)
+ UNION ALL SELECT 9,start_at+INTERVAL 397 SECOND,'click','sweep',SHA2('b',256) FROM sample WHERE n=9
+ UNION ALL SELECT n,start_at+INTERVAL 90390 SECOND,'click','pass',SHA2(IF(n=11,'b','a'),256) FROM sample WHERE n IN (5,11)
+ UNION ALL SELECT 10,start_at+INTERVAL 15 DAY,'open','pass',NULL FROM sample WHERE n=10
 ),
-actual AS (""")
-print(query)
-print(""")
--- ordinary, early, proxy, click-induced, both, scanner, generic, wrong hash,
--- link sweep, too late, and repeated single link. One row per sent message.
-SELECT IF(COUNT(*)=11 AND COUNT(DISTINCT stat_id)=11
+page_hits AS (
+ SELECT s.id,s.lead_id,s.email_id,c.happened date_hit,IF(s.id=11,84,83) redirect_id,
+ CONCAT('"stat";s:22:"',IF(s.id=8,'bad',s.tracking_hash),'";') query
+ FROM email_stats s JOIN dv_mail_checks c ON c.stat_id=s.id AND c.kind='click' AND c.reason='pass'
+),
+dv_mail_metrics AS (""",metrics,"""),
+followup AS (""",summary,"""),
+actual AS (""",projection,""")
+SELECT IF(COUNT(*)=14 AND COUNT(DISTINCT stat_id)=14
  AND SUM(possible_open != (stat_id IN (1,5,8,9,11)))=0
  AND SUM(possible_click != (stat_id IN (4,5,11)))=0
- AND SUM(raw_click != (stat_id NOT IN (1,8,10)))=0
- AND SUM(raw_open != (stat_id != 10))=0,'OK','FAIL') AS mail_test
+ AND SUM(raw_click != (stat_id IN (3,4,5,8,9,11,12)))=0
+ AND SUM(raw_open)=14 AND (SELECT COUNT(*) FROM followup)=14
+ AND (SELECT SUM(repeated_content) FROM followup)=1
+ AND (SELECT repeated_content FROM followup WHERE contact_id=5)=1
+ AND (SELECT possible_click FROM followup WHERE contact_id=16)=1,'OK','FAIL') AS mail_test
 FROM actual;
-""")
+""")))
+
+import sqlite3
+import re
+import hashlib
+
+db = sqlite3.connect(':memory:')
+db.create_function('IF', 3, lambda test, yes, no: yes if test else no)
+db.create_function('SHA2', 2, lambda value, bits: hashlib.sha256(value.encode()).hexdigest() if value else None)
+db.create_function('CONCAT', -1, lambda *args: ''.join(map(str,args)))
+db.create_function('LEAST', 2, min)
+db.create_function('LOCATE', 2, lambda needle, text: (text or '').find(needle)+1)
+db.create_function('REGEXP', 2, lambda pattern, value: bool(re.search(pattern,value or '')))
+db.create_function('SECONDS_BETWEEN', 2, lambda a,b: b-a if a and b else None)
+sql = sql.replace('UTC_TIMESTAMP()', '1800000000').replace('BINARY ', '')
+sql = sql.replace('TIMESTAMPDIFF(SECOND,', 'SECONDS_BETWEEN(')
+sql = re.sub(r'INTERVAL (\d+) DAY', lambda m:str(int(m[1])*86400),sql)
+sql = re.sub(r' SECOND\b','',sql.replace('INTERVAL ', ''))
+result = db.execute(sql).fetchone()
+assert result == ('OK',), result
+print("OK · 16 gevallen, alleen in lokaal geheugen")

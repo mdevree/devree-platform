@@ -89,12 +89,11 @@ function MailSummary({ rows }: { rows: Item[] }) {
         <p>
           De percentages gaan over alle meetbare e-mails na 14 dagen. Een
           onzeker signaal telt niet als opening of klik. De mail blijft in het
-          totaal. Per e-mail telt elk signaal maximaal één keer. De
-          kantoorversie van de standaardmail krijgt geen meetpixel of
-          persoonlijke meetlinks. Vroege signalen in de eerste twee minuten,
-          herkenbare scanners, mailproxy’s en twijfelachtige patronen tellen
-          niet mee. Eén klik kan in Mautic ook een opening veroorzaken. Die
-          opening laten we weg.
+          totaal. Per e-mail telt elk signaal maximaal één keer. Mautic filtert
+          de eerste twee minuten, herkenbare scanners en mailproxy’s. Bij een
+          bcc moet de interne kopie aantoonbaar zijn opgeschoond. Een klik telt
+          niet ook als opening. Snelle klikreeksen op verschillende links
+          blijven buiten deze telling.
         </p>
         <p>
           De klik kan ook op een link in de ondertekening zijn. Automatische

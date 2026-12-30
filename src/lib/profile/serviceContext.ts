@@ -583,6 +583,18 @@ export async function serviceContext(
     calls,
     sent,
   ]);
+  // Only for the human reviewer. No new trigger, preference, last contact or customer text.
+  try {
+    const [mailHint] = await prisma.$queryRaw<
+      { repeated_content: number | bigint }[]
+    >`SELECT repeated_content FROM dv_mail_followup WHERE contact_id=${id}`;
+    if (Number(mailHint?.repeated_content) === 1) {
+      advice.adviceReason +=
+        " Mogelijk zijn op verschillende dagen inhoudelijke links uit e-mails bekeken. Vraag bij passend contact waar behoefte aan is. Dit is geen reactie of kanaalvoorkeur.";
+    }
+  } catch {
+    console.error("Aanvullende Mautic-mailmeting niet beschikbaar");
+  }
   return {
     hash,
     // Use the source timestamps before display filtering or truncation.
