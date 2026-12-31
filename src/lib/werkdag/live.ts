@@ -24,12 +24,59 @@ export function lastMac(data: StoreRow[], now: number, start: number) {
   return first;
 }
 function visitType(name: string) {
-  if (/bezichtig/i.test(name)) return "viewing";
-  if (name === "Taxatie") return "valuation";
-  if (name === "Inspectie") return "inspection";
-  if (name === "Verkoopgesprek") return "sale";
+  const type = name.trim().toLowerCase();
+  if (/^(2e |aankoop )?bezichtiging( \(planner\))?$/.test(type))
+    return "viewing";
+  if (type === "taxatie") return "valuation";
+  if (type === "inspectie") return "inspection";
+  if (type === "verkoopgesprek") return "sale";
+  if (type === "overleg" || type === "vergadering") return "consult";
+  if (type === "overdracht" || type === "passeren") return "delivery";
   return "meeting";
 }
+
+// Never send event descriptions, names, locations or identifiers for future visits.
+export function nextSlot(
+  rows: { agbegin: Date | null; agend: Date | null; agtype: string | null }[],
+  now: number,
+) {
+  const slots = rows
+    .flatMap(({ agbegin, agend, agtype }) => {
+      const name = agtype?.trim() || "";
+      if (
+        !agbegin ||
+        !agend ||
+        !(+agbegin > now && +agend > +agbegin) ||
+        /^(ter\s*info|bezichtigingsblok|blokkade|geblokkeerd|vakantie|verlof|privé|afwezig|pauze)/i.test(
+          name,
+        )
+      )
+        return [];
+      return [{ start: +agbegin, kind: visitType(name) }];
+    })
+    .sort((a, b) => a.start - b.start);
+  const first = slots[0];
+  if (!first) return null;
+  return first.start === slots[1]?.start
+    ? { start: first.start, kind: "multiple" }
+    : first;
+}
+
+type Pulse = { active: string; at: number; since?: number };
+export function callStart(recent: Pulse | undefined, current: Pulse) {
+  if (!current.active) return 0;
+  if (
+    !recent ||
+    recent.active !== current.active ||
+    recent.at >= current.at ||
+    current.at - recent.at >= 15000
+  )
+    return current.at;
+  return recent.since && recent.since > 0 && recent.since <= recent.at
+    ? recent.since
+    : recent.at;
+}
+
 // A viewing without a house number still counts for ambiguity and schedule.
 // Never use the general planner block as an individual appointment.
 export function currentAppointments(visits: Visit[], now: number) {
@@ -66,7 +113,7 @@ export function snapshot(
   const near = active.filter((v) => v.pin && fix && meters(v.pin, fix) < 100);
   const planned = active.filter((v) => !v.pin || !fix);
   const pbx = data.find((r) => r.kind === "pbx")?.payload as
-    { active: string; at: number; until: number } | undefined;
+    (Pulse & { until: number }) | undefined;
   const fresh = pbx && Math.abs(now - pbx.at) < 15000 ? pbx : undefined;
   const mac = lastMac(data, now, track.start);
   const focusUntil =
@@ -88,7 +135,16 @@ export function snapshot(
       validUntil: Math.min(track.limit, now + ttl, until || Infinity),
     };
   }
-  if (fresh?.active) return view("call", "", "", 0, 30000);
+  if (fresh?.active) {
+    const since =
+      fresh.since && fresh.since <= fresh.at && fresh.since > 0
+        ? fresh.since
+        : fresh.at;
+    return {
+      ...view("call", "", "", 0, 30000),
+      since: Math.min(now, Math.max(track.start, since)),
+    };
+  }
   if (moving && near.length !== 1) return view("travel", "", "", 0, 90000);
   if (near.length === 1)
     return view("appointment", visitType(near[0].name), "", near[0].end);

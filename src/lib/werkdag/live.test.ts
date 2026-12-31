@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { minute, type Visit, type StoreRow } from "./core";
-import { currentAppointments, dossierCode, snapshot, viewerName } from "./live";
+import {
+  callStart,
+  nextSlot,
+  currentAppointments,
+  dossierCode,
+  snapshot,
+  viewerName,
+} from "./live";
 const now = 1800000000000;
 const point = { t: now, lat: 51, lon: 4, accuracy: 10 };
 const track = {
@@ -166,4 +173,53 @@ test("Tweede bezichtiging zonder huisnummer blijft meetellen bij naamcontrole", 
     ).length,
     1,
   );
+});
+
+test("Eerstvolgende afspraak over de daggrens, zonder vrije tekst of planningsblok", () => {
+  const event = (agtype: string, delay: number) => ({
+    agtype,
+    agbegin: new Date(now + delay),
+    agend: new Date(now + delay + minute),
+    contactNaam: "Niet doorgeven",
+    aglocation: "Proefadres 1",
+  });
+  const upcoming = event("Bezichtiging (planner)", 26 * 60 * minute);
+  const rows = [
+    event("Verkoopgesprek", 27 * 60 * minute),
+    event("Taxatie", 0),
+    event("Bezichtigingsblok (planner)", minute),
+    event(" Ter info", 2 * minute),
+    { ...event("Inspectie", 3 * minute), agend: new Date(now) },
+    upcoming,
+  ];
+  assert.deepEqual(nextSlot(rows, now), {
+    start: +upcoming.agbegin,
+    kind: "viewing",
+  });
+  assert.deepEqual(
+    nextSlot([...rows, event("Taxatie", 26 * 60 * minute)], now),
+    { start: +upcoming.agbegin, kind: "multiple" },
+  );
+  assert.deepEqual(
+    nextSlot(
+      [event("Privé", minute), event("sensitive subject", 2 * minute)],
+      now,
+    ),
+    { start: now + 2 * minute, kind: "meeting" },
+  );
+  assert.equal(nextSlot(rows, now + 27 * 60 * minute), null);
+  assert.equal(nextSlot([], now), null);
+});
+
+test("De gesprekstimer blijft doorlopen en begint opnieuw bij een nieuwe oproep of onderbreking", () => {
+  const first = { at: now, active: "one", since: now - 30000 };
+  const pulse = { at: now + 4000, active: "one" };
+  assert.equal(callStart(first, pulse), now - 30000);
+  assert.equal(callStart(undefined, pulse), pulse.at);
+  assert.equal(callStart(first, { ...pulse, active: "two" }), pulse.at);
+  assert.equal(callStart(first, { ...pulse, active: "" }), 0);
+  assert.equal(callStart(first, { ...pulse, at: now + 15000 }), now + 15000);
+  const card = snapshot(now, track, [], [rec("pbx", first)], 0);
+  assert.equal("since" in card && card.since, now - 30000);
+  assert.doesNotMatch(JSON.stringify(card), /one/);
 });

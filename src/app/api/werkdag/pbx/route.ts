@@ -1,5 +1,6 @@
 import { pbxServiceAuthorized } from "@/lib/pbx/auth";
 import { get, put, response, stateNow } from "@/lib/werkdag/store";
+import { callStart } from "@/lib/werkdag/live";
 import { dayOf, minute } from "@/lib/werkdag/core";
 export async function POST(req: Request) {
   const owner = process.env.WEBPHONE_USER_ID;
@@ -17,13 +18,17 @@ export async function POST(req: Request) {
     !/^[a-zA-Z0-9._-]{0,80}$/.test(v.active)
   )
     return response(null, 400);
-  const recent = await get<{ at: number }>(owner, "pbx");
+  const recent = await get<{ at: number; active: string; since?: number }>(
+    owner,
+    "pbx",
+  );
   if (recent && v.at <= recent.at) return response(null, 409);
   await put(owner, dayOf(now), "pbx", "pbx", {
     at: v.at,
     until: v.until,
     manual: v.manual,
     active: v.active,
+    since: callStart(recent, v),
   });
   const { until } = await stateNow(owner, now);
   return response({ at: now, until: Math.min(now + 3 * 60 * minute, until) });

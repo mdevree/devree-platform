@@ -11,10 +11,64 @@ import {
 import { MELVIN_EMPLOYEE } from "@/lib/pbx/availability";
 import {
   currentAppointments,
+  nextSlot,
   lastMac,
   snapshot,
   viewerName,
 } from "@/lib/werkdag/live";
+
+async function upcoming(now: number) {
+  // Indexed start time continues across midnight. A planner block isn't a visit.
+  const batch = 16;
+  let cursor: string | undefined;
+  let pending: ReturnType<typeof nextSlot> = null;
+  for (;;) {
+    const events = await prisma.agendaAfspraak.findMany({
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      where: {
+        employeeEmployeeid: MELVIN_EMPLOYEE,
+        agstatus: "Definitief",
+        aginactive: false,
+        agallday: false,
+        agbegin: { gt: new Date(now) },
+        agend: { gt: prisma.agendaAfspraak.fields.agbegin },
+        OR: [
+          { agtype: null },
+          {
+            NOT: [
+              { agtype: { startsWith: "Ter info" } },
+              { agtype: { contains: "Bezichtigingsblok" } },
+              { agtype: { startsWith: "Blokkade" } },
+            ],
+          },
+        ],
+        appointmentConfirmations: {
+          none: { status: { in: ["cancelled", "cancel_requested"] } },
+        },
+      },
+      orderBy: [{ agbegin: "asc" }, { id: "asc" }],
+      select: { id: true, agbegin: true, agend: true, agtype: true },
+      take: batch,
+    });
+    const result = nextSlot(events, now);
+    if (pending && result)
+      return result.start === pending.start
+        ? { start: pending.start, kind: "multiple" }
+        : pending;
+    const last = events.at(-1);
+    if (!last || events.length < batch || last.id === cursor)
+      return pending ?? result;
+    if (
+      result &&
+      (result.kind === "multiple" || result.start !== last.agbegin?.getTime())
+    )
+      return result;
+    // A second meeting at the very same time can be on the next page.
+    pending = pending ?? result;
+    if (pending && pending.start !== last.agbegin?.getTime()) return pending;
+    cursor = last.id;
+  }
+}
 
 export async function GET(req: Request) {
   const who = await identity();
@@ -49,7 +103,18 @@ export async function GET(req: Request) {
         select: { type: true },
       })
     : null;
-  const card = snapshot(now, track, visits, data, focus, project?.type);
+  const currentCard = snapshot(now, track, visits, data, focus, project?.type);
+  const next =
+    req.headers.get("X-Werkdag-Agenda") === "1"
+      ? await upcoming(now).catch(() => null)
+      : null;
+  const card = next
+    ? {
+        ...currentCard,
+        next,
+        validUntil: Math.min(currentCard.validUntil, next.start),
+      }
+    : currentCard;
   if (card.kind !== "viewing" || !["appointment", "plan"].includes(card.mode))
     return response(card);
   // Recheck the appointment itself. A property or a nearby meeting is never an identity source.
