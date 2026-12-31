@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import {
   dayOf,
+  focusChange,
+  type FocusBlock,
   question,
   moving,
   type Track,
@@ -171,12 +173,26 @@ export async function POST(req: Request) {
       });
       break;
     }
-    case "focus":
+    case "focus": {
       if (day !== today || typeof v.on !== "boolean") return bad();
-      await put(owner, day, "focus", "focus:" + day, {
-        until: v.on ? now + 45 * minute : 0,
+      if (v.expected !== undefined && !Number.isSafeInteger(v.expected))
+        return bad();
+      const key = "focus:" + day;
+      const change = await prisma.$transaction(async (tx) => {
+        const current = await get<FocusBlock>(owner, key, tx, true);
+        const block = focusChange(current, v.expected, v.on, now);
+        if (!block) return null;
+        await put(owner, day, "focus", key, block, tx);
+        return block;
       });
-      break;
+      if (!change)
+        return response({ error: "Focus is ondertussen gewijzigd." }, 409);
+      return response({
+        ok: true,
+        focus: change.until,
+        changedAt: change.changedAt,
+      });
+    }
     case "auto":
       if (day !== today || typeof v.on !== "boolean") return bad();
       await put(owner, day, "enabled", "auto:" + day, { active: v.on });

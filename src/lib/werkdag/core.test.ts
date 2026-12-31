@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   allocate,
+  focusAppliesAtStop,
+  focusChange,
   dayOf,
   journeys,
   question,
@@ -203,5 +205,34 @@ test("stil tijdens reizen, vraag bij terugkeer, geen herinnering na Later", () =
       start + 3 * m,
     ),
     "",
+  );
+});
+
+test("Werkdag afsluiten raakt alleen een focusblok dat bij de stop actief was", () => {
+  const end = start + 5 * m;
+  const block = { changedAt: start, until: start + 45 * m };
+  assert.ok(focusAppliesAtStop(block, end));
+  assert.ok(focusAppliesAtStop({ until: block.until }, end));
+  assert.equal(focusAppliesAtStop(undefined, end), false);
+  assert.equal(focusAppliesAtStop({ until: 0 }, end), false);
+  assert.equal(focusAppliesAtStop(block, block.until), false);
+  assert.equal(
+    focusAppliesAtStop({ ...block, changedAt: end + 1 }, end),
+    false,
+  );
+  assert.equal(focusAppliesAtStop({ until: end + 45 * m + 1 }, end), false);
+});
+
+test("Een laat startverzoek van een oud scherm kan de stop niet terugdraaien", () => {
+  const block = focusChange(undefined, 0, true, start);
+  assert.deepEqual(block, { until: start + 45 * m, changedAt: start });
+  const stopped = focusChange(block!, start, false, start + m);
+  assert.deepEqual(stopped, { until: 0, changedAt: start + m });
+  assert.equal(focusChange(stopped!, start, true, start + 2 * m), null);
+  assert.equal(focusChange(stopped!, 0, true, start + 2 * m), null);
+  assert.equal(focusChange(stopped!, undefined, true, start + 1), null);
+  assert.equal(
+    focusChange(stopped!, start + m, true, start + 2 * m)?.until,
+    start + 47 * m,
   );
 });

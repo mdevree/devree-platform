@@ -306,6 +306,153 @@ function Route({ tracks }: { tracks: Day["tracks"] }) {
     </figure>
   );
 }
+type LineState = {
+  focus: number;
+  changedAt: number;
+  acknowledgedAt: number;
+  ack: number;
+  manual: boolean;
+};
+
+// Independent of the heavier daily review and its potentially stale responses.
+function FocusPanel({ day }: { day: Day }) {
+  const [line, update] = useState<LineState>(() => ({
+    focus: day.focus,
+    ack: day.ack,
+    manual: day.manual,
+    changedAt: day.focusChangedAt ?? 0,
+    acknowledgedAt: day.acknowledgedAt ?? 0,
+  }));
+  const [saving, save] = useState(false);
+  const [error, showError] = useState("");
+  const [now, tick] = useState(() => Date.now());
+  const active = line.focus > now;
+  const waiting =
+    now - line.changedAt < 14000 &&
+    (line.acknowledgedAt <= line.changedAt ||
+      (active ? line.ack < line.focus - 1000 : line.ack > now));
+
+  useEffect(() => {
+    if (saving) return;
+    let disposed = false;
+    let reading = false;
+    async function read() {
+      if (document.hidden || reading) return;
+      reading = true;
+      try {
+        const { focus, ack, manual, changedAt, acknowledgedAt }: LineState =
+          await request("/status");
+        if (disposed || !Number.isFinite(focus) || !Number.isFinite(ack))
+          return;
+        update((prev) =>
+          (changedAt ?? 0) < prev.changedAt
+            ? prev
+            : {
+                focus,
+                ack,
+                manual,
+                changedAt: changedAt ?? 0,
+                acknowledgedAt: acknowledgedAt ?? 0,
+              },
+        );
+      } catch {
+        if (!disposed)
+          update((prev) => ({ ...prev, ack: -1, acknowledgedAt: 0 }));
+      } finally {
+        if (!disposed) tick(Date.now());
+        reading = false;
+      }
+    }
+    const first = setTimeout(read, 0);
+    const timer = setInterval(read, waiting ? 2000 : 10000);
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      disposed = true;
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [saving, waiting]);
+
+  async function toggle() {
+    if (saving) return;
+    save(true);
+    showError("");
+    try {
+      const result = await request("", {
+        action: "focus",
+        on: !active,
+        expected: line.changedAt,
+        day: day.day,
+      });
+      if (!Number.isFinite(result.focus)) throw Error();
+      tick(Date.now());
+      update((prev) => ({
+        ...prev,
+        focus: result.focus,
+        changedAt: result.changedAt,
+        acknowledgedAt: 0,
+        ack: -1,
+      }));
+    } catch {
+      showError(
+        "Wijziging niet bevestigd. Controleer je verbinding en probeer opnieuw.",
+      );
+    } finally {
+      save(false);
+    }
+  }
+  const status =
+    line.manual &&
+    line.ack >= 0 &&
+    line.acknowledgedAt > line.changedAt &&
+    now - line.acknowledgedAt < 15000
+      ? "Handmatig Niet storen staat aan."
+      : waiting
+        ? "Wacht op bevestiging van de centrale…"
+        : line.ack < 0 ||
+            line.acknowledgedAt <= line.changedAt ||
+            now - line.acknowledgedAt >= 15000
+          ? "Geen actuele bevestiging van de centrale."
+          : line.ack > now
+            ? "Niet storen tot " +
+              clock(line.ack) +
+              (active ? "" : " · controleer de afspraakinstellingen.")
+            : active
+              ? "De centrale heeft Focus nog niet bevestigd."
+              : "Niet storen staat uit op je persoonlijke lijn.";
+  return (
+    <section
+      aria-label="Focus op je persoonlijke lijn"
+      className={styles.focusPanel}
+    >
+      <div>
+        <strong>
+          {active ? "Focus tot " + clock(line.focus) : "Focus uit"}
+        </strong>
+        <button
+          type="button"
+          className={active ? styles.stopFocus : styles.main}
+          onClick={toggle}
+          disabled={saving}
+        >
+          {saving
+            ? active
+              ? "Focus stoppen…"
+              : "Focus starten…"
+            : active
+              ? "Focus stoppen"
+              : "Focus starten · 45 min"}
+        </button>
+      </div>
+      <p aria-live="polite">{status}</p>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
 export default function Werkdag() {
   const [date, setDate] = useState(() => dayOf(Date.now()));
   const [now, tick] = useState(() => Date.now());
@@ -412,7 +559,6 @@ export default function Werkdag() {
       start: Math.max(+amsterdamTime(date, 0), max - 30 * minute),
       end: max,
     });
-  const focus = day.focus > now;
   return (
     <div className={styles.wrap}>
       <header>
@@ -434,6 +580,7 @@ export default function Werkdag() {
           }}
         />
       </header>
+      {today && <FocusPanel key={day.day} day={day} />}
       {error && <p role="status">{error}</p>}
       {day.alerts
         .filter((a) => !a.seen)
@@ -469,11 +616,6 @@ export default function Werkdag() {
         >
           Dagcontrole · relaties opnieuw zoeken
         </button>
-        {today && (
-          <button onClick={() => act({ action: "focus", on: !focus })}>
-            {focus ? "Blok stoppen" : "Focus · 45 min"}
-          </button>
-        )}
       </div>
       {edit && (
         <Editor
@@ -486,19 +628,8 @@ export default function Werkdag() {
       )}
       {today && (
         <section>
-          <strong>Persoonlijke lijn</strong>
-          <p>
-            {day.ack < 0
-              ? "Geen bevestiging van de centrale"
-              : day.manual
-                ? "Handmatig op Niet storen"
-                : day.ack > now
-                  ? "Niet storen tot " + clock(day.ack)
-                  : "Geen actieve rust op de centrale"}
-            {day.until > now && Math.abs(day.ack - day.until) >= 1000
-              ? " · aangevraagd tot " + clock(day.until)
-              : ""}
-          </p>
+          <strong>Niet storen bij afspraken</strong>
+          <p>Deze instelling werkt los van je focusblok.</p>
           <label>
             <input
               type="checkbox"

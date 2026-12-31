@@ -66,6 +66,8 @@ export type Day = {
   projects: { id: string; name: string }[];
   alerts: { id: string; message: string; seen: boolean }[];
   focus: number;
+  focusChangedAt?: number;
+  acknowledgedAt?: number;
   until: number;
   ack: number;
   active: string;
@@ -245,6 +247,27 @@ export function visitUntil(v: Visit, now: number, points: Point[]) {
     return 0;
   return plan;
 }
+export type FocusBlock = { until: number; changedAt?: number };
+
+export function focusChange(
+  block: FocusBlock | undefined,
+  expected: number | undefined,
+  on: boolean,
+  now: number,
+) {
+  const previous = block?.changedAt ?? 0;
+  if ((expected !== undefined && expected !== previous) || previous > now)
+    return null;
+  const changedAt = Math.max(now, previous + 1);
+  return { until: on ? changedAt + 45 * minute : 0, changedAt };
+}
+
+export function focusAppliesAtStop(block: FocusBlock | undefined, end: number) {
+  // Before changedAt was stored a personal block always lasted 45 minutes.
+  if (!block || block.until <= end) return false;
+  return (block.changedAt ?? block.until - 45 * minute) <= end;
+}
+
 export function quietUntil(
   now: number,
   manual: number,

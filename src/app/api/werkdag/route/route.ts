@@ -1,6 +1,12 @@
 import { digest } from "@/lib/pbx/spraak";
 import { prisma } from "@/lib/prisma";
-import { dayOf, validTrack, type Track } from "@/lib/werkdag/core";
+import {
+  dayOf,
+  validTrack,
+  focusAppliesAtStop,
+  type FocusBlock,
+  type Track,
+} from "@/lib/werkdag/core";
 import { get, identity, isPost, put, response } from "@/lib/werkdag/store";
 export async function POST(req: Request) {
   if (!isPost(req)) return response(null, 403);
@@ -35,6 +41,32 @@ export async function POST(req: Request) {
       { id, start, limit, end, points: sorted },
       tx,
     );
+    // Mobile 1.15 reports a closed segment on End Workday and Privacy Pause.
+    // Close only a personal focus block active at that time, even on offline sync.
+    const day = dayOf(start);
+    if (
+      end !== undefined &&
+      old?.end === undefined &&
+      day === dayOf(Date.now())
+    ) {
+      const key = "focus:" + day;
+      const focus = await get<FocusBlock>(who.owner, key, tx, true);
+      // Mark the stop even when a start request from an older screen is still in flight.
+      const lastChange = focus?.changedAt ?? 0;
+      if (
+        focusAppliesAtStop(focus, end) ||
+        ((!focus || !focus.until) && lastChange <= end)
+      ) {
+        await put(
+          who.owner,
+          day,
+          "focus",
+          key,
+          { until: 0, changedAt: Math.max(Date.now(), lastChange + 1) },
+          tx,
+        );
+      }
+    }
     return true;
   });
   return ok ? response({ accepted: incoming.id }) : response(null, 409);

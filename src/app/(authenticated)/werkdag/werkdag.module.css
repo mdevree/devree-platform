@@ -126,3 +126,28 @@
   max-height: 210px;
   overflow: auto;
 }
+.wrap .focusPanel {
+  background: #f0f8f4;
+  border-color: #b6d6c9;
+}
+.wrap .focusPanel > div {
+  justify-content: space-between;
+}
+.wrap .focusPanel button {
+  min-height: 46px;
+  margin: 0;
+  padding-inline: 16px;
+}
+.wrap .focusPanel .stopFocus {
+  background: #a52e20;
+  color: #fff;
+  border-color: #a52e20;
+}
+.wrap .focusPanel p {
+  margin-bottom: 0;
+}
+@media (max-width: 520px) {
+  .wrap .focusPanel button {
+    width: 100%;
+  }
+}

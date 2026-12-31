@@ -13,6 +13,7 @@ import {
   type Block,
   type Day,
   type DayCall,
+  type FocusBlock,
   type StoreRow,
 } from "./core";
 import { get, meetings, rows, timeline } from "./store";
@@ -287,6 +288,10 @@ export async function loadDay(
     projects,
     alerts,
     focus,
+    focusChangedAt:
+      (items.find((r) => r.kind === "focus")?.payload as FocusBlock | undefined)
+        ?.changedAt ?? 0,
+    acknowledgedAt: fresh ? ack.at : 0,
     until,
     automatic,
     ack: fresh ? ack.until : -1,
