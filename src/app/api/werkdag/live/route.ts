@@ -1,3 +1,4 @@
+import { getContactFull } from "@/lib/mautic";
 import { prisma } from "@/lib/prisma";
 import { dayOf } from "@/lib/werkdag/core";
 import {
@@ -7,7 +8,8 @@ import {
   meetings,
   timeline,
 } from "@/lib/werkdag/store";
-import { lastMac, snapshot } from "@/lib/werkdag/live";
+import { MELVIN_EMPLOYEE } from "@/lib/pbx/availability";
+import { lastMac, snapshot, viewerName } from "@/lib/werkdag/live";
 
 export async function GET(req: Request) {
   const who = await identity();
@@ -42,5 +44,61 @@ export async function GET(req: Request) {
         select: { type: true },
       })
     : null;
-  return response(snapshot(now, track, visits, data, focus, project?.type));
+  const card = snapshot(now, track, visits, data, focus, project?.type);
+  if (card.kind !== "viewing" || !["appointment", "plan"].includes(card.mode))
+    return response(card);
+  // Recheck the appointment itself. A property or a nearby meeting is never an identity source.
+  const currentVisits = visits.filter(
+    (v) => v.external && v.start <= now && now < v.end,
+  );
+  if (currentVisits.length !== 1) return response(card);
+  const a = currentVisits[0];
+  const row = await prisma.agendaAfspraak.findFirst({
+    where: {
+      id: a.id,
+      agtype: a.name,
+      employeeEmployeeid: MELVIN_EMPLOYEE,
+      agstatus: "Definitief",
+      aginactive: false,
+      agallday: false,
+      agbegin: new Date(a.start),
+      agend: new Date(a.end),
+      aglocation: a.address,
+      projectId: a.project || null,
+    },
+    select: {
+      contactNaam: true,
+      mauticContactId: true,
+      enrichmentStatus: true,
+      lead: { select: { naam: true, mauticContactId: true } },
+      project: {
+        select: {
+          type: true,
+          mauticContactId: true,
+          contacts: { select: { mauticContactId: true } },
+        },
+      },
+      appointmentConfirmations: {
+        select: { status: true, mauticContactId: true },
+      },
+    },
+  });
+  if (!row?.mauticContactId) return response(card);
+  const restricted = await prisma.$queryRaw<
+    { restricted: number }[]
+  >`SELECT restricted FROM dv_profile_identity WHERE contact_id=${row.mauticContactId} LIMIT 2`;
+  if (restricted.length !== 1 || Number(restricted[0].restricted) !== 0)
+    return response(card);
+  if (!row.contactNaam?.trim() && !row.lead?.naam) {
+    const contact = await getContactFull(
+      row.mauticContactId,
+      AbortSignal.timeout(2500),
+    ).catch(() => null);
+    if (contact?.id === row.mauticContactId)
+      row.contactNaam = [contact.firstname, contact.lastname]
+        .filter(Boolean)
+        .join(" ");
+  }
+  const viewer = viewerName(row, false);
+  return response({ ...card, viewer });
 }

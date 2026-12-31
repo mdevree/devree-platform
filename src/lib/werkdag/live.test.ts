@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { minute, type Visit, type StoreRow } from "./core";
-import { dossierCode, snapshot } from "./live";
+import { dossierCode, snapshot, viewerName } from "./live";
 const now = 1800000000000;
 const point = { t: now, lat: 51, lon: 4, accuracy: 10 };
 const track = {
@@ -41,11 +41,12 @@ test("Persoonlijke lijn heeft voorrang, verlopen belstatus verdwijnt", () => {
   assert.equal(c.mode, "call");
   assert.equal(c.validUntil, now + 30000);
   assert.equal(
-    snapshot(now, trip, [visit], [pbx("persoonlijk", now - 16000)], 0).mode,
+    snapshot(now, trip, [], [pbx("persoonlijk", now - 16000)], 0).mode,
     "travel",
   );
 });
 test("Aankomst met resterende geplande tijd en na vertrek geen bezichtiging", () => {
+  assert.equal(snapshot(now, trip, [visit], [], 0).mode, "appointment");
   const c = snapshot(now, track, [visit], [mac], 0, "VERKOOP");
   assert.equal(c.mode, "appointment");
   assert.equal(c.kind, "viewing");
@@ -99,5 +100,50 @@ test("Stop, een oude Mac-meting en een eerder segment wissen het dossier", () =>
   assert.equal(
     snapshot(now, { ...track, start: now }, [], [mac], 0).mode,
     "work",
+  );
+});
+
+test("Kijker komt uitsluitend uit de gekoppelde afspraak, ook bij opeenvolgende bezichtigingen", () => {
+  const a = {
+    contactNaam: "Éva van 't Hof",
+    mauticContactId: 123,
+    enrichmentStatus: "ok",
+    project: { type: "VERKOOP", mauticContactId: 99, contacts: [] },
+    lead: null,
+    appointmentConfirmations: [],
+  };
+  assert.equal(viewerName(a, false), a.contactNaam);
+  assert.equal(
+    viewerName(
+      {
+        ...a,
+        contactNaam: null,
+        lead: { naam: "J. Proef", mauticContactId: "123" },
+      },
+      false,
+    ),
+    "J. Proef",
+  );
+  assert.equal(viewerName(a, true), null);
+  for (const other of [
+    { mauticContactId: null },
+    { contactNaam: "proef@example.org" },
+    { contactNaam: "06 00000000" },
+    { contactNaam: "Onbekend" },
+    { enrichmentStatus: "needs_review" },
+    { lead: { naam: "Ander", mauticContactId: "124" } },
+    { project: { ...a.project, mauticContactId: 123 } },
+    { project: { ...a.project, contacts: [{ mauticContactId: 123 }] } },
+    {
+      appointmentConfirmations: [
+        { status: "cancel_requested", mauticContactId: 123 },
+      ],
+    },
+  ])
+    assert.equal(viewerName({ ...a, ...other }, false), null);
+  const next = { ...visit, start: visit.end, end: visit.end + 30 * minute };
+  assert.equal(
+    snapshot(visit.end, track, [visit, next], [], 0).until,
+    next.end,
   );
 });

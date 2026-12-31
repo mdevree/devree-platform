@@ -80,7 +80,7 @@ export function snapshot(
     };
   }
   if (fresh?.active) return view("call", "", "", 0, 30000);
-  if (moving) return view("travel", "", "", 0, 90000);
+  if (moving && near.length !== 1) return view("travel", "", "", 0, 90000);
   if (near.length === 1)
     return view("appointment", visitType(near[0].name), "", near[0].end);
   const kind =
@@ -103,4 +103,62 @@ export function snapshot(
   if (!near.length && planned.length === 1 && active.length === 1)
     return view("plan", visitType(planned[0].name), "", planned[0].end);
   return view("work");
+}
+
+type Viewer = {
+  contactNaam: string | null;
+  mauticContactId: number | null;
+  enrichmentStatus: string | null;
+  lead: { naam: string; mauticContactId: string | null } | null;
+  project: {
+    type: string;
+    mauticContactId: number | null;
+    contacts: { mauticContactId: number }[];
+  } | null;
+  appointmentConfirmations: {
+    status: string;
+    mauticContactId: number | null;
+  }[];
+};
+export function viewerName(row: Viewer | null, restricted: boolean) {
+  if (
+    !row ||
+    restricted ||
+    !row.mauticContactId ||
+    row.enrichmentStatus === "needs_review" ||
+    row.enrichmentStatus === "error"
+  )
+    return null;
+  const id = row.mauticContactId;
+  if (
+    row.project?.type === "VERKOOP" &&
+    (row.project.mauticContactId === id ||
+      row.project.contacts.some((c) => c.mauticContactId === id))
+  )
+    return null;
+  if (
+    row.appointmentConfirmations.some(
+      (c) =>
+        ["cancel_requested", "cancelled"].includes(c.status) ||
+        (c.mauticContactId && c.mauticContactId !== id),
+    )
+  )
+    return null;
+  if (row.lead?.mauticContactId && row.lead.mauticContactId !== String(id))
+    return null;
+  const name = (
+    row.contactNaam?.trim() ||
+    (row.lead?.mauticContactId === String(id) ? row.lead.naam.trim() : "")
+  )
+    .normalize("NFC")
+    .replace(/ +/g, " ");
+  if (
+    !/^[\p{L}\p{M} ’'\-.]{2,72}$/u.test(name) ||
+    !/\p{L}/u.test(name) ||
+    /^(onbekend|naamloos|geen naam|n\.v\.t\.?|unknown|null|undefined|bezichtiging|kijker|relatie)$/i.test(
+      name,
+    )
+  )
+    return null;
+  return name;
 }
