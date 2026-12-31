@@ -50,7 +50,9 @@ export async function POST(req: Request) {
     return bad();
   switch (v.action) {
     case "review":
-      return response(await loadDay(owner, day, true));
+      return response(
+        await loadDay(owner, day, v.daily === true ? "daily" : true),
+      );
     case "save": {
       if (!validBlock(v, day, now) || id.startsWith("call-")) return bad();
       const { work, project, start, end } = v;

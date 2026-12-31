@@ -454,7 +454,10 @@ export default function Werkdag() {
         <button className={styles.main} onClick={newItem}>
           + Werkblok
         </button>
-        <button disabled={busy} onClick={() => act({ action: "review" })}>
+        <button
+          disabled={busy}
+          onClick={() => act({ action: "review", daily: true })}
+        >
           Dagcontrole · relaties opnieuw zoeken
         </button>
         {today && (

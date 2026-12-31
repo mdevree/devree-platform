@@ -21,7 +21,7 @@ export async function personalCalls(
   owner: string,
   day: string,
   items: StoreRow[],
-  review = false,
+  review: boolean | "daily" = false,
 ) {
   const from = amsterdamTime(day, 0),
     to = amsterdamTime(day, 1440);
@@ -72,14 +72,16 @@ export async function personalCalls(
         }
       | undefined;
     if (correction?.skip) continue;
-    const event = ends.find((e) => e.id === endPrefix + c.id);
+    const event = ends.find(
+      (e) => e.id === endPrefix + c.id && e.callId === c.id,
+    );
     const hasEvidence =
       !!correction?.confirmed || !!(event && +event.createdAt > stamp.start);
     let checked = true;
     if (
       review &&
       hasEvidence &&
-      !correction?.later &&
+      (!correction?.later || (review === "daily" && !c.mauticContactId)) &&
       (!c.mauticContactId || !c.projectId) &&
       normalizePbxPhone(number)
     ) {
@@ -155,7 +157,7 @@ export async function personalCalls(
 export async function loadDay(
   owner: string,
   day: string,
-  review = false,
+  review: boolean | "daily" = false,
 ): Promise<Day> {
   const now = Date.now();
   const [items, agenda, projects, ack] = await Promise.all([
