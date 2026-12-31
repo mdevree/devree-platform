@@ -286,6 +286,33 @@ async function validSpot(spot) {
   )
     return t;
 }
+// Bind only a matching tab, never a reference property viewed during this job.
+function belongs(tab, id, projects) {
+  if (!tab || !id) return false;
+  if (tab.url?.startsWith(base + "/projecten/"))
+    return new URL(tab.url).pathname.split("/")[2] === id;
+  if (!isObject(tab) || !tab.title) return false;
+  const valuation = new URL(tab.url).pathname.includes("broker.taxatie/");
+  const clean = (s) =>
+    s
+      .toLowerCase()
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const title = clean(tab.title);
+  const matched = projects.filter((p) => {
+    if (p.internal || !!p.valuation !== valuation) return false;
+    const addr = clean(p.name.split(",")[0]).replace(
+      /^(taxatie|aankoop|verkoop) /,
+      "",
+    );
+    if (!/\p{L}.* \d+[a-z]?(?: [a-z0-9]{1,4})?$/u.test(addr)) return false;
+    const after = (" " + title + " ").split(" " + addr + " ");
+    // Fail closed on ambiguous house-number additions.
+    return after.length === 2 && !/^(?:[a-z]|\d{1,3})\b/.test(after[1]);
+  });
+  return matched.length === 1 && matched[0].id === id;
+}
 async function switchSpot(s, body) {
   const { origin, spots } = await session.get(["origin", "spots"]);
   const saved = spots?.start === s.current.start ? spots.entries : [];
@@ -293,7 +320,12 @@ async function switchSpot(s, body) {
   const prev = body.back
     ? saved.find((p) => p.project === body.project && p.work === body.work)
     : undefined;
-  if (key && s.desk.mode === "pin" && origin && (await validSpot(origin))) {
+  if (
+    key &&
+    s.desk.mode === "pin" &&
+    origin &&
+    belongs(await validSpot(origin), key, s.projects)
+  ) {
     await session.set({
       spots: {
         start: s.current.start,
@@ -306,6 +338,7 @@ async function switchSpot(s, body) {
   }
   await session.remove("origin");
   const tab = await validSpot(prev);
+  if (!belongs(tab, body.project, s.projects)) return false;
   if (tab) {
     await chrome.windows.update(tab.windowId, { focused: true });
     await chrome.tabs.update(tab.id, { active: true });
