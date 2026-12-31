@@ -1,0 +1,270 @@
+import { amsterdamTime, localParts } from "../pbx/core";
+export const minute = 60000;
+export const kinds = [
+  "Taxatie",
+  "Verkoop",
+  "Aankoop",
+  "Bezichtiging",
+  "Reistijd",
+  "Telefoon",
+  "Nawerk",
+  "Administratie",
+  "Marketing",
+  "Overleg",
+  "Overig",
+  "Pauze",
+];
+export type Block = {
+  id: string;
+  start: number;
+  end: number;
+  work: string;
+  project: string;
+  source?: string;
+  call?: string;
+};
+export type Point = { t: number; lat: number; lon: number; accuracy: number };
+export type Track = {
+  id: string;
+  start: number;
+  limit: number;
+  end?: number;
+  points: Point[];
+};
+export type Visit = {
+  id: string;
+  start: number;
+  end: number;
+  name: string;
+  project: string;
+  address: string;
+  external: boolean;
+  pin?: Point;
+  skip?: boolean;
+};
+export type DayCall = {
+  id: string;
+  start: number;
+  end: number;
+  name: string;
+  project: string;
+  contact: boolean;
+  number: string;
+  later?: boolean;
+  checked?: boolean;
+  needsReview?: boolean;
+};
+export type StoreRow = { ref: string; kind: string; payload: unknown };
+export type Day = {
+  day: string;
+  blocks: Block[];
+  suggestions: Block[];
+  visits: Visit[];
+  tracks: Track[];
+  calls: DayCall[];
+  projects: { id: string; name: string }[];
+  alerts: { id: string; message: string; seen: boolean }[];
+  focus: number;
+  until: number;
+  ack: number;
+  active: string;
+  manual: boolean;
+  automatic: boolean;
+};
+export const dayOf = (at: number) => localParts(new Date(at)).day;
+export function validDay(day: string) {
+  return (
+    /^20\d\d-\d\d-\d\d$/.test(day) &&
+    Number.isFinite(Date.parse(day)) &&
+    dayOf(+amsterdamTime(day, 0)) === day
+  );
+}
+export function ownerAllowed(
+  id: string | undefined,
+  owner: string | undefined,
+  active: boolean,
+) {
+  return !!id && id === owner && active;
+}
+export function validBlock(b: Block, day: string, now: number) {
+  return (
+    b &&
+    typeof b.id === "string" &&
+    /^[a-z0-9_-]{1,100}$/i.test(b.id) &&
+    kinds.includes(b.work) &&
+    typeof b.project === "string" &&
+    b.project.length <= 100 &&
+    Number.isSafeInteger(b.start) &&
+    Number.isSafeInteger(b.end) &&
+    b.start < b.end &&
+    b.end <= now + 1000 &&
+    dayOf(b.start) === day &&
+    dayOf(b.end - 1) === day
+  );
+}
+export function validTrack(v: Track, now: number) {
+  if (
+    !v ||
+    typeof v.id !== "string" ||
+    !/^[a-f0-9-]{36}$/i.test(v.id) ||
+    !Number.isSafeInteger(v.start) ||
+    v.start < 1700000000000 ||
+    v.start > now + 30000 ||
+    !Array.isArray(v.points) ||
+    v.points.length > 120
+  )
+    return false;
+  const limit = +amsterdamTime(dayOf(v.start), 1260);
+  if (
+    v.start >= limit ||
+    v.limit !== limit ||
+    (v.end !== undefined &&
+      (!Number.isSafeInteger(v.end) ||
+        v.end < v.start ||
+        v.end > limit ||
+        v.end > now + 30000))
+  )
+    return false;
+  return v.points.every(
+    (p, i) =>
+      p &&
+      Number.isSafeInteger(p.t) &&
+      p.t >= v.start &&
+      p.t < limit &&
+      p.t <= (v.end ?? now + 30000) &&
+      p.t <= now + 30000 &&
+      (!i || p.t > v.points[i - 1].t) &&
+      [p.lat, p.lon, p.accuracy].every(Number.isFinite) &&
+      Math.abs(p.lat) <= 90 &&
+      Math.abs(p.lon) <= 180 &&
+      p.accuracy >= 0 &&
+      p.accuracy <= 100,
+  );
+}
+// Sweep half-open intervals. An interruption wins over travel. Equal kinds use the latest start.
+export function allocate(blocks: Block[]) {
+  const rows = blocks.map((b) => ({ ...b, elapsed: b.end - b.start, net: 0 }));
+  const edges = [...new Set(rows.flatMap((r) => [r.start, r.end]))].sort(
+    (a, b) => a - b,
+  );
+  const rank = (k: string) =>
+    k === "Pauze"
+      ? 5
+      : k === "Telefoon"
+        ? 4
+        : k === "Nawerk"
+          ? 3
+          : k === "Reistijd"
+            ? 1
+            : 2;
+  for (let i = 1; i < edges.length; i++) {
+    const active = rows
+      .filter((b) => b.start <= edges[i - 1] && b.end >= edges[i])
+      .sort(
+        (a, b) =>
+          rank(b.work) - rank(a.work) ||
+          b.start - a.start ||
+          a.id.localeCompare(b.id),
+      );
+    if (active.length && active[0].work !== "Pauze")
+      active[0].net += edges[i] - edges[i - 1];
+  }
+  return rows;
+}
+export function meters(a: Point, b: Point) {
+  const r = Math.PI / 180;
+  const h =
+    Math.sin(((a.lat - b.lat) * r) / 2) ** 2 +
+    Math.cos(a.lat * r) *
+      Math.cos(b.lat * r) *
+      Math.sin(((a.lon - b.lon) * r) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+export function journeys(track: Track) {
+  const trips: { start: number; end: number; distance: number }[] = [];
+  let last: (typeof trips)[number] | undefined;
+  for (let i = 1; i < track.points.length; i++) {
+    const a = track.points[i - 1],
+      b = track.points[i],
+      d = meters(a, b),
+      dt = b.t - a.t;
+    if (
+      dt <= 0 ||
+      dt > 5 * minute ||
+      d > dt * 0.06 ||
+      d < Math.max(15, a.accuracy, b.accuracy)
+    )
+      continue;
+    if (!last || a.t - last.end > 3 * minute) {
+      last = { start: a.t, end: b.t, distance: 0 };
+      trips.push(last);
+    }
+    last.end = b.t;
+    last.distance += d;
+  }
+  return trips.filter((t) => t.distance > 200);
+}
+export function visitUntil(v: Visit, now: number, points: Point[]) {
+  if (
+    v.skip ||
+    !v.external ||
+    now < v.start - 15 * minute ||
+    now >= v.end + 30 * minute
+  )
+    return 0;
+  const plan = now >= v.start && now < v.end ? v.end : 0;
+  if (!v.pin) return plan;
+  const samples = points
+    .filter(
+      (p) => p.t >= v.start - 15 * minute && p.t <= now && p.accuracy <= 60,
+    )
+    .sort((a, b) => a.t - b.t);
+  const last = samples.at(-1);
+  if (!last) return plan;
+  if (now - last.t > 5 * minute) {
+    const previous = samples.at(-2);
+    if (
+      previous &&
+      last.t - previous.t <= 5 * minute &&
+      meters(last, v.pin) > 150 &&
+      meters(previous, v.pin) > 150 &&
+      samples.some((p) => meters(p, v.pin!) < 100)
+    )
+      return 0;
+    return plan;
+  }
+  const recent = samples.filter((p) => now - p.t <= 5 * minute);
+  const near = recent.filter((p) => meters(p, v.pin!) < 100);
+  if (near.length && meters(last, v.pin) < 150)
+    return Math.min(v.end + 30 * minute, last.t + 5 * minute);
+  if (
+    recent.length >= 2 &&
+    recent.slice(-2).every((p) => meters(p, v.pin!) > 150)
+  )
+    return 0;
+  return plan;
+}
+export function quietUntil(
+  now: number,
+  manual: number,
+  visits: Visit[],
+  points: Point[],
+) {
+  return Math.max(
+    manual > now ? manual : 0,
+    ...visits.map((v) => visitUntil(v, now, points)),
+  );
+}
+export function notifyTime(start: number, delay: number) {
+  return start + delay * minute;
+}
+export function viewHint(start: number, end: number, now: number) {
+  const min = Math.ceil((start - now) / minute);
+  if (now >= end) return "Afgelopen";
+  if (min <= 0) return "Nu bezig";
+  return min < 61
+    ? "Over " + min + " min"
+    : dayOf(start) === dayOf(now)
+      ? "Vandaag"
+      : dayOf(start);
+}

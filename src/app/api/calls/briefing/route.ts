@@ -22,9 +22,10 @@ const reply = (
   hasContext = false,
   detail?: { next: string; check: string; wish: string; when: string },
   personal?: Personal,
+  meetings?: {id:string;start:number;end:number;address:string}[],
 ) =>
   Response.json(
-    { lines, contactId, shared, hasContext, detail, personal },
+    { lines, contactId, shared, hasContext, detail, personal, meetings },
     { status, headers: { "Cache-Control": "private, no-store" } },
   );
 export async function GET(req: Request) {
@@ -90,6 +91,8 @@ export async function GET(req: Request) {
       agtype: {
         in: [
           "Bezichtiging",
+          "Bezichtiging (planner)",
+          "2e bezichtiging",
           "Aankoop bezichtiging",
           "Taxatie",
           "Inspectie",
@@ -97,17 +100,20 @@ export async function GET(req: Request) {
         ],
       },
     };
-    const select = { agtype: true, agbegin: true };
+    const select = { id:true, agtype: true, agbegin: true, agend:true, aglocation:true };
     const recent = {
       gte: new Date(+now - 30 * day),
       lt: new Date(ring.timestamp),
     };
     const detail = new URL(req.url).searchParams.get("detail") === "1";
-    const [upcoming, previous, call, wa, search, mail] = await Promise.all([
+    const [ongoing, upcoming, previous, call, wa, search, mail] = await Promise.all([
+      prisma.agendaAfspraak.findFirst({
+        where:{...meeting,agbegin:{lte:now},agend:{gt:now}},select,orderBy:{agbegin:"desc"}
+      }),
       prisma.agendaAfspraak.findFirst({
         where: {
           ...meeting,
-          agbegin: { gte: now, lt: new Date(+now + 30 * day) },
+          agbegin: { gt: now, lt: new Date(+now + 30 * day) },
         },
         select,
         orderBy: { agbegin: "asc" },
@@ -290,6 +296,7 @@ export async function GET(req: Request) {
       consistentProject && stored?.mauticContactId === contact
         ? personal
         : undefined,
+      Number(rows[0].restricted)===1?undefined:[ongoing,upcoming].flatMap(a=>a?.agbegin&&a.agend?[{id:a.id,start:+a.agbegin,end:+a.agend,address:a.aglocation||a.agtype||"Afspraak"}]:[]),
     );
   } catch {
     return reply([], 503);

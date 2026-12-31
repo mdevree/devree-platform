@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "De Vree · Mijn werkdag",
+  "description": "Onthoud je tabblad bij telefonie en bedien Kantoor met vier acties.",
+  "version": "1.0.0",
+  "permissions": ["storage", "scripting", "activeTab", "idle"],
+  "host_permissions": [
+    "https://kantoor.devreemakelaardij.nl/*",
+    "https://crm.realworks.nl/*"
+  ],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_title": "Mijn werkdag", "default_popup": "menu.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://kantoor.devreemakelaardij.nl/*"],
+      "js": ["office.js"]
+    }
+  ],
+  "commands": {
+    "focus": {
+      "suggested_key": { "default": "Alt+Shift+1", "mac": "Alt+Shift+1" },
+      "description": "Focus · 45 min"
+    },
+    "day": {
+      "suggested_key": { "default": "Alt+Shift+2", "mac": "Alt+Shift+2" },
+      "description": "Mijn werkdag"
+    },
+    "phone": {
+      "suggested_key": { "default": "Alt+Shift+3", "mac": "Alt+Shift+3" },
+      "description": "Telefoon"
+    },
+    "resume": {
+      "suggested_key": { "default": "Alt+Shift+4", "mac": "Alt+Shift+4" },
+      "description": "Hervat"
+    }
+  }
+}

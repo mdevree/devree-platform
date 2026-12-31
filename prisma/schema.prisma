@@ -2371,3 +2371,15 @@ model ServiceDecision {
   @@index([expires])
   @@map("service_decisions")
 }
+
+// Private event ledger. The dashboard never lists these rows via general settings.
+model WorkdayEntry {
+  owner String @db.VarChar(96)
+  ref String @db.VarChar(160)
+  day String @db.Char(10)
+  kind String @db.VarChar(24)
+  payload Json
+  @@id([owner,ref])
+  @@index([owner,day,kind])
+  @@map("workday_entries")
+}

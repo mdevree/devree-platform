@@ -11,6 +11,7 @@ import {
   ClockIcon,
 } from "@heroicons/react/24/outline";
 
+import Doorgave, {type Meeting} from "@/components/pbx/Doorgave";
 import CallbackDialog, { type Incoming } from "@/components/pbx/CallbackDialog";
 import { callbackSource } from "@/lib/pbx/manualCallback";
 
@@ -128,6 +129,7 @@ function Notification({
 }) {
   const [card, setCard] = useState<{
     lines: string[];
+    meetings?: Meeting[];
     contactId?: number;
     shared: boolean;
     hasContext: boolean;
@@ -288,6 +290,7 @@ function Notification({
               </button>
             )}
 
+          {isInbound && !ended && <Doorgave suggested={conflict||activeCall.preview?undefined:card?.meetings}/>}
           {!ended && lines.length > 0 && (
             <div
               aria-live="polite"
@@ -372,7 +375,7 @@ function Notification({
               </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 <a
-                  href={`/telefonie?nieuw=${encodeURIComponent(displayNumber)}`}
+                  href={`/telefonie?nieuw=${encodeURIComponent(displayNumber)}&gesprek=${encodeURIComponent(activeCall.id||"")}`}
                   className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-200"
                 >
                   <UserPlusIcon className="h-3 w-3" />

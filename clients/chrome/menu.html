@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="nl">
+  <meta charset="UTF-8" /><title>Mijn werkdag</title>
+  <style>
+    body {
+      width: 274px;
+      margin: 18px;
+      color: #153832;
+      font: 14px system-ui;
+    }
+    h1 {
+      font-size: 21px;
+    }
+    button {
+      background: #e8f4ee;
+      color: inherit;
+      padding: 12px;
+      border: 0;
+      border-radius: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #116258;
+      color: white;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    main button:first-child,
+    main button:last-child {
+      grid-column: 1/3;
+      justify-self: center;
+      width: 50%;
+    }
+    p {
+      line-height: 1.55;
+    }
+    small {
+      display: block;
+      color: #567;
+      margin-top: 8px;
+    }
+  </style>
+  <h1>Mijn werkdag</h1>
+  <main>
+    <button id="focus">↑ Focus · 1</button
+    ><button id="resume">← Hervat · 4</button
+    ><button id="day">Werkdag · 2 →</button
+    ><button id="phone">↓ Telefoon · 3</button>
+  </main>
+  <p id="status">Gebruik ⌥ ⇧ en het cijfer van de actie.</p>
+  <label
+    ><input type="checkbox" id="monitor" /> Persoonlijke oproepen volgen</label
+  ><small>Met een tabblad van Kantoor open. Je plek blijft lokaal.</small>
+  <p>
+    <label><input type="checkbox" id="track" /> Werkblokken voorstellen</label
+    ><small
+      >Alleen vandaag. Alleen actieve Kantoor-dossiers en Realworks, zonder
+      venstertitels of inhoud.</small
+    >
+  </p>
+  <script src="menu.js"></script>
+</html>

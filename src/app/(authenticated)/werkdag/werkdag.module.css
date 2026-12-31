@@ -1,0 +1,128 @@
+.wrap {
+  max-width: 1080px;
+  margin: auto;
+  color: #173431;
+  font-variant-numeric: tabular-nums;
+}
+.wrap header,
+.row,
+.metrics,
+.wrap form div,
+.wrap section div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wrap header,
+.row {
+  justify-content: space-between;
+}
+.wrap header {
+  margin: 8px 0 24px;
+}
+.wrap small {
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.wrap h1 {
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 650;
+  line-height: 1.2;
+}
+.wrap h2 {
+  font-size: 20px;
+  font-weight: 650;
+  margin-bottom: 12px;
+}
+.wrap article {
+  background: #e2eee8;
+  border-radius: 16px;
+  padding: 20px;
+  flex: 1;
+  min-width: 145px;
+}
+.wrap article:first-child,
+.wrap .main,
+.wrap button[aria-pressed="true"] {
+  background: #104941;
+  color: white;
+}
+.wrap article b {
+  display: block;
+  font-size: clamp(17px, 2.1vw, 25px);
+  white-space: nowrap;
+  margin-top: 8px;
+}
+.wrap section,
+.wrap form {
+  padding: 18px;
+  background: white;
+  border: 1px solid #dfe8e6;
+  border-radius: 16px;
+  margin: 16px 0;
+}
+.wrap input,
+.wrap button,
+.wrap select {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid #c8d6d3;
+  background: white;
+  padding: 8px;
+  margin: 5px 6px 5px 0;
+}
+.wrap button,
+.wrap summary,
+.wrap a {
+  cursor: pointer;
+  font-weight: 600;
+}
+.wrap a {
+  color: #08665f;
+  text-decoration: underline;
+}
+.wrap button:hover {
+  box-shadow: 0 0 0 2px #84b3a5;
+}
+.wrap button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wrap input[type="number"] {
+  width: 115px;
+}
+.wrap select {
+  max-width: min(100%, 290px);
+}
+.wrap p,
+.wrap summary {
+  margin: 8px 0;
+  font-size: 14px;
+}
+.wrap [role="status"] {
+  background: #fff1cf;
+  padding: 10px;
+  border-radius: 8px;
+}
+.row {
+  padding: 9px 0;
+  border-top: 1px solid #ebeeee;
+  font-size: 14px;
+}
+.row strong {
+  flex: 1;
+  min-width: 140px;
+}
+.row progress {
+  accent-color: #14766c;
+  width: min(35%, 300px);
+}
+.metrics {
+  margin-bottom: 16px;
+}
+.wrap .scroll {
+  display: block;
+  max-height: 210px;
+  overflow: auto;
+}

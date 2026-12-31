@@ -4,6 +4,7 @@ import {editorValue,newField} from "@/lib/profile/editor";
 
 import {Belknop, Toestel} from "@/components/pbx/Belknop";
 import { useEffect, useState, useCallback, useRef } from "react";
+import Doorgave from "@/components/pbx/Doorgave";
 import { useSearchParams } from "next/navigation";
 import {
   PhoneArrowDownLeftIcon,
@@ -221,7 +222,7 @@ export default function TelefoniePage() {
             ? nieuwNummer
             : "",
       });
-      setSourceCallId(null); // Geen specifiek gesprek bij URL-parameter flow
+      setSourceCallId(searchParams.get("gesprek") || null);
       setShowNewContact(true);
     }
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -759,7 +760,7 @@ export default function TelefoniePage() {
         <div className="grid grid-cols-2 items-center gap-2 @2xl:flex @2xl:flex-wrap">
           <h1 className="col-span-full mr-auto text-2xl font-bold text-gray-900">Telefonie</h1>
           <PbxReception key={searchParams.get("verzoek")||"overzicht"} focus={searchParams.get("verzoek")} open={searchParams.get("opvang")==="1"} />
-          <DeskQueue />
+          <DeskQueue /><Doorgave />
           <WebPhone />
           <button
             type="button"

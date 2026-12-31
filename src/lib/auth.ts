@@ -66,6 +66,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if ("token" in message && typeof message.token?.id === "string" && typeof message.token.pushSessionId === "string") {
         const where = { userId: message.token.id, sessionId: message.token.pushSessionId };
         await Promise.all([
+          prisma.$executeRaw`DELETE FROM workday_entries WHERE owner=${where.userId} AND ref='push' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.session'))=${where.sessionId}`.catch(()=>undefined),
           prisma.waDraftPushDevice.deleteMany({ where }),
           prisma.waWebPushDevice.deleteMany({ where }),
         ]);

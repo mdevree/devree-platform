@@ -20,7 +20,7 @@ export default async function AuthenticatedLayout({
     <div className="flex min-h-screen">
       <Sidebar />
       <div className="min-w-0 md:ml-64 flex flex-1 flex-col print:ml-0">
-        <Header />
+        <Header showWorkday={!!session.user?.id && session.user.id === process.env.WEBPHONE_USER_ID} />
         <main className="flex-1 p-3 md:p-6">{children}</main>
       </div>
       <CallNotification />

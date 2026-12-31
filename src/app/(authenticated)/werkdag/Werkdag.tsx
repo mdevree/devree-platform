@@ -1,0 +1,645 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { amsterdamTime } from "@/lib/pbx/core";
+import {
+  allocate,
+  dayOf,
+  kinds,
+  minute,
+  journeys,
+  type Day,
+  type Block,
+  type DayCall,
+} from "@/lib/werkdag/core";
+import styles from "./werkdag.module.css";
+const clock = (time: number) =>
+  new Date(time).toLocaleTimeString("nl-NL", {
+    timeZone: "Europe/Amsterdam",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const duration = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return (
+    Math.floor(s / 3600) +
+    "u " +
+    String(Math.floor(s / 60) % 60).padStart(2, "0") +
+    "m " +
+    String(s % 60).padStart(2, "0") +
+    "s"
+  );
+};
+const root = "/api/werkdag";
+async function request(path: string, body?: object) {
+  const r = await fetch(root + path, {
+    cache: "no-store",
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Werkdag": "1" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  if (!r.ok)
+    throw Error("Controleer de invoer, je verbinding en je aanmelding.");
+  return r.json();
+}
+type Act = (b: Record<string, unknown>) => Promise<boolean>;
+function projectName(day: Day, id: string) {
+  return day.projects.find((p) => p.id === id)?.name || "Zonder dossier";
+}
+function Project({
+  day,
+  value,
+  change,
+}: {
+  day: Day;
+  value: string;
+  change: (s: string) => void;
+}) {
+  return (
+    <select
+      value={value}
+      aria-label="Dossier"
+      onChange={(e) => change(e.target.value)}
+    >
+      <option value="">Zonder dossier</option>
+      {day.projects.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+function CallEditor({
+  call: c,
+  day,
+  act,
+}: {
+  call: DayCall;
+  day: Day;
+  act: Act;
+}) {
+  const [project, setProject] = useState(c.project);
+  const [seconds, setSeconds] = useState(
+    c.end ? String(Math.round((c.end - c.start) / 1000)) : "",
+  );
+  const [none, setNone] = useState(false);
+  const save = (opts: object) =>
+    act({
+      action: "call",
+      id: c.id,
+      duration: Number(seconds) * 1000,
+      project,
+      noProject: none,
+      ...opts,
+    });
+  return (
+    <section>
+      <strong>
+        {clock(c.start)} · {c.name || c.number || "Onbekende relatie"}
+      </strong>
+      {!c.checked && <p>Opnieuw controleren is nog niet gelukt.</p>}
+      {!c.contact && (
+        <p>
+          <a
+            href={"/telefonie?search=" + encodeURIComponent(c.number)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Relatie zoeken of aanmaken bij dit gesprek ↗
+          </a>
+        </p>
+      )}
+      <div>
+        <label>
+          Duur in seconden{" "}
+          <input
+            type="number"
+            placeholder="Onbekend"
+            min="1"
+            value={seconds}
+            onChange={(e) => setSeconds(e.target.value)}
+          />
+        </label>
+        <Project day={day} value={project} change={setProject} />
+        {!project && !c.project && (
+          <label>
+            <input
+              type="checkbox"
+              checked={none}
+              onChange={(e) => setNone(e.target.checked)}
+            />{" "}
+            Geen project van toepassing
+          </label>
+        )}
+        <button
+          disabled={!c.contact || !seconds || (!project && !none)}
+          onClick={() => save({ confirmed: true })}
+        >
+          Gesprek bevestigen
+        </button>
+        <button onClick={() => save({ later: true })}>Later</button>
+        <button onClick={() => save({ skip: true })}>Geen klantgesprek</button>
+      </div>
+    </section>
+  );
+}
+function Editor({
+  block,
+  day,
+  act,
+  close,
+}: {
+  block: Block;
+  day: Day;
+  act: Act;
+  close: () => void;
+}) {
+  const [project, setProject] = useState(block.project);
+  useEffect(() => {
+    document.getElementById("werkblok")?.scrollIntoView({ block: "center" });
+  }, []);
+  const [work, setWork] = useState(block.work);
+  const [start, from] = useState(clock(block.start));
+  const [end, to] = useState(clock(block.end));
+  function ms(s: string, original: number) {
+    if (s === clock(original)) return original;
+    const [h, m] = s.split(":").map(Number);
+    return +amsterdamTime(day.day, h * 60 + m);
+  }
+  return (
+    <form
+      id="werkblok"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (
+          await act({
+            action: "save",
+            id: block.id,
+            start: ms(start, block.start),
+            end: ms(end, block.end),
+            work,
+            project,
+          })
+        )
+          close();
+      }}
+    >
+      <strong>Werkblok controleren</strong>
+      <div>
+        <label>
+          Van{" "}
+          <input
+            type="time"
+            required
+            value={start}
+            onChange={(e) => from(e.target.value)}
+          />
+        </label>
+        <label>
+          Tot{" "}
+          <input
+            type="time"
+            required
+            value={end}
+            onChange={(e) => to(e.target.value)}
+          />
+        </label>
+        <select
+          aria-label="Werksoort"
+          value={work}
+          onChange={(e) => setWork(e.target.value)}
+        >
+          {kinds.map((k) => (
+            <option key={k}>{k}</option>
+          ))}
+        </select>
+        <Project day={day} value={project} change={setProject} />
+        <button className={styles.main}>Opslaan</button>
+        <button type="button" onClick={close}>
+          Annuleren
+        </button>
+        {day.blocks.some((b) => b.id === block.id) && (
+          <button
+            type="button"
+            onClick={async () => {
+              if (
+                confirm("Dit werkblok verwijderen?") &&
+                (await act({ action: "remove", id: block.id }))
+              )
+                close();
+            }}
+          >
+            Verwijderen
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+function Route({ tracks }: { tracks: Day["tracks"] }) {
+  const points = tracks.flatMap((t) => t.points);
+  if (!points.length) return null;
+  const k = Math.cos((points[0].lat * Math.PI) / 180);
+  const xs = points.map((p) => p.lon * k),
+    ys = points.map((p) => -p.lat);
+  const minX = Math.min(...xs),
+    minY = Math.min(...ys),
+    w = Math.max(...xs) - minX,
+    h = Math.max(...ys) - minY;
+  const s = Math.min(560 / Math.max(0.001, w), 200 / Math.max(0.001, h));
+  return (
+    <figure>
+      <svg
+        role="img"
+        aria-label="Schematische route met het noorden boven"
+        viewBox="0 0 600 240"
+        style={{ width: "100%", background: "#eff6f4", borderRadius: 14 }}
+      >
+        {tracks.map((t) => (
+          <g key={t.id}>
+            <path
+              d={t.points
+                .map(
+                  (p, i) =>
+                    (!i || p.t - t.points[i - 1].t > 5 * minute ? "M" : "L") +
+                    (300 + (p.lon * k - minX - w / 2) * s) +
+                    " " +
+                    (120 + (-p.lat - minY - h / 2) * s),
+                )
+                .join(" ")}
+              stroke="#087469"
+              strokeWidth="3"
+              fill="none"
+              strokeLinejoin="round"
+            />
+            {t.points
+              .filter((_, i) => !i || i === t.points.length - 1)
+              .map((p, i) => (
+                <circle
+                  key={p.t}
+                  cx={300 + (p.lon * k - minX - w / 2) * s}
+                  cy={120 + (-p.lat - minY - h / 2) * s}
+                  r="6"
+                  fill={i ? "#b4561c" : "#087469"}
+                >
+                  <title>{clock(p.t)}</title>
+                </circle>
+              ))}
+          </g>
+        ))}
+      </svg>
+      <figcaption>
+        Groen is het begin, oranje het laatste punt. Meetgaten boven vijf
+        minuten blijven open.
+      </figcaption>
+    </figure>
+  );
+}
+export default function Werkdag() {
+  const [date, setDate] = useState(() => dayOf(Date.now()));
+  const [now, tick] = useState(() => Date.now());
+  const [day, set] = useState<Day>();
+  const [edit, open] = useState<Block>();
+  const [error, msg] = useState("");
+  const [review, check] = useState(false);
+  const [busy, lock] = useState(false);
+  const [group, groupBy] = useState<"work" | "project">("work");
+  const load = useCallback(async () => {
+    try {
+      set(await request("?day=" + date));
+    } catch {
+      msg("Kan de werkdag nog niet ophalen. Controleer je sessie.");
+    }
+  }, [date]);
+  useEffect(() => {
+    const first = setTimeout(() => {
+      request("", { action: "review", day: date })
+        .then(set)
+        .catch(() => void load());
+    }, 0);
+    const timer = setInterval(() => {
+      tick(Date.now());
+      if (!document.hidden) void load();
+    }, 30000);
+    const again = () =>
+      request("", { action: "review", day: date })
+        .then(set)
+        .catch(() => void load());
+    window.addEventListener("focus", again);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(first);
+      window.removeEventListener("focus", again);
+    };
+  }, [load, date]);
+  async function act(data: Record<string, unknown>) {
+    if (busy) return false;
+    lock(true);
+    msg("");
+    try {
+      const r = await request("", { ...data, day: date });
+      if (data.action === "review") {
+        set(r);
+        check(true);
+      } else await load();
+      return true;
+    } catch {
+      msg(
+        "Opslaan mislukt. Controleer tijd, relatie en dossier en vernieuw de dag.",
+      );
+      return false;
+    } finally {
+      lock(false);
+    }
+  }
+  async function push() {
+    try {
+      const { key } = await request("/balie");
+      if (!key || !("serviceWorker" in navigator)) throw Error();
+      const reg = await navigator.serviceWorker.register("/werkdag-push.js", {
+        scope: "/werkdag/",
+      });
+      if (!reg.active) await new Promise((r) => setTimeout(r, 1500));
+      const subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: key,
+      });
+      await request("/balie", { subscription });
+      msg("Dit apparaat is aangemeld voor balieberichten.");
+    } catch {
+      msg(
+        "Geen pushverbinding. Open Kantoor via het beginscherm en controleer de meldingsrechten.",
+      );
+    }
+  }
+  if (!day || day.day !== date)
+    return (
+      <div>
+        {error || "Werkdag laden…"} <button onClick={load}>Vernieuwen</button>
+      </div>
+    );
+  const today = dayOf(now) === date;
+  const entries = allocate(day.blocks).sort((a, b) => a.start - b.start);
+  const total = entries.reduce((s, b) => s + b.net, 0);
+  const grouped = new Map<string, number>();
+  entries.forEach((b) =>
+    grouped.set(b[group], (grouped.get(b[group]) || 0) + b.net),
+  );
+  const points = day.tracks.flatMap((t) => t.points).sort((a, b) => a.t - b.t);
+  const km =
+    day.tracks.flatMap(journeys).reduce((s, t) => s + t.distance, 0) / 1000;
+  const partial = day.calls.filter((c) => c.needsReview);
+  const options = day.suggestions.filter((b) => !b.call);
+  const max = today ? now : +amsterdamTime(date, 1439);
+  const newItem = () =>
+    open({
+      id: crypto.randomUUID(),
+      work: "Taxatie",
+      project: "",
+      start: Math.max(+amsterdamTime(date, 0), max - 30 * minute),
+      end: max,
+    });
+  const focus = day.focus > now;
+  return (
+    <div className={styles.wrap}>
+      <header>
+        <div>
+          <small>DE VREE · PERSOONLIJK</small>
+          <h1>Mijn werkdag</h1>
+        </div>
+        <input
+          aria-label="Datum"
+          type="date"
+          value={date}
+          max={dayOf(now)}
+          onChange={(e) => {
+            if (e.target.value) {
+              open(undefined);
+              check(false);
+              setDate(e.target.value);
+            }
+          }}
+        />
+      </header>
+      {error && <p role="status">{error}</p>}
+      {day.alerts
+        .filter((a) => !a.seen)
+        .map((a) => (
+          <section key={a.id}>
+            <strong>{a.message}</strong>{" "}
+            <button onClick={() => act({ action: "seen", id: a.id })}>
+              Gezien
+            </button>
+          </section>
+        ))}
+      <div className={styles.metrics}>
+        <article>
+          <small>Bevestigd</small>
+          <b>{duration(total)}</b>
+        </article>
+        <article>
+          <small>Te beoordelen</small>
+          <b>{options.length + partial.length}</b>
+        </article>
+        <article>
+          <small>Geschatte ritten</small>
+          <b>{km.toFixed(1)} km</b>
+        </article>
+      </div>
+      <div>
+        <button className={styles.main} onClick={newItem}>
+          + Werkblok
+        </button>
+        <button disabled={busy} onClick={() => act({ action: "review" })}>
+          Dagcontrole · relaties opnieuw zoeken
+        </button>
+        {today && (
+          <button onClick={() => act({ action: "focus", on: !focus })}>
+            {focus ? "Blok stoppen" : "Focus · 45 min"}
+          </button>
+        )}
+      </div>
+      {edit && (
+        <Editor
+          key={edit.id}
+          day={day}
+          block={edit}
+          act={act}
+          close={() => open(undefined)}
+        />
+      )}
+      {today && (
+        <section>
+          <strong>Persoonlijke lijn</strong>
+          <p>
+            {day.ack < 0
+              ? "Geen bevestiging van de centrale"
+              : day.manual
+                ? "Handmatig op Niet storen"
+                : day.ack > now
+                  ? "Niet storen tot " + clock(day.ack)
+                  : "Geen actieve rust op de centrale"}
+            {day.until > now && Math.abs(day.ack - day.until) >= 1000
+              ? " · aangevraagd tot " + clock(day.until)
+              : ""}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={day.automatic}
+              onChange={(e) => act({ action: "auto", on: e.target.checked })}
+            />{" "}
+            Vandaag automatisch bij externe afspraken
+          </label>
+          {day.visits
+            .filter((a) => a.external)
+            .map((a) => (
+              <div key={a.id}>
+                <span>
+                  {clock(a.start)} · {a.address} ·{" "}
+                  {a.pin ? "gps + agenda" : "agenda"}
+                </span>
+                <button
+                  onClick={() =>
+                    act({ action: "visit", id: a.id, skip: !a.skip })
+                  }
+                >
+                  {a.skip ? "Rust herstellen" : "Bereikbaar blijven"}
+                </button>
+                {points.length > 0 &&
+                  Math.abs(now - points.at(-1)!.t) < 5 * minute && (
+                    <button
+                      onClick={() =>
+                        act({
+                          action: "visit",
+                          id: a.id,
+                          skip: a.skip,
+                          pin: points.at(-1),
+                        })
+                      }
+                    >
+                      Ik ben op dit adres
+                    </button>
+                  )}
+              </div>
+            ))}
+        </section>
+      )}
+      <section>
+        <h2>Tijdlijn</h2>
+        {!entries.length && (
+          <p>Bevestig een voorstel of voeg een werkblok toe.</p>
+        )}
+        {entries.map((b) => (
+          <div className={styles.row} key={b.id}>
+            <span>
+              {clock(b.start)} – {clock(b.end)}
+            </span>
+            <strong>
+              {b.work} · {projectName(day, b.project)}
+            </strong>
+            <span>
+              {duration(b.net)}
+              {b.net !== b.elapsed ? " van " + duration(b.elapsed) : ""}
+            </span>
+            {!b.call && <button onClick={() => open(b)}>Wijzig</button>}
+          </div>
+        ))}
+      </section>
+      <section>
+        <h2>Verdeling</h2>
+        <button aria-pressed={group === "work"} onClick={() => groupBy("work")}>
+          Werksoort
+        </button>
+        <button
+          aria-pressed={group === "project"}
+          onClick={() => groupBy("project")}
+        >
+          Dossier
+        </button>
+        {[...grouped]
+          .sort((a, b) => b[1] - a[1])
+          .map(([key, val]) => (
+            <div className={styles.row} key={key}>
+              <strong>{group === "work" ? key : projectName(day, key)}</strong>
+              <progress value={val} max={total || 1} />
+              <span>{duration(val)}</span>
+            </div>
+          ))}
+      </section>
+      <section>
+        <h2>Gesprekken · {partial.length} open</h2>
+        {day.calls
+          .filter((c) => review || (c.needsReview && !c.later))
+          .map((c) => (
+            <CallEditor
+              key={c.id + String(c.checked) + c.project + c.contact}
+              call={c}
+              act={act}
+              day={day}
+            />
+          ))}
+        {partial.some((c) => c.later) && !review && (
+          <p>Uitgestelde vragen staan bij Dagcontrole.</p>
+        )}
+      </section>
+      <section>
+        <h2>Voorstellen</h2>
+        <p>
+          Alleen bevestigde tijd telt mee. Ontbrekende metingen blijven open.
+        </p>
+        {options.map((b) => (
+          <div className={styles.row} key={b.id}>
+            <span>
+              {clock(b.start)} – {clock(b.end)}
+            </span>
+            <strong>
+              {b.source} · {projectName(day, b.project)}
+            </strong>
+            <button
+              onClick={() => {
+                open(b);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              Controleren
+            </button>
+            <button onClick={() => act({ action: "hide", id: b.id })}>
+              Afwijzen
+            </button>
+          </div>
+        ))}
+      </section>
+      <section>
+        <h2>Werkroute · {points.length} gps-punten</h2>
+        <Route tracks={day.tracks} />
+        {day.tracks.map((t) => (
+          <details key={t.id}>
+            <summary>
+              {clock(t.start)} –{" "}
+              {t.end
+                ? clock(t.end)
+                : now >= t.limit
+                  ? "21:00"
+                  : "geen stop ontvangen"}{" "}
+              · {t.points.length} punten
+            </summary>
+            <div className={styles.scroll}>
+              {t.points.map((p) => (
+                <p key={p.t}>
+                  {clock(p.t)} · {p.lat.toFixed(5)}, {p.lon.toFixed(5)} · ±{" "}
+                  {Math.round(p.accuracy)} m
+                </p>
+              ))}
+            </div>
+          </details>
+        ))}
+        <button onClick={push}>Balieberichten op dit apparaat ontvangen</button>
+      </section>
+    </div>
+  );
+}

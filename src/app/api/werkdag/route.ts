@@ -1,0 +1,189 @@
+import { prisma } from "@/lib/prisma";
+import {
+  dayOf,
+  validDay,
+  validBlock,
+  kinds,
+  minute,
+  type Point,
+} from "@/lib/werkdag/core";
+import {
+  response,
+  identity,
+  isPost,
+  get,
+  put,
+  meetings,
+  rows,
+} from "@/lib/werkdag/store";
+import { loadDay, personalCalls } from "@/lib/werkdag/day";
+const bad = () =>
+  response({ error: "Controleer de invoer of vernieuw de werkdag." }, 400);
+export async function GET(req: Request) {
+  const who = await identity();
+  if (!who) return response(null, 403);
+  const day = new URL(req.url).searchParams.get("day") || dayOf(Date.now());
+  if (!validDay(day)) return bad();
+  return response(await loadDay(who.owner, day));
+}
+export async function POST(req: Request) {
+  if (!isPost(req)) return response(null, 403);
+  const who = await identity();
+  if (!who) return response(null, 403);
+  const v = await req.json().catch(() => null);
+  if (!v || typeof v !== "object") return bad();
+  const { owner } = who,
+    now = Date.now(),
+    today = dayOf(now),
+    day = v.day || today;
+  if (typeof day !== "string" || !validDay(day) || day > today) return bad();
+  const id = v.id;
+  const validId = typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id);
+  if (
+    v.project &&
+    (typeof v.project !== "string" ||
+      !(await prisma.project.findUnique({
+        where: { id: v.project },
+        select: { id: true },
+      })))
+  )
+    return bad();
+  switch (v.action) {
+    case "review":
+      return response(await loadDay(owner, day, true));
+    case "save": {
+      if (!validBlock(v, day, now) || id.startsWith("call-")) return bad();
+      const { work, project, start, end } = v;
+      const old = await get<{ id: string }>(owner, "block:" + id);
+      if (
+        old &&
+        !(await rows(owner, day)).some((row) => row.ref === "block:" + id)
+      )
+        return bad();
+      await put(owner, day, "block", "block:" + id, {
+        id,
+        start,
+        end,
+        work,
+        project,
+      });
+      break;
+    }
+    case "hide":
+      if (!validId) return bad();
+      await put(owner, day, "skip", "skip:" + id, {});
+      break;
+    case "remove":
+      if (!validId) return bad();
+      await prisma.$executeRaw`DELETE FROM workday_entries WHERE owner=${owner} AND day=${day} AND kind='block' AND ref=${"block:" + id}`;
+      break;
+    case "call": {
+      if (!validId) return bad();
+      const c = (await personalCalls(owner, day, await rows(owner, day))).find(
+        (c) => c.id === id,
+      );
+      if (
+        !c ||
+        (v.confirmed && (v.skip || v.later)) ||
+        (v.noProject && c.project && v.confirmed && !v.project)
+      )
+        return bad();
+      const duration =
+        v.duration == null ? (c.end ? c.end - c.start : 0) : Number(v.duration);
+      if (
+        !Number.isSafeInteger(duration) ||
+        duration < 0 ||
+        duration > 12 * 60 * minute ||
+        c.start + duration > now ||
+        dayOf(c.start + duration) !== day
+      )
+        return bad();
+      if (
+        v.confirmed &&
+        (!duration || !c.contact || !(v.project || c.project || v.noProject))
+      )
+        return bad();
+      if (
+        v.confirmed &&
+        !v.skip &&
+        !v.later &&
+        v.project &&
+        v.project !== c.project
+      ) {
+        const result = await prisma.call.updateMany({
+          where: { id, projectId: c.project || null },
+          data: { projectId: v.project },
+        });
+        if (!result.count) return response(null, 409);
+      }
+      await put(owner, day, "call", "call:" + id, {
+        duration,
+        later: !!v.later,
+        confirmed: !!v.confirmed,
+        noProject: !!v.noProject && !v.project,
+        skip: !!v.skip,
+      });
+      break;
+    }
+    case "visit": {
+      const a = (await meetings(day)).find((a) => a.id === id);
+      if (!a) return bad();
+      const old = await get<{ pin?: Point }>(owner, "visit:" + id);
+      let pin = old?.pin;
+      if (v.pin) {
+        const { lat, lon } = v.pin;
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lon) ||
+          Math.abs(lat) > 90 ||
+          Math.abs(lon) > 180
+        )
+          return bad();
+        pin = { lat, lon, t: now, accuracy: 0 };
+      }
+      await put(owner, day, "visit", "visit:" + id, {
+        skip: !!v.skip,
+        pin,
+        address: a.aglocation,
+      });
+      break;
+    }
+    case "focus":
+      if (day !== today || typeof v.on !== "boolean") return bad();
+      await put(owner, day, "focus", "focus:" + day, {
+        until: v.on ? now + 45 * minute : 0,
+      });
+      break;
+    case "auto":
+      if (day !== today || typeof v.on !== "boolean") return bad();
+      await put(owner, day, "enabled", "auto:" + day, { active: v.on });
+      break;
+    case "mac": {
+      if (
+        day !== today ||
+        !validId ||
+        (!kinds.includes(v.work) && v.work !== "Stop")
+      )
+        return bad();
+      await put(owner, day, "mac", "mac:" + id, {
+        work: v.work,
+        project: v.project || "",
+        at: now,
+      });
+      break;
+    }
+    case "seen": {
+      if (!validId) return bad();
+      const alert = await get<{ id: string; message: string }>(
+        owner,
+        "alert:" + id,
+      );
+      if (!alert) return bad();
+      await put(owner, day, "alert", "alert:" + id, { ...alert, seen: true });
+      break;
+    }
+    default:
+      return bad();
+  }
+  return response({ ok: true });
+}

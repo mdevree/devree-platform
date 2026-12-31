@@ -7,7 +7,7 @@ import {
   UserCircleIcon,
 } from "@heroicons/react/24/outline";
 
-export default function Header() {
+export default function Header({showWorkday=false}:{showWorkday?:boolean}={}) {
   const { data: session } = useSession();
 
   return (
@@ -18,6 +18,7 @@ export default function Header() {
       <div className="flex min-h-16 min-w-0 items-center gap-2 sm:gap-4">
         {session?.user && (
           <>
+            {showWorkday && <a className="whitespace-nowrap text-sm font-medium text-primary hover:underline" href="/werkdag">Mijn werkdag</a>}
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <UserCircleIcon className="h-5 w-5 text-gray-400" />
               <span className="max-w-28 truncate font-medium text-gray-700 md:max-w-none">
