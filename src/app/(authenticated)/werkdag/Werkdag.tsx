@@ -453,6 +453,93 @@ function FocusPanel({ day }: { day: Day }) {
   );
 }
 
+function MacGroup({
+  name,
+  blocks,
+  act,
+  busy,
+}: {
+  name: string;
+  blocks: Block[];
+  act: Act;
+  busy: boolean;
+}) {
+  const [chosen, pick] = useState<Block[]>([]);
+  const valid = chosen.every((c) =>
+    blocks.some(
+      (b) =>
+        b.id === c.id &&
+        b.end === c.end &&
+        b.start === c.start &&
+        b.work === c.work,
+    ),
+  );
+  const total = chosen.reduce((n, b) => n + b.end - b.start, 0);
+  return (
+    <details className={styles.batch}>
+      <summary>
+        {blocks.length} Mac-metingen samen beoordelen · {name}
+      </summary>
+      <p>
+        Kies wat bij deze taxatie hoort. De gemeten tijden blijven apart.
+        Gesprekken en tussenliggende gaten blijven buiten je selectie.
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => pick(blocks.slice(0, 60))}
+      >
+        {blocks.length > 60 ? "Eerste 60 selecteren" : "Alles selecteren"}
+      </button>
+      <button type="button" disabled={busy} onClick={() => pick([])}>
+        Selectie wissen
+      </button>
+      {blocks.map((b) => (
+        <label key={b.id}>
+          <input
+            type="checkbox"
+            checked={chosen.some((c) => c.id === b.id)}
+            disabled={busy}
+            onChange={(e) =>
+              pick(
+                e.target.checked
+                  ? [...chosen, b]
+                  : chosen.filter((c) => c.id !== b.id),
+              )
+            }
+          />
+          {clock(b.start)} – {clock(b.end)} · {duration(b.end - b.start)} ·{" "}
+          {b.work}
+        </label>
+      ))}
+      {!valid && (
+        <p role="alert">Metingen gewijzigd. Kies je selectie opnieuw.</p>
+      )}
+      <button
+        type="button"
+        className={styles.main}
+        disabled={busy || !chosen.length || chosen.length > 60 || !valid}
+        onClick={async () => {
+          if (
+            await act({
+              action: "macGroup",
+              project: blocks[0].project,
+              selection: chosen.map(({ id, start, end, work }) => ({
+                id,
+                start,
+                end,
+                work,
+              })),
+            })
+          )
+            pick([]);
+        }}
+      >
+        {chosen.length} opslaan als Taxatie · {duration(total)}
+      </button>
+    </details>
+  );
+}
 function MacPanel({
   status,
   busy,
@@ -578,6 +665,11 @@ export default function Werkdag() {
       } else await load();
       return true;
     } catch {
+      if (data.action === "macGroup") {
+        await load();
+        msg("Controleer de actuele metingen en selecteer opnieuw.");
+        return false;
+      }
       if (data.action === "desktopStart" || data.action === "desktopStop") {
         await load();
         msg(
@@ -633,6 +725,22 @@ export default function Werkdag() {
   const options = day.suggestions.filter(
     (b) => !b.call && (review || !b.later),
   );
+  const groups = new Map<string, Block[]>();
+  const valuations = new Set(
+    day.projects.filter((p) => p.valuation).map((p) => p.id),
+  );
+  for (const b of options) {
+    if (
+      !b.id.startsWith("mac-") ||
+      b.later ||
+      !valuations.has(b.project) ||
+      !["Overig", "Taxatie", "Nawerk", "Administratie"].includes(b.work)
+    )
+      continue;
+    const list = groups.get(b.project) ?? [];
+    list.push(b);
+    groups.set(b.project, list);
+  }
   const max = today ? now : +amsterdamTime(date, 1439);
   const newItem = () =>
     open({
@@ -829,6 +937,18 @@ export default function Werkdag() {
         </p>
         {!review && day.suggestions.some((b) => b.later) && (
           <p>Uitgestelde werkblokken staan bij Dagcontrole.</p>
+        )}
+        {Array.from(groups).map(
+          ([id, list]) =>
+            list.length > 1 && (
+              <MacGroup
+                key={date + id}
+                name={projectName(day, id)}
+                blocks={list}
+                act={act}
+                busy={busy}
+              />
+            ),
         )}
         {options.map((b) => (
           <div className={styles.row} key={b.id}>

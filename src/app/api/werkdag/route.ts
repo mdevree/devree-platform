@@ -1,3 +1,4 @@
+import { selectedMeasurements } from "@/lib/werkdag/context";
 import { desktopChange } from "@/lib/werkdag/mac";
 import { amsterdamTime } from "@/lib/pbx/core";
 import { prisma } from "@/lib/prisma";
@@ -80,6 +81,33 @@ export async function POST(req: Request) {
       return response(
         await loadDay(owner, day, v.daily === true ? "daily" : true),
       );
+    case "macGroup": {
+      if (!v.project || !Array.isArray(v.selection) || v.selection.length > 60)
+        return bad();
+      const p = await prisma.project.findUnique({
+        where: { id: v.project },
+        select: { type: true },
+      });
+      if (p?.type !== "TAXATIE") return bad();
+      const fresh = await loadDay(owner, day);
+      const chosen = selectedMeasurements(
+        fresh.suggestions,
+        v.project,
+        v.selection,
+      );
+      if (!chosen || chosen.some((b) => !validBlock(b, day, now)))
+        return response(
+          { error: "Metingen gewijzigd. Controleer de selectie opnieuw." },
+          409,
+        );
+      // Do not upsert over a correction made in another window.
+      await prisma.$transaction(async (tx) => {
+        for (const b of chosen) {
+          await tx.$executeRaw`INSERT INTO workday_entries(owner,ref,day,kind,payload) VALUES(${owner},${"block:" + b.id},${day},'block',${JSON.stringify(b)})`;
+        }
+      });
+      break;
+    }
     case "save": {
       if (!validBlock(v, day, now) || id.startsWith("call-")) return bad();
       const { work, project, start, end } = v;

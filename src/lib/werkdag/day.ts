@@ -1,4 +1,6 @@
-import { macIntervals, type MacEvent, windowStamps, workWindow } from "./mac";
+import { macGroups, suggestValuationContext } from "./context";
+import { callReview } from "./callReview";
+import { type MacEvent, windowStamps, workWindow } from "./mac";
 import { prisma } from "@/lib/prisma";
 import { getContactNumber } from "@/lib/phone";
 import { searchContactByPhone } from "@/lib/mautic";
@@ -38,12 +40,20 @@ export async function personalCalls(
     const r = row.value as {
       userId: string;
       callId: string;
-      input?: { startedAt: string; endedAt: string; contactConfirmed: boolean };
+      input?: {
+        connected?: boolean;
+        startedAt: string;
+        endedAt: string;
+        contactConfirmed: boolean;
+      };
     };
     if (r.userId !== owner || !r.input?.contactConfirmed) continue;
     const start = Date.parse(r.input.startedAt);
     if (start >= +from && start < +to)
-      personal.set(r.callId, { start, end: 0 });
+      personal.set(r.callId, {
+        start,
+        end: r.input.connected === true ? Date.parse(r.input.endedAt) : 0,
+      });
   }
   for (const [id, p] of links)
     if (p.timestamp >= from && p.timestamp < to)
@@ -77,8 +87,12 @@ export async function personalCalls(
     const event = ends.find(
       (e) => e.id === endPrefix + c.id && e.callId === c.id,
     );
+    const measuredEnd = stamp.end || Number(event?.createdAt || 0);
     const hasEvidence =
-      !!correction?.confirmed || !!(event && +event.createdAt > stamp.start);
+      !!correction?.confirmed ||
+      (measuredEnd > stamp.start &&
+        measuredEnd <= Math.min(Date.now(), +to) &&
+        measuredEnd - stamp.start <= 12 * 60 * minute);
     let checked = true;
     if (
       review &&
@@ -130,28 +144,25 @@ export async function personalCalls(
       }
     }
 
-    const end = correction?.duration
-      ? stamp.start + correction.duration
-      : stamp.end || Number(event?.createdAt || 0);
     results.push({
       id: c.id,
       start: stamp.start,
-      end:
-        end > stamp.start &&
-        end <= Math.min(Date.now(), +to) &&
-        end - stamp.start <= 12 * 60 * minute
-          ? end
-          : 0,
+      ...callReview({
+        start: stamp.start,
+        measuredEnd,
+        now: Date.now(),
+        dayEnd: +to,
+        contact: !!c.mauticContactId,
+        project: !!c.projectId,
+        checked,
+        correction,
+      }),
       contact: !!c.mauticContactId,
       name: c.contactName || "",
       number,
       project: c.projectId || "",
       later: correction?.later,
       checked,
-      needsReview:
-        (!correction?.confirmed && (!stamp.end || !!correction?.later)) ||
-        !c.mauticContactId ||
-        (!c.projectId && !correction?.noProject),
     });
   }
   return results;
@@ -166,7 +177,7 @@ export async function loadDay(
     rows(owner, day),
     meetings(day),
     prisma.project.findMany({
-      select: { id: true, name: true },
+      select: { id: true, name: true, type: true },
       orderBy: { updatedAt: "desc" },
     }),
     get<{ at: number; active: string; manual: boolean; until: number }>(
@@ -248,37 +259,16 @@ export async function loadDay(
         .filter((e) => e.workStart === current.start)
         .sort((a, b) => b.at - a.at)[0]
     : undefined;
-  let group: Block | undefined;
-  for (const e of macIntervals(events, periods, now)) {
-    const after = calls.find(
-      (c) =>
-        c.end &&
-        c.end <= e.at &&
-        e.at - c.end < 5 * minute &&
-        c.project &&
-        c.project === e.project,
-    );
-    const work = after ? "Nawerk" : e.work;
-    if (
-      group &&
-      group.end === e.at &&
-      group.project === e.project &&
-      group.work === work
-    ) {
-      group.end = e.end;
-      continue;
-    }
-    if (group) suggest(group);
-    group = {
-      id: "mac-" + e.at,
-      start: e.at,
-      end: e.end,
-      project: e.project,
-      work,
-      source: "Mac",
-    };
-  }
-  if (group) suggest(group);
+  for (const group of macGroups(events, periods, now, calls, blocks))
+    suggest(group);
+  suggestValuationContext(
+    suggestions,
+    blocks,
+    calls,
+    events,
+    periods,
+    new Set(projects.filter((p) => p.type === "TAXATIE").map((p) => p.id)),
+  );
   const alerts = items
     .filter((r) => r.kind === "alert")
     .map((r) => r.payload as Day["alerts"][number]);
@@ -295,7 +285,11 @@ export async function loadDay(
     visits,
     tracks,
     calls,
-    projects,
+    projects: projects.map(({ id, name, type }) => ({
+      id,
+      name,
+      valuation: type === "TAXATIE",
+    })),
     alerts,
     focus,
     focusChangedAt:

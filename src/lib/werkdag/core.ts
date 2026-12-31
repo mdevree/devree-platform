@@ -68,7 +68,7 @@ export type Day = {
   visits: Visit[];
   tracks: Track[];
   calls: DayCall[];
-  projects: { id: string; name: string }[];
+  projects: { id: string; name: string; valuation?: boolean }[];
   alerts: { id: string; message: string; seen: boolean }[];
   focus: number;
   focusChangedAt?: number;
