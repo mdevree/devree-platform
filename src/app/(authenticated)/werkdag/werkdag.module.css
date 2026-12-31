@@ -151,3 +151,18 @@
     width: 100%;
   }
 }
+
+.wrap section.macPanel {
+  background: #f0f8f5;
+  border-color: #b7d8cb;
+}
+.macPanel .row {
+  justify-content: space-between;
+}
+.macPanel small {
+  display: block;
+  letter-spacing: normal;
+  color: #335b52;
+  margin-top: 6px;
+  font-weight: 500;
+}

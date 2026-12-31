@@ -3,7 +3,7 @@
   <meta charset="UTF-8" /><title>Mijn werkdag</title>
   <style>
     body {
-      width: 274px;
+      width: 310px;
       margin: 18px;
       color: #153832;
       font: 14px system-ui;
@@ -43,6 +43,38 @@
       color: #567;
       margin-top: 8px;
     }
+    section {
+      margin-top: 16px;
+      border-top: 1px solid #d5e5de;
+      padding-top: 14px;
+    }
+    label {
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    input {
+      accent-color: #116258;
+    }
+    output {
+      display: block;
+      color: #154e43;
+      background: #e8f4ee;
+      padding: 10px 12px;
+      border-radius: 10px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    small {
+      color: #49645f;
+      line-height: 1.45;
+    }
+    #update {
+      margin-top: 10px;
+      width: 100%;
+    }
   </style>
   <h1>Mijn werkdag</h1>
   <main>
@@ -55,12 +87,17 @@
   <label
     ><input type="checkbox" id="monitor" /> Persoonlijke oproepen volgen</label
   ><small>Met een tabblad van Kantoor open. Je plek blijft lokaal.</small>
-  <p>
-    <label><input type="checkbox" id="track" /> Werkblokken voorstellen</label
-    ><small
-      >Alleen vandaag. Alleen actieve Kantoor-dossiers en Realworks, zonder
-      venstertitels of inhoud.</small
+  <section>
+    <label
+      ><input type="checkbox" id="autoWork" disabled /> Werkblokken automatisch
+      voorstellen</label
     >
-  </p>
+    <output id="workState" role="status">Werkdag controleren…</output>
+    <small
+      >Volgt Start werkdag, Privépauze en Einde werkdag na synchronisatie.
+      Alleen actieve dossiers in Kantoor en Realworks. Houd Kantoor open.</small
+    >
+  </section>
+  <button id="update" hidden>Update toepassen</button>
   <script src="menu.js"></script>
 </html>

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "De Vree · Mijn werkdag",
   "description": "Onthoud je tabblad bij telefonie en bedien Kantoor met vier acties.",
-  "version": "1.0.0",
-  "permissions": ["storage", "scripting", "activeTab", "idle"],
+  "version": "1.2.1",
+  "permissions": ["storage", "scripting", "activeTab", "idle", "alarms"],
   "host_permissions": [
     "https://kantoor.devreemakelaardij.nl/*",
     "https://crm.realworks.nl/*"

@@ -1,4 +1,4 @@
-import { macIntervals, type MacEvent } from "./mac";
+import { macIntervals, type MacEvent, windowStamps, workWindow } from "./mac";
 import { prisma } from "@/lib/prisma";
 import { getContactNumber } from "@/lib/phone";
 import { searchContactByPhone } from "@/lib/mautic";
@@ -241,8 +241,15 @@ export async function loadDay(
   const events = items
     .filter((r) => r.kind === "mac")
     .map((r) => r.payload as MacEvent);
+  const periods = windowStamps(items);
+  const current = workWindow(periods, now);
+  const last = current
+    ? events
+        .filter((e) => e.workStart === current.start)
+        .sort((a, b) => b.at - a.at)[0]
+    : undefined;
   let group: Block | undefined;
-  for (const e of macIntervals(events, tracks, now)) {
+  for (const e of macIntervals(events, periods, now)) {
     const after = calls.find(
       (c) =>
         c.end &&
@@ -278,6 +285,11 @@ export async function loadDay(
   const fresh = ack && now - ack.at < 15000 && dayOf(now) === day;
   return {
     day,
+    macStatus: {
+      latest: periods.reduce((n, t) => Math.max(n, t.start), 0),
+      current,
+      last: last ? { at: last.at, work: last.work } : undefined,
+    },
     blocks,
     suggestions,
     visits,

@@ -1,5 +1,41 @@
-import { minute, type Track } from "./core";
-export type WindowStamp = Pick<Track, "start" | "limit" | "end">;
+import { minute, type Track, type StoreRow } from "./core";
+export type WindowStamp = Pick<Track, "start" | "limit" | "end"> & {
+  desktop?: boolean;
+};
+
+export function windowStamps(items: StoreRow[]): WindowStamp[] {
+  return items
+    .filter((r) => r.kind === "track" || r.kind === "desktop")
+    .map((r) => {
+      const { start, limit, end } = r.payload as WindowStamp;
+      return { start, limit, end, desktop: r.kind === "desktop" };
+    });
+}
+
+export function desktopChange(
+  stamps: WindowStamp[],
+  now: number,
+  limit: number,
+  action: "desktopStart" | "desktopStop",
+  expected: number,
+) {
+  const active = workWindow(stamps, now);
+  const latest = stamps.reduce((t, s) => Math.max(t, s.start), 0);
+  if (!Number.isSafeInteger(expected) || expected !== latest || now >= limit)
+    return null;
+  if (action === "desktopStart") {
+    if (
+      active ||
+      latest >= now ||
+      stamps.some((s) => s.end !== undefined && s.end > now)
+    )
+      return null;
+    return { start: now, limit };
+  }
+  if (!active?.desktop || active.start !== expected) return null;
+  return { start: active.start, limit: active.limit, end: now };
+}
+
 export type MacEvent = {
   at: number;
   work: string;
@@ -21,7 +57,11 @@ export function workWindow(stamps: WindowStamp[], now: number) {
     sorted[1]?.start === t.start
   )
     return null;
-  return { start: t.start, limit: t.limit };
+  return {
+    start: t.start,
+    limit: t.limit,
+    ...(t.desktop ? { desktop: true } : {}),
+  };
 }
 
 // The phone can report an earlier stop after reconnecting. Never bridge a

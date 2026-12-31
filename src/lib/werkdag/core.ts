@@ -57,6 +57,11 @@ export type DayCall = {
 };
 export type StoreRow = { ref: string; kind: string; payload: unknown };
 export type Day = {
+  macStatus?: {
+    latest: number;
+    current: { start: number; limit: number; desktop?: boolean } | null;
+    last?: { at: number; work: string };
+  };
   day: string;
   blocks: Block[];
   suggestions: Block[];

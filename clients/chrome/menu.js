@@ -1,18 +1,36 @@
 const el = (id) => document.getElementById(id);
-const today = () =>
-  new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Amsterdam" });
-chrome.storage.local.get(["monitor", "track", "message"]).then((s) => {
+const state = chrome.storage.local;
+async function sync() {
+  const text = await chrome.runtime
+    .sendMessage({ action: "workStatus" })
+    .catch(() => null);
+  el("workState").textContent = text || "Geen verbinding met Kantoor.";
+}
+async function init() {
+  const s = await state.get(["monitor", "autoWork", "message"]);
   el("monitor").checked = !!s.monitor;
-  el("track").checked = s.track === today();
+  el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-});
-el("monitor").onchange = (e) =>
-  chrome.storage.local.set({ monitor: e.target.checked });
-el("track").onchange = (e) =>
-  chrome.storage.local.set({ track: e.target.checked ? today() : "" });
-for (const button of document.querySelectorAll("button"))
+  if (chrome.runtime.getManifest().version !== "1.2.1") {
+    el("workState").textContent =
+      "Klik op Update toepassen voor herkenning van taxatieformulieren. Je voorkeuren blijven behouden.";
+    el("update").hidden = false;
+    el("update").onclick = () => chrome.runtime.reload();
+    return;
+  }
+  el("autoWork").disabled = false;
+  el("autoWork").onchange = async (e) => {
+    await state.set({ autoWork: e.target.checked });
+    await sync();
+  };
+  await sync();
+  setInterval(sync, 10000);
+}
+el("monitor").onchange = (e) => state.set({ monitor: e.target.checked });
+for (const button of document.querySelectorAll("main button"))
   button.onclick = async () => {
     el("status").textContent = await chrome.runtime.sendMessage({
       action: button.id,
     });
   };
+void init();

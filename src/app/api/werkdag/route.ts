@@ -1,3 +1,5 @@
+import { desktopChange } from "@/lib/werkdag/mac";
+import { amsterdamTime } from "@/lib/pbx/core";
 import { prisma } from "@/lib/prisma";
 import {
   dayOf,
@@ -17,6 +19,7 @@ import {
   identity,
   isPost,
   currentWorkWindow,
+  readWorkStamps,
   get,
   put,
   meetings,
@@ -198,6 +201,38 @@ export async function POST(req: Request) {
       if (day !== today || typeof v.on !== "boolean") return bad();
       await put(owner, day, "enabled", "auto:" + day, { active: v.on });
       break;
+    case "desktopStart":
+    case "desktopStop": {
+      if (day !== today || !Number.isSafeInteger(v.expected)) return bad();
+      const saved = await prisma.$transaction(async (tx) => {
+        const stamps = await readWorkStamps(owner, day, tx, true);
+        const at = Date.now();
+        if (dayOf(at) !== day) return false;
+        const segment = desktopChange(
+          stamps,
+          at,
+          +amsterdamTime(day, 1260),
+          v.action,
+          v.expected,
+        );
+        if (!segment) return false;
+        await put(
+          owner,
+          day,
+          "desktop",
+          "desktop:" + segment.start,
+          segment,
+          tx,
+        );
+        return true;
+      });
+      if (!saved)
+        return response(
+          { error: "Werkdag gewijzigd of afgelopen. Vernieuw de pagina." },
+          409,
+        );
+      break;
+    }
     case "mac": {
       if (
         day !== today ||

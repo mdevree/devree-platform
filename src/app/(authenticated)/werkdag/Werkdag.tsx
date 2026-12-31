@@ -453,6 +453,82 @@ function FocusPanel({ day }: { day: Day }) {
   );
 }
 
+function MacPanel({
+  status,
+  busy,
+  act,
+  day,
+}: {
+  status: NonNullable<Day["macStatus"]>;
+  busy: boolean;
+  act: Act;
+  day: string;
+}) {
+  const { current, last, latest } = status;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), current ? 1000 : 30000);
+    return () => clearInterval(timer);
+  }, [current]);
+  const closed = now >= +amsterdamTime(day, 1260);
+  const recent = last && now - last.at <= 6 * minute;
+  return (
+    <section aria-label="Tijdregistratie op de Mac" className={styles.macPanel}>
+      <div className={styles.row}>
+        <strong>
+          {closed
+            ? "Werkdag afgelopen"
+            : current
+              ? (current.desktop ? "Mac zonder gps" : "Gestart via iPhone") +
+                " · sinds " +
+                clock(current.start)
+              : "Mac-registratie uit"}
+        </strong>
+        {!closed && (!current || current.desktop) && (
+          <button
+            className={styles.main}
+            disabled={busy}
+            onClick={() =>
+              act({
+                action: current ? "desktopStop" : "desktopStart",
+                expected: latest,
+              })
+            }
+          >
+            {current ? "Stop op Mac" : "Start op Mac"}
+          </button>
+        )}
+      </div>
+      <p>
+        {closed
+          ? "Vanaf morgen kun je opnieuw starten."
+          : !current
+            ? "Start zonder gps. Houd Kantoor open in Chrome. De registratie stopt uiterlijk om 21.00 uur."
+            : !last
+              ? "Wacht op de eerste meting. Werk in Realworks of in een Kantoor-project. Controleer bij uitblijven de optie ‘Werkblokken automatisch voorstellen’ in Chrome."
+              : last.work === "Stop"
+                ? "Meting gepauzeerd om " +
+                  clock(last.at) +
+                  ". Ga terug naar Realworks of een project om verder te meten."
+                : (recent ? "Laatste meting" : "Geen recente meting") +
+                  " · " +
+                  last.work +
+                  " om " +
+                  clock(last.at)}
+      </p>
+      {!closed && current && (
+        <small>
+          {current.desktop
+            ? "Een start op je iPhone neemt de registratie over."
+            : "Pauzeer of stop op de iPhone."}{" "}
+          Alleen gemeten activiteit levert voorstellen op. Bevestig ze om de
+          tijd mee te tellen.
+        </small>
+      )}
+    </section>
+  );
+}
+
 export default function Werkdag() {
   const [date, setDate] = useState(() => dayOf(Date.now()));
   const [now, tick] = useState(() => Date.now());
@@ -502,6 +578,13 @@ export default function Werkdag() {
       } else await load();
       return true;
     } catch {
+      if (data.action === "desktopStart" || data.action === "desktopStop") {
+        await load();
+        msg(
+          "Controleer de actuele status van de Mac-registratie. De werkdag kan intussen gewijzigd zijn.",
+        );
+        return false;
+      }
       msg(
         "Opslaan mislukt. Controleer tijd, relatie en dossier en vernieuw de dag.",
       );
@@ -580,6 +663,15 @@ export default function Werkdag() {
           }}
         />
       </header>
+      {today && day.macStatus && (
+        <MacPanel
+          key={day.day}
+          status={day.macStatus}
+          busy={busy}
+          act={act}
+          day={date}
+        />
+      )}
       {today && <FocusPanel key={day.day} day={day} />}
       {error && <p role="status">{error}</p>}
       {day.alerts
@@ -741,10 +833,10 @@ export default function Werkdag() {
         {options.map((b) => (
           <div className={styles.row} key={b.id}>
             <span>
-              {clock(b.start)} – {clock(b.end)}
+              {clock(b.start)} – {clock(b.end)} · {duration(b.end - b.start)}
             </span>
             <strong>
-              {b.source} · {projectName(day, b.project)}
+              {b.source} · {b.work} · {projectName(day, b.project)}
             </strong>
             <button
               onClick={() => {
