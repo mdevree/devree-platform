@@ -10,11 +10,11 @@ async function show(path) {
   await chrome.windows.update(tab.windowId, { focused: true });
   return chrome.tabs.update(tab.id, { active: true });
 }
-async function api(body) {
+async function api(body, options = {}) {
   const tabs = await chrome.tabs.query({ url: base + "/*" });
-  for (const t of tabs.filter((t) => !t.discarded)) {
+  for (const t of tabs.filter((t) => !t.discarded && !t.incognito)) {
     const result = await chrome.tabs
-      .sendMessage(t.id, { api: true, body })
+      .sendMessage(t.id, { api: true, body, ...options })
       .catch(() => null);
     if (result) return result;
   }
@@ -259,8 +259,114 @@ async function run(action) {
       return indicate(e.message || "Controleer het tabblad.", "?");
   }
 }
-chrome.commands.onCommand.addListener((name) => void run(name));
+// The existing right-hand shortcut opens a small extension window. No scripts
+// are injected into the site the user was working in.
+async function openWheel() {
+  const url = chrome.runtime.getURL("wheel.html");
+  const parent = await chrome.windows.getLastFocused();
+  if (parent.incognito) return;
+  const { wheelTab } = await session.get("wheelTab");
+  const existing = wheelTab
+    ? await chrome.tabs.get(wheelTab).catch(() => null)
+    : null;
+  if (existing?.url === url) {
+    await chrome.windows.update(existing.windowId, { focused: true });
+    await chrome.tabs.update(existing.id, { active: true });
+    return;
+  }
+  const width = Math.min(570, Math.max(450, parent.width - 22));
+  const height = Math.min(654, Math.max(550, parent.height - 22));
+  const created = await chrome.windows.create({
+    url,
+    type: "popup",
+    focused: true,
+    width,
+    height,
+    left: Math.round(parent.left + (parent.width - width) / 2),
+    top: Math.round(parent.top + Math.max(0, (parent.height - height) / 2)),
+  });
+  const wheel = created?.tabs?.[0];
+  if (wheel?.id) await session.set({ wheelTab: wheel.id });
+}
+async function wheelData() {
+  const s = await api(undefined, { choices: true });
+  if (!s?.day || !Array.isArray(s.projects)) throw Error(missing);
+  return { ...s, enabled: !!(await state.get("autoWork")).autoWork };
+}
+async function wheelChange(m) {
+  const s = await wheelData();
+  const rev = s.desk?.revision ?? 0;
+  if (
+    m.day !== s.day ||
+    m.latest !== s.latest ||
+    m.start !== (s.current?.start ?? 0) ||
+    m.revision !== rev
+  )
+    throw Error("Je werkdag is gewijzigd. Controleer de nieuwe stand.");
+  if (!s.enabled && m.mode !== "pause") throw Error(off);
+  let body;
+  if (m.mode === "start" && !s.current) {
+    body = { action: "desktopStart", expected: s.latest, day: s.day };
+  } else {
+    if (!s.current) throw Error(ready);
+    body = {
+      action: "desk",
+      day: s.day,
+      workStart: s.current.start,
+      revision: rev,
+    };
+    if (m.mode === "pause" && s.desk?.mode !== "pause") body.mode = "pause";
+    else if (m.mode === "resume" && s.desk?.mode === "pause") {
+      Object.assign(body, {
+        mode: s.desk.project ? "pin" : "auto",
+        project: s.desk.project,
+        work: s.desk.work,
+      });
+    } else if (m.mode === "pin" && s.projects.some((p) => p.id === m.project)) {
+      Object.assign(body, { mode: "pin", project: m.project, work: m.work });
+    } else throw Error("Controleer je dossier en de werkdag.");
+  }
+  const result = await api(body, { wheel: true });
+  if (!result?.ok)
+    throw Error("Wijziging niet bevestigd. Controleer Mijn werkdag.");
+  const measured = await schedule(true);
+  if (body.mode === "pin" && (!measured || !measured.startsWith("Aan")))
+    throw Error(
+      "Dossier gekozen. Nog geen actieve meting. Controleer Mijn werkdag.",
+    );
+  return { ok: true };
+}
+let changing = false;
+async function wheelAction(m) {
+  if (m.action === "wheelData") return wheelData();
+  if (m.action === "overview") {
+    await show("/werkdag");
+    return { ok: true };
+  }
+  if (m.action !== "wheelChange" || changing) throw Error("Even geduld.");
+  changing = true;
+  try {
+    return await wheelChange(m);
+  } finally {
+    changing = false;
+  }
+}
+
+chrome.commands.onCommand.addListener((name) => {
+  if (name === "day") void openWheel().catch(() => run("day"));
+  else void run(name);
+});
 chrome.runtime.onMessage.addListener((m, from, send) => {
+  if (
+    from.id === chrome.runtime.id &&
+    !from.tab?.incognito &&
+    from.url === chrome.runtime.getURL("wheel.html")
+  ) {
+    wheelAction(m)
+      .then(send)
+      .catch((e) => send({ error: e.message || missing }));
+    return true;
+  }
   if (from.id !== chrome.runtime.id || (from.tab && m.action !== "pulse"))
     return;
   run(m.action).then(send);

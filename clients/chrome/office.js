@@ -4,7 +4,7 @@
   // Use the active Kantoor login. Page scripts have no command channel to the extension.
   chrome.runtime.onMessage.addListener((m, from, send) => {
     if (from.id !== chrome.runtime.id || m.api !== true) return;
-    const path = m.body ? "" : "/status?workblocks=1";
+    const path = m.body || m.choices ? "" : "/status?workblocks=1";
     fetch("/api/werkdag" + path, {
       cache: "no-store",
       signal: AbortSignal.timeout(6000),
@@ -16,7 +16,28 @@
           }
         : {}),
     })
-      .then(async (r) => send(r.ok ? await r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) return send(m.choices || m.wheel ? { error: true } : null);
+        const data = await r.json();
+        if (!m.choices) return send(data);
+        // Keep contact, call and location details inside the authenticated tab.
+        const { current, latest, desk } = data.macStatus;
+        const recent = data.blocks
+          .filter((b) => b.project && !b.call && b.work !== "Pauze")
+          .sort((a, b) => b.end - a.end);
+        send({
+          day: data.day,
+          current,
+          latest,
+          desk,
+          projects: data.projects.map(({ id, name, valuation }) => ({
+            id,
+            name,
+            valuation,
+          })),
+          recent: recent.map(({ project, work }) => ({ project, work })),
+        });
+      })
       .catch(() => send(null));
     return true;
   });

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>De Vree · Projectwiel</title>
+    <link rel="stylesheet" href="wheel.css" />
+  </head>
+  <body>
+    <header>
+      <div><span class="brand">DV</span><strong>Projectwiel</strong></div>
+      <button id="overview">Mijn werkdag ↗</button>
+    </header>
+    <main>
+      <div class="current">
+        <span id="state">Verbinden…</span><strong id="active"></strong>
+      </div>
+      <div class="tools">
+        <input
+          id="search"
+          type="search"
+          placeholder="Zoek adres of dossier"
+          aria-label="Zoek alle dossiers"
+          autocomplete="off"
+          disabled
+        />
+        <select id="kind" aria-label="Werksoort bij dossierkeuze" disabled>
+          <option value="">Werksoort per dossier</option>
+        </select>
+      </div>
+      <section id="wheel" aria-label="Recente dossiers">
+        <div class="orbit"></div>
+        <div id="items"></div>
+        <button id="toggle" disabled>
+          <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+            <path id="symbol" fill="currentColor" d="M10 5 27 16 10 27Z" /></svg
+          ><b id="verb">Laden…</b><small id="detail"></small>
+        </button>
+      </section>
+      <div id="results" aria-label="Zoekresultaten" hidden></div>
+      <p role="status" id="message"></p>
+    </main>
+    <footer>
+      <span id="note">Esc om te sluiten</span
+      ><button id="refresh" title="Vernieuw de dossierlijst">
+        ↻ Vernieuwen
+      </button>
+    </footer>
+    <script src="wheel.js"></script>
+  </body>
+</html>
