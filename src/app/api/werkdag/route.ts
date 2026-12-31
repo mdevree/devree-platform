@@ -1,6 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import {
   dayOf,
+  question,
+  moving,
+  type Track,
   validDay,
   validBlock,
   kinds,
@@ -49,6 +52,24 @@ export async function POST(req: Request) {
   )
     return bad();
   switch (v.action) {
+    case "vragen": {
+      if (day !== today) return bad();
+      const data = await rows(owner, day);
+      if (
+        moving(
+          data.filter((r) => r.kind === "track").map((r) => r.payload as Track),
+          now,
+        )
+      )
+        return response({ hint: "" });
+      const ack = await get<{ at: number; active: string }>(owner, "pbx");
+      if (ack?.active && now - ack.at < 15000) return response({ hint: "" });
+      return response({ hint: question(await loadDay(owner, day, true), now) });
+    }
+    case "later":
+      if (!validId || id.startsWith("call-")) return bad();
+      await put(owner, day, "later", "later:" + id, {});
+      break;
     case "review":
       return response(
         await loadDay(owner, day, v.daily === true ? "daily" : true),

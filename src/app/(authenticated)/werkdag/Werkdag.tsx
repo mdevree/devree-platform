@@ -105,7 +105,14 @@ function CallEditor({
       {!c.contact && (
         <p>
           <a
-            href={"/telefonie?search=" + encodeURIComponent(c.number)}
+            href={
+              "/telefonie?nieuw=" +
+              encodeURIComponent(c.number) +
+              "&gesprek=" +
+              encodeURIComponent(c.id) +
+              "&search=" +
+              encodeURIComponent(c.number)
+            }
             target="_blank"
             rel="noreferrer"
           >
@@ -115,7 +122,7 @@ function CallEditor({
       )}
       <div>
         <label>
-          Duur in seconden{" "}
+          {c.end ? "Duur in seconden" : "Duur ontbreekt · vul seconden in"}{" "}
           <input
             type="number"
             placeholder="Onbekend"
@@ -393,7 +400,9 @@ export default function Werkdag() {
   const km =
     day.tracks.flatMap(journeys).reduce((s, t) => s + t.distance, 0) / 1000;
   const partial = day.calls.filter((c) => c.needsReview);
-  const options = day.suggestions.filter((b) => !b.call);
+  const options = day.suggestions.filter(
+    (b) => !b.call && (review || !b.later),
+  );
   const max = today ? now : +amsterdamTime(date, 1439);
   const newItem = () =>
     open({
@@ -595,6 +604,9 @@ export default function Werkdag() {
         <p>
           Alleen bevestigde tijd telt mee. Ontbrekende metingen blijven open.
         </p>
+        {!review && day.suggestions.some((b) => b.later) && (
+          <p>Uitgestelde werkblokken staan bij Dagcontrole.</p>
+        )}
         {options.map((b) => (
           <div className={styles.row} key={b.id}>
             <span>
@@ -611,6 +623,11 @@ export default function Werkdag() {
             >
               Controleren
             </button>
+            {!b.later && (
+              <button onClick={() => act({ action: "later", id: b.id })}>
+                Later
+              </button>
+            )}
             <button onClick={() => act({ action: "hide", id: b.id })}>
               Afwijzen
             </button>

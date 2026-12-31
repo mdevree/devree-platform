@@ -4,6 +4,8 @@ import {
   allocate,
   dayOf,
   journeys,
+  question,
+  moving,
   minute,
   notifyTime,
   ownerAllowed,
@@ -162,4 +164,44 @@ test("melding voor en na aanvang, vertraging vanaf afspraak", () => {
   assert.equal(viewHint(start, visit.end, start - 10 * m), "Over 10 min");
   assert.equal(viewHint(start, visit.end, start + 2 * m), "Nu bezig");
   assert.equal(notifyTime(start, 10), start + 10 * m);
+});
+
+test("stil tijdens reizen, vraag bij terugkeer, geen herinnering na Later", () => {
+  const c = {
+    id: "proef",
+    start,
+    end: 0,
+    name: "",
+    number: "",
+    project: "",
+    contact: true,
+    checked: true,
+    needsReview: true,
+  };
+  const base = {
+    tracks: [track],
+    active: "",
+    alerts: [],
+    suggestions: [],
+    calls: [c],
+  };
+  assert.ok(moving([track], start + 2 * m));
+  assert.equal(question(base, start + 2 * m), "");
+  const arrived = { ...base, tracks: [{ ...track, end: start + 2 * m }] };
+  assert.equal(question(arrived, start + 3 * m), "Hoe lang belde je?");
+  assert.equal(
+    question({ ...arrived, calls: [{ ...c, later: true }] }, start + 3 * m),
+    "",
+  );
+  assert.equal(
+    question(
+      {
+        ...arrived,
+        calls: [],
+        suggestions: [{ ...block("Taxatie", "A", 0, 15), later: true }],
+      },
+      start + 3 * m,
+    ),
+    "",
+  );
 });

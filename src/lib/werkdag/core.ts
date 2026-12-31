@@ -21,6 +21,7 @@ export type Block = {
   work: string;
   project: string;
   source?: string;
+  later?: boolean;
   call?: string;
 };
 export type Point = { t: number; lat: number; lon: number; accuracy: number };
@@ -267,4 +268,36 @@ export function viewHint(start: number, end: number, now: number) {
     : dayOf(start) === dayOf(now)
       ? "Vandaag"
       : dayOf(start);
+}
+
+export function moving(tracks: Track[], now: number) {
+  return tracks.some((track) => {
+    if (track.end || now >= track.limit) return false;
+    const latest = track.points.at(-1);
+    if (!latest || now - latest.t > 5 * minute) return true;
+    return track.points
+      .slice(-30)
+      .some((p) => latest.t - p.t <= 3 * minute && meters(latest, p) > 120);
+  });
+}
+export function question(
+  day: Pick<Day, "active" | "alerts" | "suggestions" | "calls" | "tracks">,
+  now: number,
+) {
+  if (day.active || moving(day.tracks, now)) return "";
+  if (day.alerts.some((a) => !a.seen)) return "Bericht van de balie";
+  const c = day.calls.find((c) => c.needsReview && !c.later);
+  if (c)
+    return !c.checked
+      ? "Relatie opnieuw controleren"
+      : !c.contact
+        ? "Wie sprak je?"
+        : !c.end
+          ? "Hoe lang belde je?"
+          : !c.project
+            ? "Welk dossier?"
+            : "Gesprek controleren";
+  if (day.suggestions.some((b) => !b.later && !b.call))
+    return "Werkblokken controleren";
+  return "";
 }

@@ -202,7 +202,10 @@ export async function loadDay(
       items.some((r) => r.ref === "block:" + b.id || r.ref === "skip:" + b.id)
     )
       return;
-    suggestions.push(b);
+    suggestions.push({
+      ...b,
+      later: items.some((r) => r.ref === "later:" + b.id),
+    });
   }
   for (const a of visits)
     suggest({

@@ -1,5 +1,6 @@
 "use client";
 
+import WerkdagLink from "./WerkdagLink";
 import PersonalCallbacks from "@/components/pbx/PersonalCallbacks";
 import { useSession, signOut } from "next-auth/react";
 import {
@@ -18,7 +19,7 @@ export default function Header({showWorkday=false}:{showWorkday?:boolean}={}) {
       <div className="flex min-h-16 min-w-0 items-center gap-2 sm:gap-4">
         {session?.user && (
           <>
-            {showWorkday && <a className="whitespace-nowrap text-sm font-medium text-primary hover:underline" href="/werkdag">Mijn werkdag</a>}
+            {showWorkday && <WerkdagLink key={session.user.id}/>}
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <UserCircleIcon className="h-5 w-5 text-gray-400" />
               <span className="max-w-28 truncate font-medium text-gray-700 md:max-w-none">
