@@ -1,9 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
+import { dossierCode } from "@/lib/werkdag/live";
 import { usePathname } from "next/navigation";
 
 export default function WerkdagLink() {
-  const onDay = usePathname() === "/werkdag";
+  const path = usePathname();
+  const onDay = path === "/werkdag";
+  const project = /^\/projecten\/(c[a-z0-9]{20,30})(?:\/|$)/i.exec(path)?.[1];
   const [hint, show] = useState("");
   useEffect(() => {
     if (onDay) return;
@@ -45,6 +48,11 @@ export default function WerkdagLink() {
       href="/werkdag"
     >
       Mijn werkdag
+      {project && (
+        <span className="block text-xs text-gray-500">
+          Dossier · {dossierCode(project)}
+        </span>
+      )}
       {!onDay && hint && (
         <span className="block rounded bg-amber-50 px-1 text-xs text-amber-900">
           {hint}
