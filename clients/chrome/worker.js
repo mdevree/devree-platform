@@ -44,15 +44,22 @@ async function fingerprint(tab) {
   return Array.from(new Uint8Array(hash)).join("-");
 }
 async function remember(call) {
-  const { place } = await session.get("place");
-  if (
-    place &&
-    Date.now() - place.at < 7200000 &&
-    (call
-      ? call === place.call || (!place.call && Date.now() - place.at < 60000)
-      : !!place.call && Date.now() - place.at < 60000)
-  )
-    return;
+  const { place, active } = await session.get(["place", "active"]);
+  if (place && Date.now() - place.at < 7200000) {
+    // If Telefoon opened first, tie the original tab to the answered call.
+    if (call && !place.call && Date.now() - place.at < 60000) {
+      await session.set({ place: { ...place, call } });
+      return;
+    }
+    if (call && call === place.call) return;
+    // Looking up a second dossier during a long call must not displace the first one.
+    if (
+      !call &&
+      place.call &&
+      (place.call === active || Date.now() - place.at < 60000)
+    )
+      return;
+  }
   const tab = await current();
   if (
     !tab ||

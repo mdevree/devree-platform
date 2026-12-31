@@ -11,13 +11,19 @@ async function init() {
   el("monitor").checked = !!s.monitor;
   el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-  if (chrome.runtime.getManifest().version !== "1.5.2") {
+  if (chrome.runtime.getManifest().version !== "1.5.3") {
     el("workState").textContent =
       "Klik op Update toepassen voor het projectwiel en de pauzeknop. Je voorkeuren blijven behouden.";
     el("update").hidden = false;
     el("update").onclick = () => chrome.runtime.reload();
     return;
   }
+  const command = (await chrome.commands.getAll().catch(() => [])).find(
+    (c) => c.name === "day",
+  );
+  el("wheel").textContent = command?.shortcut
+    ? "Projectwiel openen · " + command.shortcut
+    : "Projectwiel openen · geen sneltoets";
   el("wheel").onclick = async () => {
     await chrome.runtime.sendMessage({ action: "wheel" });
     window.close();
