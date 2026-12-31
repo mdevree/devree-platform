@@ -11,7 +11,7 @@ async function init() {
   el("monitor").checked = !!s.monitor;
   el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-  if (chrome.runtime.getManifest().version !== "1.5.3") {
+  if (chrome.runtime.getManifest().version !== "1.5.5") {
     el("workState").textContent =
       "Klik op Update toepassen voor het projectwiel en de pauzeknop. Je voorkeuren blijven behouden.";
     el("update").hidden = false;
@@ -30,10 +30,19 @@ async function init() {
   };
   const permission = { permissions: ["nativeMessaging"] };
   el("connect").hidden = await chrome.permissions.contains(permission);
+  const bridge = async () => {
+    el("bridge").textContent = el("connect").hidden
+      ? await chrome.runtime
+          .sendMessage({ action: "bridgeStatus" })
+          .catch(() => "Geen verbinding met de extensie")
+      : "";
+  };
+  void bridge();
+  setInterval(bridge, 1500);
   el("connect").onclick = async () => {
     if (await chrome.permissions.request(permission)) {
-      el("connect").hidden = true;
-      await sync();
+      // Start a fresh worker with the newly granted native messaging API.
+      chrome.runtime.reload();
     }
   };
   el("autoWork").disabled = false;

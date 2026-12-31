@@ -60,6 +60,8 @@ async function remember(call) {
     )
       return;
   }
+  // A different call must not inherit a previous customer if capture fails.
+  if (call && place) await session.remove("place");
   const tab = await current();
   if (
     !tab ||
@@ -144,7 +146,15 @@ async function activeWork() {
   }
 }
 // Display only. The optional local companion cannot change a workday.
-let port;
+let port,
+  lastAck = 0,
+  bridgeError = "";
+function bridgeStatus() {
+  if (bridgeError) return "Mac-menubalk · " + bridgeError;
+  if (port && lastAck && Date.now() - lastAck < 70000)
+    return "Mac-menubalk verbonden";
+  return "Wachten op de Mac-menubalk…";
+}
 async function localStatus(payload) {
   if (
     !chrome.permissions ||
@@ -152,13 +162,23 @@ async function localStatus(payload) {
   )
     return;
   if (!port) {
+    lastAck = 0;
+    bridgeError = "";
     const connection = chrome.runtime.connectNative("nl.devree.werkdag");
     port = connection;
     connection.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      if (port === connection) port = undefined;
+      const error = chrome.runtime.lastError?.message;
+      if (port !== connection) return;
+      port = undefined;
+      lastAck = 0;
+      bridgeError = error || "Verbinding verbroken";
     });
     connection.onMessage.addListener((m) => {
+      if (port !== connection) return;
+      if (m?.action === "ready") {
+        lastAck = Date.now();
+        bridgeError = "";
+      }
       if (m?.action === "openWheel") void openWheel().catch(() => {});
     });
   }
@@ -166,6 +186,8 @@ async function localStatus(payload) {
 }
 chrome.permissions?.onRemoved?.addListener((p) => {
   if (p.permissions?.includes("nativeMessaging")) {
+    lastAck = 0;
+    bridgeError = "";
     port?.disconnect();
     port = undefined;
   }
@@ -272,7 +294,12 @@ async function display(text, s = {}, allow = false) {
     phone,
     focus,
     limit: active ? w.limit : 0,
-  }).catch(() => {});
+  }).catch((e) => {
+    bridgeError = e.message || "Geen verbinding";
+    port?.disconnect();
+    port = undefined;
+    lastAck = 0;
+  });
 }
 async function saveSpot() {
   const tab = await current();
@@ -689,6 +716,13 @@ chrome.runtime.onMessage.addListener((m, from, send) => {
   }
   if (from.id !== chrome.runtime.id || (from.tab && m.action !== "pulse"))
     return;
+  if (
+    m.action === "bridgeStatus" &&
+    from.url === chrome.runtime.getURL("menu.html")
+  ) {
+    send(bridgeStatus());
+    return;
+  }
   run(m.action).then(send);
   return true;
 });

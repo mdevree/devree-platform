@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "De Vree · Mijn werkdag",
   "description": "Onthoud je tabblad bij telefonie en bedien Kantoor met vier acties.",
-  "version": "1.5.3",
+  "version": "1.5.5",
   "permissions": ["storage", "scripting", "activeTab", "idle", "alarms"],
   "optional_permissions": ["nativeMessaging"],
   "host_permissions": [
