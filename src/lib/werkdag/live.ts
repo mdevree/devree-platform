@@ -30,6 +30,17 @@ function visitType(name: string) {
   if (name === "Verkoopgesprek") return "sale";
   return "meeting";
 }
+// A viewing without a house number still counts for ambiguity and schedule.
+// Never use the general planner block as an individual appointment.
+export function currentAppointments(visits: Visit[], now: number) {
+  return visits.filter(
+    (v) =>
+      (v.external ||
+        /^(2e |aankoop )?bezichtiging( \(planner\))?$/i.test(v.name)) &&
+      v.start <= now &&
+      now < v.end,
+  );
+}
 export function snapshot(
   now: number,
   track: Track,
@@ -51,9 +62,7 @@ export function snapshot(
       const d = meters(fix, p);
       return d >= Math.max(100, dt * 0.0025) && d <= dt * 0.06;
     });
-  const active = visits.filter(
-    (v) => v.external && v.start <= now && now < v.end,
-  );
+  const active = currentAppointments(visits, now);
   const near = active.filter((v) => v.pin && fix && meters(v.pin, fix) < 100);
   const planned = active.filter((v) => !v.pin || !fix);
   const pbx = data.find((r) => r.kind === "pbx")?.payload as
@@ -125,8 +134,7 @@ export function viewerName(row: Viewer | null, restricted: boolean) {
     !row ||
     restricted ||
     !row.mauticContactId ||
-    row.enrichmentStatus === "needs_review" ||
-    row.enrichmentStatus === "error"
+    ![null, "ok", "no_project", "partial"].includes(row.enrichmentStatus)
   )
     return null;
   const id = row.mauticContactId;

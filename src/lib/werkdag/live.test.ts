@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { minute, type Visit, type StoreRow } from "./core";
-import { dossierCode, snapshot, viewerName } from "./live";
+import { currentAppointments, dossierCode, snapshot, viewerName } from "./live";
 const now = 1800000000000;
 const point = { t: now, lat: 51, lon: 4, accuracy: 10 };
 const track = {
@@ -131,6 +131,7 @@ test("Kijker komt uitsluitend uit de gekoppelde afspraak, ook bij opeenvolgende 
     { contactNaam: "06 00000000" },
     { contactNaam: "Onbekend" },
     { enrichmentStatus: "needs_review" },
+    { enrichmentStatus: "no_contact" },
     { lead: { naam: "Ander", mauticContactId: "124" } },
     { project: { ...a.project, mauticContactId: 123 } },
     { project: { ...a.project, contacts: [{ mauticContactId: 123 }] } },
@@ -145,5 +146,24 @@ test("Kijker komt uitsluitend uit de gekoppelde afspraak, ook bij opeenvolgende 
   assert.equal(
     snapshot(visit.end, track, [visit, next], [], 0).until,
     next.end,
+  );
+});
+
+test("Tweede bezichtiging zonder huisnummer blijft meetellen bij naamcontrole", () => {
+  const second = {
+    ...visit,
+    id: "2",
+    external: false,
+    address: "",
+    pin: undefined,
+  };
+  assert.equal(currentAppointments([visit, second], now).length, 2);
+  assert.equal(snapshot(now, track, [second], [], 0).mode, "plan");
+  assert.equal(
+    currentAppointments(
+      [visit, { ...second, name: "Bezichtigingsblok (planner)" }],
+      now,
+    ).length,
+    1,
   );
 });

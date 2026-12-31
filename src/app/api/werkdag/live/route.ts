@@ -9,7 +9,12 @@ import {
   timeline,
 } from "@/lib/werkdag/store";
 import { MELVIN_EMPLOYEE } from "@/lib/pbx/availability";
-import { lastMac, snapshot, viewerName } from "@/lib/werkdag/live";
+import {
+  currentAppointments,
+  lastMac,
+  snapshot,
+  viewerName,
+} from "@/lib/werkdag/live";
 
 export async function GET(req: Request) {
   const who = await identity();
@@ -48,9 +53,7 @@ export async function GET(req: Request) {
   if (card.kind !== "viewing" || !["appointment", "plan"].includes(card.mode))
     return response(card);
   // Recheck the appointment itself. A property or a nearby meeting is never an identity source.
-  const currentVisits = visits.filter(
-    (v) => v.external && v.start <= now && now < v.end,
-  );
+  const currentVisits = currentAppointments(visits, now);
   if (currentVisits.length !== 1) return response(card);
   const a = currentVisits[0];
   const row = await prisma.agendaAfspraak.findFirst({
@@ -63,7 +66,7 @@ export async function GET(req: Request) {
       agallday: false,
       agbegin: new Date(a.start),
       agend: new Date(a.end),
-      aglocation: a.address,
+      aglocation: a.address || null,
       projectId: a.project || null,
     },
     select: {
@@ -83,7 +86,8 @@ export async function GET(req: Request) {
       },
     },
   });
-  if (!row?.mauticContactId) return response(card);
+  if (!row?.mauticContactId || row.enrichmentStatus === "no_contact")
+    return response(card);
   const restricted = await prisma.$queryRaw<
     { restricted: number }[]
   >`SELECT restricted FROM dv_profile_identity WHERE contact_id=${row.mauticContactId} LIMIT 2`;
