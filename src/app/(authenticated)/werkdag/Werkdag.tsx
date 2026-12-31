@@ -11,6 +11,8 @@ import {
   type Block,
   type DayCall,
 } from "@/lib/werkdag/core";
+import { dayInsight } from "@/lib/werkdag/insights";
+import type { revenue } from "@/lib/werkdag/revenue";
 import styles from "./werkdag.module.css";
 const clock = (time: number) =>
   new Date(time).toLocaleTimeString("nl-NL", {
@@ -50,12 +52,14 @@ function projectName(day: Day, id: string) {
   return day.projects.find((p) => p.id === id)?.name || "Zonder dossier";
 }
 function Project({
+  externalOnly = false,
   day,
   value,
   change,
 }: {
   day: Day;
   value: string;
+  externalOnly?: boolean;
   change: (s: string) => void;
 }) {
   return (
@@ -65,11 +69,13 @@ function Project({
       onChange={(e) => change(e.target.value)}
     >
       <option value="">Zonder dossier</option>
-      {day.projects.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name}
-        </option>
-      ))}
+      {day.projects
+        .filter((p) => !externalOnly || !p.internal)
+        .map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
     </select>
   );
 }
@@ -131,7 +137,18 @@ function CallEditor({
             onChange={(e) => setSeconds(e.target.value)}
           />
         </label>
-        <Project day={day} value={project} change={setProject} />
+        <Project externalOnly day={day} value={project} change={setProject} />
+        {!c.project && c.context && !project && (
+          <button
+            onClick={() => {
+              setNone(false);
+              setProject(c.context!);
+            }}
+          >
+            Gesprek koppelen bij bevestigen aan {projectName(day, c.context)}{" "}
+            (actief bij aanvang)
+          </button>
+        )}
         {!project && !c.project && (
           <label>
             <input
@@ -580,12 +597,20 @@ function DossierKeuze({
   const enabled = now - Number(bridge) < 15000 && Number(bridge) <= now + 2000;
   const paused = desk?.mode === "pause";
   const name = projects.find((p) => p.id === desk?.project)?.name;
-  const visible = projects.filter((p) =>
-    p.name.toLowerCase().includes(search.trim().toLowerCase()),
+  const visible = projects.filter(
+    (p) =>
+      (!p.archived || !!search.trim()) &&
+      p.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
-  function change(mode: "pin" | "auto" | "pause", id = "", kind = "") {
+  function change(
+    mode: "pin" | "auto" | "pause",
+    id = "",
+    kind = "",
+    back = false,
+  ) {
     return act({
       action: "desk",
+      back,
       workStart: current!.start,
       revision: desk?.revision ?? 0,
       mode,
@@ -631,6 +656,19 @@ function DossierKeuze({
         )}
         {desk?.project && (
           <>
+            {!paused &&
+              desk.history?.slice(0, 1).map((h) => (
+                <button
+                  key={h.project}
+                  disabled={busy || !enabled}
+                  onClick={() => change("pin", h.project, h.work, true)}
+                >
+                  Terug naar{" "}
+                  {projects.find((p) => p.id === h.project)?.name ||
+                    "vorige opdracht"}{" "}
+                  · {h.work}
+                </button>
+              ))}
             <button disabled={busy} onClick={() => toggle(!show)}>
               {show ? "Annuleer wissel" : "Wissel dossier"}
             </button>
@@ -656,8 +694,8 @@ function DossierKeuze({
             value={project}
             onChange={(e) => {
               select(e.target.value);
-              if (visible.find((p) => p.id === e.target.value)?.valuation)
-                choose("Taxatie");
+              const p = visible.find((p) => p.id === e.target.value);
+              choose(p?.work || (p?.valuation ? "Taxatie" : "Overig"));
             }}
           >
             <option value="">
@@ -886,6 +924,7 @@ export default function Werkdag() {
       </div>
     );
   const today = dayOf(now) === date;
+  const report = dayInsight(day.blocks);
   const entries = allocate(day.blocks).sort((a, b) => a.start - b.start);
   const total = entries.reduce((s, b) => s + b.net, 0);
   const grouped = new Map<string, number>();
@@ -974,7 +1013,9 @@ export default function Werkdag() {
         </article>
         <article>
           <small>Te beoordelen</small>
-          <b>{options.length + partial.length}</b>
+          <b>
+            {day.suggestions.filter((b) => !b.call).length + partial.length}
+          </b>
         </article>
         <article>
           <small>Geschatte ritten</small>
@@ -982,6 +1023,28 @@ export default function Werkdag() {
         </article>
       </div>
       <div>
+        <section>
+          <h2>Dagoverzicht</h2>
+          <p>
+            Langste aaneengesloten werkblok zonder gesprek{" "}
+            <strong>{duration(report.longest)}</strong> · {day.changes ?? 0}{" "}
+            dossierwissels op de Mac · {report.calls} gesprekken, waarvan{" "}
+            {report.interruptions} tijdens werk aan een ander dossier.
+          </p>
+          {[...report.projects]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
+            .map(([id, t]) => (
+              <div key={id} className={styles.row}>
+                <strong>{projectName(day, id)}</strong>
+                <span>{duration(t)}</span>
+              </div>
+            ))}
+          <small>
+            Alleen bevestigde en gemeten tijd. Open punten zijn inclusief
+            uitgestelde voorstellen.
+          </small>
+        </section>
         <button className={styles.main} onClick={newItem}>
           + Werkblok
         </button>
@@ -1065,9 +1128,38 @@ export default function Werkdag() {
               {b.net !== b.elapsed ? " van " + duration(b.elapsed) : ""}
             </span>
             {!b.call && <button onClick={() => open(b)}>Wijzig</button>}
+            {b.call &&
+              day.calls
+                .filter(
+                  (c) =>
+                    c.id === b.call &&
+                    (c.timeProject || (c.context && c.context !== c.project)),
+                )
+                .map((c) => (
+                  <div key={c.id}>
+                    <small>
+                      Telefonie blijft op {projectName(day, c.project)}.
+                    </small>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        act({
+                          action: "callTime",
+                          id: c.id,
+                          project: c.timeProject ? "" : c.context,
+                        })
+                      }
+                    >
+                      {c.timeProject
+                        ? "Herstel tijd volgens Telefonie"
+                        : "Alleen tijd bij " + projectName(day, c.context!)}
+                    </button>
+                  </div>
+                ))}
           </div>
         ))}
       </section>
+      <Inzicht key={date} day={day} />
       <section>
         <h2>Verdeling</h2>
         <button aria-pressed={group === "work"} onClick={() => groupBy("work")}>
@@ -1179,5 +1271,131 @@ export default function Werkdag() {
         <button onClick={push}>Balieberichten op dit apparaat ontvangen</button>
       </section>
     </div>
+  );
+}
+
+const euro = (amount: number) =>
+  amount.toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
+function Rekenregel({
+  row,
+  day,
+}: {
+  row: ReturnType<typeof revenue>[number];
+  day: Day;
+}) {
+  const [ready, confirm] = useState(false);
+  const [cost, setCost] = useState(""),
+    [rate, setRate] = useState("");
+  const hours = row.ms / 3600000;
+  const clean = (v: string) =>
+    /^\d+([.,]\d{1,2})?$/.test(v) ? Number(v.replace(",", ".")) : NaN;
+  const costs = clean(cost) + hours * clean(rate);
+  const internal = day.projects.find((p) => p.id === row.id)?.internal;
+  return (
+    <article>
+      <strong>{projectName(day, row.id)}</strong> ·{" "}
+      {hours ? duration(row.ms) : "Geen uren geregistreerd"} ·{" "}
+      {internal
+        ? "Intern"
+        : row.amount === null
+          ? "Omzet onbekend"
+          : euro(row.amount / 100) + " excl. btw (" + row.count + " facturen)"}
+      {!!row.excluded && (
+        <p>
+          {row.excluded} facturen buiten beschouwing. Controleer status,
+          koppeling en synchronisatie.
+        </p>
+      )}
+      {row.amount !== null && hours > 0 && !row.excluded && !internal && (
+        <div>
+          <label>
+            <input
+              type="checkbox"
+              checked={ready}
+              onChange={(e) => confirm(e.target.checked)}
+            />{" "}
+            Uren en facturen voor dit dossier zijn compleet
+          </label>
+          {ready && (
+            <>
+              <p>
+                <strong>{euro(row.amount / 100 / hours)} per eigen uur</strong>
+              </p>
+              <label>
+                Overige kosten (€ excl. btw){" "}
+                <input
+                  inputMode="decimal"
+                  value={cost}
+                  onChange={(e) => setCost(e.target.value)}
+                />
+              </label>
+              <label>
+                Eigen kostprijs per uur (€){" "}
+                <input
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                />
+              </label>
+              <p>
+                {Number.isFinite(costs)
+                  ? "Indicatief resultaat na ingevulde kosten " +
+                    euro(row.amount / 100 - costs)
+                  : "Vul beide bedragen in om een indicatie te berekenen. Deze invoer blijft alleen in dit scherm."}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+function Inzicht({ day }: { day: Day }) {
+  const [data, set] = useState<{
+    from: string;
+    today: string;
+    rows: ReturnType<typeof revenue>;
+  }>();
+  const [state, status] = useState("");
+  async function read() {
+    set(undefined);
+    status("Bezig…");
+    try {
+      set(await request("/inzicht"));
+      status("");
+    } catch {
+      status("Ophalen mislukt. Probeer opnieuw.");
+    }
+  }
+  return (
+    <section>
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open && !data && !state) void read();
+        }}
+      >
+        <summary>Uren en omzet per dossier · alle werkdagen</summary>
+        <p>
+          Momentopname van jouw nettotijd en gekoppelde openstaande en betaalde
+          facturen over het hele dossier. Kosten en uren van collega’s
+          ontbreken. Controleer de volledigheid per dossier.
+        </p>
+        <button disabled={state === "Bezig…"} onClick={read}>
+          Vernieuwen
+        </button>{" "}
+        {state}
+        {data && (
+          <>
+            <p>
+              Werkdagen van {data.from} t/m {data.today}
+            </p>
+            {!data.rows.length && <p>Nog geen uren of facturen gekoppeld.</p>}
+            {data.rows.map((row) => (
+              <Rekenregel key={JSON.stringify(row)} row={row} day={day} />
+            ))}
+          </>
+        )}
+      </details>
+    </section>
   );
 }

@@ -11,13 +11,25 @@ async function init() {
   el("monitor").checked = !!s.monitor;
   el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-  if (chrome.runtime.getManifest().version !== "1.4.0") {
+  if (chrome.runtime.getManifest().version !== "1.5.0") {
     el("workState").textContent =
       "Klik op Update toepassen voor het projectwiel en de pauzeknop. Je voorkeuren blijven behouden.";
     el("update").hidden = false;
     el("update").onclick = () => chrome.runtime.reload();
     return;
   }
+  el("wheel").onclick = async () => {
+    await chrome.runtime.sendMessage({ action: "wheel" });
+    window.close();
+  };
+  const permission = { permissions: ["nativeMessaging"] };
+  el("connect").hidden = await chrome.permissions.contains(permission);
+  el("connect").onclick = async () => {
+    if (await chrome.permissions.request(permission)) {
+      el("connect").hidden = true;
+      await sync();
+    }
+  };
   el("autoWork").disabled = false;
   el("autoWork").onchange = async (e) => {
     await state.set({ autoWork: e.target.checked });

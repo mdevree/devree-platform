@@ -30,12 +30,24 @@
           current,
           latest,
           desk,
-          projects: data.projects.map(({ id, name, valuation }) => ({
-            id,
-            name,
-            valuation,
-          })),
-          recent: recent.map(({ project, work }) => ({ project, work })),
+          next: (data.visits || [])
+            .filter((v) => !v.skip && v.project && v.start > Date.now())
+            .sort((a, b) => a.start - b.start)[0]?.project,
+          projects: data.projects.map(
+            ({ id, name, valuation, work, priority, archived, internal }) => ({
+              work,
+              priority,
+              archived,
+              internal,
+              id,
+              name,
+              valuation,
+            }),
+          ),
+          recent: [
+            ...(desk?.history || []),
+            ...recent.map(({ project, work }) => ({ project, work })),
+          ],
         });
       })
       .catch(() => send(null));

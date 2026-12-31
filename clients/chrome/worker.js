@@ -54,7 +54,16 @@ async function remember(call) {
   )
     return;
   const tab = await current();
-  if (!tab || tab.incognito || tab.url?.startsWith(base + "/telefonie")) return;
+  if (
+    !tab ||
+    tab.incognito ||
+    tab.url?.startsWith(base + "/telefonie") ||
+    !(
+      tab.url?.startsWith(base + "/") ||
+      tab.url?.startsWith("https://crm.realworks.nl/")
+    )
+  )
+    return;
   const mark = await fingerprint(tab);
   if (mark)
     await session.set({
@@ -113,7 +122,204 @@ async function activeWork() {
     };
   }
 }
+// Display only. The optional local companion cannot change a workday.
+let port;
+async function localStatus(payload) {
+  if (
+    !chrome.permissions ||
+    !(await chrome.permissions.contains({ permissions: ["nativeMessaging"] }))
+  )
+    return;
+  if (!port) {
+    const connection = chrome.runtime.connectNative("nl.devree.werkdag");
+    port = connection;
+    connection.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      if (port === connection) port = undefined;
+    });
+    connection.onMessage.addListener((m) => {
+      if (m?.action === "openWheel") void openWheel().catch(() => {});
+    });
+  }
+  port.postMessage(payload);
+}
+chrome.permissions?.onRemoved?.addListener((p) => {
+  if (p.permissions?.includes("nativeMessaging")) {
+    port?.disconnect();
+    port = undefined;
+  }
+});
+async function reminder(running, allow) {
+  const now = Date.now();
+  const day = new Date(now).toLocaleDateString("sv-SE", {
+    timeZone: "Europe/Amsterdam",
+  });
+  let { nudge } = await session.get("nudge");
+  if (!nudge || nudge.day !== day) nudge = { day };
+  if (running) {
+    await session.set({ nudge: { day, done: true } });
+    return false;
+  }
+  if (nudge.done) return false;
+  const tab = allow ? await current() : null;
+  if (
+    !tab ||
+    tab.incognito ||
+    !tab.url?.startsWith("https://crm.realworks.nl/") ||
+    !(await chrome.windows.get(tab.windowId)).focused ||
+    (await chrome.idle.queryState(60)) !== "active" ||
+    Number(
+      new Date(now).toLocaleTimeString("nl-NL", {
+        hour: "2-digit",
+        hourCycle: "h23",
+        timeZone: "Europe/Amsterdam",
+      }),
+    ) >= 21
+  ) {
+    if (nudge.at) await session.set({ nudge: { day, done: !!nudge.shown } });
+    return false;
+  }
+  if (!nudge.at || now - nudge.at > 65000 || now < nudge.at)
+    nudge = { day, since: now };
+  nudge.at = now;
+  if (now - nudge.since >= 300000) nudge.shown ??= now;
+  const prompt = !!nudge.shown && now - nudge.shown < 90000;
+  if (nudge.shown && !prompt) nudge.done = true;
+  await session.set({ nudge });
+  return prompt;
+}
+async function display(text, s = {}, allow = false) {
+  const now = Date.now(),
+    w = s.workWindow,
+    d = s.desk;
+  const active = !!(w?.start <= now && now < w.limit);
+  const paused = active && d?.mode === "pause";
+  const { recording } = await session.get("recording");
+  const live =
+    active &&
+    !paused &&
+    text.startsWith("Aan") &&
+    recording?.start === w.start &&
+    recording.revision === d?.revision;
+  const nudge = await reminder(
+    active || s.hasWorked,
+    allow && s.workWindow === null,
+  ).catch(() => false);
+  const focus = s.ack > now || s.manual ? "DND" : s.focus > now ? "Focus?" : "";
+  const phone = !!(active && !paused && s.active);
+  const label =
+    live && d?.mode === "pin" ? String(d.label || d.work).slice(0, 55) : "";
+  const since = live ? recording.since || recording.at : 0;
+  const mode = nudge
+    ? "Start werkdag?"
+    : text === missing || text === unavailable
+      ? "Offline"
+      : paused
+        ? "Pauze"
+        : text === off
+          ? "Uit"
+          : !active
+            ? "Werkdag uit"
+            : live
+              ? label || "Voorstel"
+              : d?.mode === "pin"
+                ? "Inactief"
+                : "Voorstellen";
+  const parts = [
+    phone ? "Gesprek" : "",
+    focus,
+    mode,
+    live && d?.work !== label ? d?.work : "",
+    since
+      ? "sinds " +
+        new Date(since).toLocaleTimeString("nl-NL", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "",
+  ].filter(Boolean);
+  const badge = nudge
+    ? "Aan?"
+    : mode === "Offline"
+      ? "?"
+      : paused
+        ? "Ⅱ"
+        : phone
+          ? "Tel"
+          : focus || (live ? "▶" : active ? "…" : "");
+  await chrome.action.setBadgeText({ text: badge });
+  await chrome.action.setTitle({
+    title: "Mijn werkdag · " + parts.join(" · "),
+  });
+  await localStatus({
+    mode,
+    since,
+    phone,
+    focus,
+    limit: active ? w.limit : 0,
+  }).catch(() => {});
+}
+async function saveSpot() {
+  const tab = await current();
+  if (
+    !tab ||
+    tab.incognito ||
+    tab.discarded ||
+    tab.pendingUrl ||
+    !(await chrome.windows.get(tab.windowId)).focused ||
+    !(isObject(tab) || tab.url?.startsWith(base + "/projecten/"))
+  )
+    return;
+  const mark = await fingerprint(tab);
+  if (mark) return { tab: tab.id, win: tab.windowId, at: Date.now(), mark };
+}
+async function validSpot(spot) {
+  if (!spot || Date.now() - spot.at >= 7200000) return;
+  const t = await chrome.tabs.get(spot.tab).catch(() => null);
+  if (
+    t &&
+    !t.incognito &&
+    !t.discarded &&
+    !t.pendingUrl &&
+    spot.win === t.windowId &&
+    spot.mark === (await fingerprint(t))
+  )
+    return t;
+}
+async function switchSpot(s, body) {
+  const { origin, spots } = await session.get(["origin", "spots"]);
+  const saved = spots?.start === s.current.start ? spots.entries : [];
+  const key = s.desk?.project;
+  const prev = body.back
+    ? saved.find((p) => p.project === body.project && p.work === body.work)
+    : undefined;
+  if (key && s.desk.mode === "pin" && origin && (await validSpot(origin))) {
+    await session.set({
+      spots: {
+        start: s.current.start,
+        entries: [
+          { ...origin, project: key, work: s.desk.work },
+          ...saved.filter((p) => p.project !== key || p.work !== s.desk.work),
+        ].slice(0, 12),
+      },
+    });
+  }
+  await session.remove("origin");
+  const tab = await validSpot(prev);
+  if (tab) {
+    await chrome.windows.update(tab.windowId, { focused: true });
+    await chrome.tabs.update(tab.id, { active: true });
+  }
+  return !!tab;
+}
+
 async function syncWork(force = false) {
+  const report = {};
+  const text = await capture(force, report);
+  if (text) await display(text, report.status, report.allow).catch(() => {});
+  return text;
+}
+async function capture(force, report) {
   const settings = await state.get(["monitor", "autoWork"]);
   const {
     last = 0,
@@ -128,7 +334,30 @@ async function syncWork(force = false) {
   await session.set({ last: Date.now() });
   try {
     const status = await api();
-    if (settings.monitor) {
+    report.status = status;
+    report.allow = settings.autoWork;
+    const previousAccount = (await session.get("account")).account;
+    if (status.account && status.account !== previousAccount) {
+      if (previousAccount) {
+        for (const key of ["place", "spots", "origin", "recording", "active"])
+          await session.remove(key);
+      }
+      await session.set({ account: status.account });
+      if (previousAccount) return unavailable;
+    }
+    const valid =
+      status.workWindow?.start <= Date.now() &&
+      status.workWindow?.limit > Date.now();
+    const runningNow = valid && status.desk?.mode !== "pause";
+    if (!valid) {
+      await session.remove("spots");
+      await session.remove("origin");
+    }
+    if (!runningNow || !settings.monitor) {
+      if (active) await session.remove("active");
+      if ((await session.get("place")).place?.call)
+        await session.remove("place");
+    } else {
       if (status.active && status.active !== active)
         await remember(status.active).catch(() => {});
       await session.set({ active: status.active || "" });
@@ -181,7 +410,19 @@ async function syncWork(force = false) {
     const saved = await record(w.start, work.work, work.project, revision);
     if (!saved.ok) throw Error("Werkdag gestopt");
     await session.set({
-      recording: { start: w.start, at: Date.now(), key, revision },
+      recording: {
+        start: w.start,
+        at: Date.now(),
+        key,
+        revision,
+        since:
+          recording?.start === w.start &&
+          recording.key === key &&
+          recording.revision === revision &&
+          Date.now() - recording.at <= (pinned ? 95000 : 360000)
+            ? recording.since || recording.at
+            : Date.now(),
+      },
     });
     return label;
   } catch {
@@ -199,6 +440,10 @@ function schedule(force = false) {
 async function run(action) {
   try {
     if (action === "pulse") return await schedule();
+    if (action === "wheel") {
+      await openWheel();
+      return "Projectwiel geopend";
+    }
     if (action === "workStatus") return await schedule(true);
     if (action === "day") {
       await show("/werkdag");
@@ -265,7 +510,12 @@ async function openWheel() {
   const url = chrome.runtime.getURL("wheel.html");
   const parent = await chrome.windows.getLastFocused();
   if (parent.incognito) return;
-  const { wheelTab } = await session.get("wheelTab");
+  const { wheelTab, recording } = await session.get(["wheelTab", "recording"]);
+  if (recording && parent.focused) {
+    const origin = await saveSpot().catch(() => null);
+    if (origin) await session.set({ origin });
+    else await session.remove("origin");
+  } else await session.remove("origin");
   const existing = wheelTab
     ? await chrome.tabs.get(wheelTab).catch(() => null)
     : null;
@@ -323,18 +573,25 @@ async function wheelChange(m) {
         work: s.desk.work,
       });
     } else if (m.mode === "pin" && s.projects.some((p) => p.id === m.project)) {
-      Object.assign(body, { mode: "pin", project: m.project, work: m.work });
+      Object.assign(body, {
+        mode: "pin",
+        project: m.project,
+        work: m.work,
+        back: m.back === true,
+      });
     } else throw Error("Controleer je dossier en de werkdag.");
   }
   const result = await api(body, { wheel: true });
   if (!result?.ok)
     throw Error("Wijziging niet bevestigd. Controleer Mijn werkdag.");
+  const restored =
+    m.mode === "pin" ? await switchSpot(s, body).catch(() => false) : false;
   const measured = await schedule(true);
   if (body.mode === "pin" && (!measured || !measured.startsWith("Aan")))
     throw Error(
       "Dossier gekozen. Nog geen actieve meting. Controleer Mijn werkdag.",
     );
-  return { ok: true };
+  return { ok: true, restored };
 }
 let changing = false;
 async function wheelAction(m) {
@@ -424,9 +681,23 @@ function isObject(t) {
 }
 async function goObject(id, created) {
   const tabs = await chrome.tabs.query({ url: crm + "*" });
-  const selected = tabs
-    .filter(isObject)
-    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+  const { spots, recording } =
+    (await session.get?.(["spots", "recording"])) || {};
+  const spot =
+    recording && spots?.start === recording.start
+      ? spots.entries.find((p) => p.work + "|" + p.project === recording.key)
+      : null;
+  const known = await validSpot(spot);
+  if (spot && !isObject(known))
+    return indicate(
+      "Eerdere tab gewijzigd. Kies zelf je taxatie of woning.",
+      "?",
+    );
+  const selected =
+    known ||
+    tabs
+      .filter(isObject)
+      .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
   if (!selected)
     return indicate(
       "Geen open taxatie of woning. Kies je dossier in Realworks.",

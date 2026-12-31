@@ -9,6 +9,7 @@ const kinds = [
   "Administratie",
   "Marketing",
   "Overleg",
+  "Ontwikkeling",
   "Overig",
 ];
 for (const type of kinds) el("kind").add(new Option(type, type));
@@ -39,11 +40,48 @@ function workFor(p) {
     (r) => r.project === p.id && kinds.includes(r.work),
   );
   if (data.desk?.project === p.id) return data.desk.work;
+  if (p.internal && kinds.includes(p.work)) return p.work;
   if (p.valuation) return "Taxatie";
   if (recent) return recent.work;
+  if (kinds.includes(p.work)) return p.work;
   if (/\baankoop\b/i.test(p.name)) return "Aankoop";
   if (/\bverkoop\b/i.test(p.name)) return "Verkoop";
   return "Overig";
+}
+function layout() {
+  const prev = data.desk?.history?.[0];
+  const seen = new Set(),
+    tiles = [];
+  function add(i, id, role, back = false) {
+    const p = choices.find((p) => p.id === id);
+    if (!p || (seen.has(id) && !back) || (p.archived && i !== 0 && !back))
+      return;
+    tiles[i] = { ...p, role, back };
+    seen.add(id);
+  }
+  add(0, data.desk?.project, "Nu");
+  add(1, prev?.project, "Terug", true);
+  add(2, data.next, "Afspraak");
+  add(5, "dv-intern-kantoor", "Intern");
+  const recent = new Set(data.recent.map((r) => r.project));
+  const upcoming = choices
+    .filter((p) => !p.archived && !p.internal && !seen.has(p.id))
+    .sort(
+      (a, b) =>
+        Number(recent.has(b.id)) - Number(recent.has(a.id)) ||
+        Number(!!b.priority) - Number(!!a.priority),
+    );
+  for (const i of [3, 4, 0, 1, 2, 5])
+    if (!tiles[i]) {
+      const p = upcoming.shift();
+      if (p)
+        add(
+          i,
+          p.id,
+          recent.has(p.id) ? "Recent" : p.priority ? "Actief" : "Dossier",
+        );
+    }
+  return tiles;
 }
 function renderProjects() {
   if (!data) return;
@@ -53,16 +91,21 @@ function renderProjects() {
   const target = el(term ? "results" : "items");
   target.replaceChildren();
   const matches = term
-    ? choices.filter((p) =>
-        term.split(/\s+/).every((word) => p.name.toLowerCase().includes(word)),
-      )
-    : choices;
+    ? term === "intern"
+      ? choices.filter((p) => p.internal)
+      : choices.filter((p) =>
+          term
+            .split(/\s+/)
+            .every((word) => p.name.toLowerCase().includes(word)),
+        )
+    : layout();
   if (term && !matches.length) target.textContent = "Geen dossier gevonden.";
   for (const [i, p] of matches.slice(0, term ? 60 : 6).entries()) {
+    if (!p) continue;
     const btn = document.createElement("button"),
       name = document.createElement("b"),
       work = document.createElement("small");
-    const type = workFor(p);
+    const type = p.back ? data.desk.history[0].work : workFor(p);
     const selected = data.desk?.project === p.id && data.desk.work === type;
     btn.className = term ? "result" : "tile";
     if (!term) {
@@ -76,8 +119,15 @@ function renderProjects() {
       .replace(/\s*,\s*$/, "")
       .trim();
     name.textContent = term ? p.name : short || p.name;
-    work.textContent = type + (selected ? " ✓" : "");
-    btn.title = p.name + " · " + type;
+    work.textContent =
+      (p.role ? p.role + " · " : "") + type + (selected ? " ✓" : "");
+    btn.title =
+      (p.role ? p.role + " · " : "") +
+      p.name +
+      " · " +
+      type +
+      (p.archived ? " · Archief" : "");
+    if (p.archived) work.textContent += " · Archief";
     btn.setAttribute("aria-label", btn.title);
     btn.setAttribute("aria-pressed", String(selected));
     btn.disabled = busy || !data.current || !data.enabled;
@@ -94,7 +144,7 @@ function renderProjects() {
     }
     btn.onclick = () => {
       if (selected && data.desk.mode === "pin") window.close();
-      else change("pin", { project: p.id, work: type });
+      else change("pin", { project: p.id, work: type, back: !!p.back });
     };
     target.append(btn);
   }
@@ -121,7 +171,10 @@ function render() {
         : "Via iPhone"
       : "";
   el("active").title = el("active").textContent;
-  el("search").disabled = el("kind").disabled = busy || !enabled || !current;
+  el("internal").disabled =
+    el("search").disabled =
+    el("kind").disabled =
+      busy || !enabled || !current;
   el("toggle").disabled = busy || (!enabled && (!current || paused));
   el("verb").textContent = !current
     ? "Start op Mac"
@@ -154,7 +207,11 @@ async function load() {
   if (busy) return;
   busy = true;
   el("refresh").disabled = true;
-  el("toggle").disabled = el("search").disabled = el("kind").disabled = true;
+  el("toggle").disabled =
+    el("internal").disabled =
+    el("search").disabled =
+    el("kind").disabled =
+      true;
   el("items").replaceChildren();
   el("results").replaceChildren();
   el("search").value = el("kind").value = "";
@@ -198,7 +255,7 @@ async function change(mode, extra = {}) {
   renderProjects();
   message("Kantoor controleert je keuze…");
   try {
-    await request("wheelChange", {
+    const result = await request("wheelChange", {
       day: data.day,
       latest: data.latest,
       start: data.current?.start ?? 0,
@@ -223,15 +280,26 @@ async function change(mode, extra = {}) {
         ? "Mac gepauzeerd"
         : mode === "resume"
           ? "Mac hervat"
-          : "Dossier gekozen",
+          : extra.back && !result.restored
+            ? "Tijd hervat. Geen ongewijzigd tabblad gevonden."
+            : "Dossier gekozen",
     );
-    setTimeout(() => window.close(), 560);
+    setTimeout(
+      () => window.close(),
+      extra.back && !result.restored ? 2200 : 560,
+    );
   } catch (e) {
     busy = false;
     await load();
     message(e.message, true);
   }
 }
+el("internal").onclick = () => {
+  if (!busy) {
+    el("search").value = el("search").value === "intern" ? "" : "intern";
+    renderProjects();
+  }
+};
 el("refresh").onclick = load;
 el("overview").onclick = async () => {
   if (!busy || !data) {

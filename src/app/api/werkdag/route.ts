@@ -1,3 +1,4 @@
+import { internalProject } from "@/lib/werkdag/internal";
 import {
   changeDesk,
   currentDesk,
@@ -55,15 +56,20 @@ export async function POST(req: Request) {
   if (typeof day !== "string" || !validDay(day) || day > today) return bad();
   const id = v.id;
   const validId = typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id);
-  if (
-    v.project &&
-    (typeof v.project !== "string" ||
-      !(await prisma.project.findUnique({
+  let label = "";
+  if (v.project) {
+    if (typeof v.project !== "string") return bad();
+    const local = internalProject(v.project);
+    if (local && !["desk", "mac", "save"].includes(v.action)) return bad();
+    const target =
+      local ??
+      (await prisma.project.findUnique({
         where: { id: v.project },
-        select: { id: true },
-      })))
-  )
-    return bad();
+        select: { id: true, name: true },
+      }));
+    if (!target) return bad();
+    label = target.name || "";
+  }
   if (
     (v.action === "remove" || v.action === "save") &&
     validId &&
@@ -162,6 +168,18 @@ export async function POST(req: Request) {
         await tx.$executeRaw`DELETE FROM workday_entries WHERE owner=${owner} AND day=${day} AND kind='block' AND ref=${"block:" + id}`;
       });
       break;
+    case "callTime": {
+      if (!validId || typeof v.project !== "string") return bad();
+      const c = (await personalCalls(owner, day, await rows(owner, day))).find(
+        (x) => x.id === id,
+      );
+      if (!c?.contact || !c.end || c.needsReview) return bad();
+      // This only labels the time. Never rewrite a caller's CRM project here.
+      await put(owner, day, "callTime", "callTime:" + id, {
+        project: v.project,
+      });
+      break;
+    }
     case "call": {
       if (!validId) return bad();
       const c = (await personalCalls(owner, day, await rows(owner, day))).find(
@@ -298,6 +316,11 @@ export async function POST(req: Request) {
         const previous = currentDesk(await get<Desk>(owner, key, tx, true), w);
         const choice = changeDesk(previous, w.start, v);
         if (!choice) return false;
+        choice.since = Date.now();
+        choice.label =
+          (choice.mode === "pause" ? previous?.label : label)
+            ?.split(",")[0]
+            .slice(0, 55) || "";
         await put(owner, day, "desk", key, choice, tx);
         // Close exactly at the user's action. A new measured heartbeat must start the next interval.
         await put(
@@ -307,6 +330,10 @@ export async function POST(req: Request) {
           "mac:" + crypto.randomUUID(),
           {
             work: "Stop",
+            changed:
+              !!previous?.project &&
+              choice.mode === "pin" &&
+              previous.project !== choice.project,
             project: "",
             at: Date.now(),
             workStart: w.start,

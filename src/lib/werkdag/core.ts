@@ -11,6 +11,7 @@ export const kinds = [
   "Administratie",
   "Marketing",
   "Overleg",
+  "Ontwikkeling",
   "Overig",
   "Pauze",
 ];
@@ -55,9 +56,12 @@ export type DayCall = {
   later?: boolean;
   checked?: boolean;
   needsReview?: boolean;
+  context?: string;
+  timeProject?: string;
 };
 export type StoreRow = { ref: string; kind: string; payload: unknown };
 export type Day = {
+  changes?: number;
   macStatus?: {
     desk?: import("./desk").Desk;
     latest: number;
@@ -70,7 +74,15 @@ export type Day = {
   visits: Visit[];
   tracks: Track[];
   calls: DayCall[];
-  projects: { id: string; name: string; valuation?: boolean }[];
+  projects: {
+    id: string;
+    name: string;
+    valuation?: boolean;
+    archived?: boolean;
+    internal?: boolean;
+    work?: string;
+    priority?: boolean;
+  }[];
   alerts: { id: string; message: string; seen: boolean }[];
   focus: number;
   focusChangedAt?: number;
@@ -152,7 +164,10 @@ export function validTrack(v: Track, now: number) {
   );
 }
 // Sweep half-open intervals. An interruption wins over travel. Equal kinds use the latest start.
-export function allocate(blocks: Block[]) {
+export function allocate(
+  blocks: Block[],
+  segment?: (b: Block, start: number, end: number) => void,
+) {
   const rows = blocks.map((b) => ({ ...b, elapsed: b.end - b.start, net: 0 }));
   const edges = [...new Set(rows.flatMap((r) => [r.start, r.end]))].sort(
     (a, b) => a - b,
@@ -176,8 +191,10 @@ export function allocate(blocks: Block[]) {
           b.start - a.start ||
           a.id.localeCompare(b.id),
       );
-    if (active.length && active[0].work !== "Pauze")
+    if (active.length && active[0].work !== "Pauze") {
       active[0].net += edges[i] - edges[i - 1];
+      segment?.(active[0], edges[i - 1], edges[i]);
+    }
   }
   return rows;
 }

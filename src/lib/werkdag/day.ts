@@ -1,7 +1,9 @@
+import { measured } from "./insights";
+import { internal } from "./internal";
 import { currentDesk, type Desk } from "./desk";
-import { macGroups, suggestValuationContext } from "./context";
+import { suggestValuationContext } from "./context";
 import { callReview } from "./callReview";
-import { type MacEvent, windowStamps, workWindow } from "./mac";
+import { workWindow } from "./mac";
 import { prisma } from "@/lib/prisma";
 import { getContactNumber } from "@/lib/phone";
 import { searchContactByPhone } from "@/lib/mautic";
@@ -14,7 +16,6 @@ import {
   dayOf,
   journeys,
   minute,
-  type Block,
   type Day,
   type DayCall,
   type FocusBlock,
@@ -27,9 +28,10 @@ export async function personalCalls(
   day: string,
   items: StoreRow[],
   review: boolean | "daily" = false,
+  through = day,
 ) {
   const from = amsterdamTime(day, 0),
-    to = amsterdamTime(day, 1440);
+    to = amsterdamTime(through, 1440);
   const [links, mobile] = await Promise.all([
     speechLinks("pbx-owner-" + digest(owner)),
     prisma.appSetting.findMany({
@@ -68,6 +70,8 @@ export async function personalCalls(
     where: { id: { in: calls.map((c) => endPrefix + c.id) } },
   });
   const results: DayCall[] = [];
+  const byRef = new Map(items.map((r) => [r.ref, r.payload]));
+  const endings = new Map(ends.map((e) => [e.id, e]));
   for (const c of calls) {
     const stamp = personal.get(c.id)!;
     const number = getContactNumber(
@@ -75,7 +79,7 @@ export async function personalCalls(
       c.callerNumber,
       c.destinationNumber,
     );
-    const correction = items.find((r) => r.ref === "call:" + c.id)?.payload as
+    const correction = byRef.get("call:" + c.id) as
       | {
           duration?: number;
           later?: boolean;
@@ -85,9 +89,8 @@ export async function personalCalls(
         }
       | undefined;
     if (correction?.skip) continue;
-    const event = ends.find(
-      (e) => e.id === endPrefix + c.id && e.callId === c.id,
-    );
+    const match = endings.get(endPrefix + c.id);
+    const event = match?.callId === c.id ? match : undefined;
     const measuredEnd = stamp.end || Number(event?.createdAt || 0);
     const hasEvidence =
       !!correction?.confirmed ||
@@ -145,14 +148,17 @@ export async function personalCalls(
       }
     }
 
+    const override = byRef.get("callTime:" + c.id) as
+      { project?: string } | undefined;
     results.push({
+      timeProject: override?.project || undefined,
       id: c.id,
       start: stamp.start,
       ...callReview({
         start: stamp.start,
         measuredEnd,
         now: Date.now(),
-        dayEnd: +to,
+        dayEnd: +amsterdamTime(dayOf(stamp.start), 1440),
         contact: !!c.mauticContactId,
         project: !!c.projectId,
         checked,
@@ -178,7 +184,7 @@ export async function loadDay(
     rows(owner, day),
     meetings(day),
     prisma.project.findMany({
-      select: { id: true, name: true, type: true },
+      select: { id: true, name: true, type: true, projectStatus: true },
       orderBy: { updatedAt: "desc" },
     }),
     get<{ at: number; active: string; manual: boolean; until: number }>(
@@ -192,23 +198,12 @@ export async function loadDay(
     now,
   );
   const calls = await personalCalls(owner, day, items, review);
-  const blocks = items
-    .filter((r) => r.kind === "block")
-    .map((r) => r.payload as Block);
-  const suggestions: Block[] = [];
-  for (const c of calls) {
-    if (c.end)
-      (c.needsReview ? suggestions : blocks).push({
-        id: "call-" + c.id,
-        work: "Telefoon",
-        project: c.project,
-        start: c.start,
-        end: c.end,
-        call: c.id,
-        source: "Kantoor",
-      });
-  }
-  function suggest(b: Block) {
+  const { blocks, suggestions, periods, events, mac } = measured(
+    items,
+    calls,
+    now,
+  );
+  function suggest(b: Day["blocks"][number]) {
     if (
       b.end > now ||
       b.start >= b.end ||
@@ -250,10 +245,6 @@ export async function loadDay(
         source: "Gps · " + (j.distance / 1000).toFixed(1) + " km",
       });
     }
-  const events = items
-    .filter((r) => r.kind === "mac")
-    .map((r) => r.payload as MacEvent);
-  const periods = windowStamps(items);
   const current = workWindow(periods, now);
   const last = current
     ? events
@@ -264,22 +255,7 @@ export async function loadDay(
     items.find((r) => r.ref === "desk:" + day)?.payload as Desk | undefined,
     current,
   );
-  const hidden = new Set(
-    items.filter((r) => r.kind === "skip").map((r) => r.ref),
-  );
-  const edits = new Set(blocks.map((b) => b.id));
-  const removed: [string, number][] = [];
-  for (const r of items) {
-    if (r.ref.startsWith("skip:pin-")) {
-      const { measuredEnd } = r.payload as { measuredEnd?: number };
-      if (measuredEnd) removed.push([r.ref.slice(5), measuredEnd]);
-    }
-  }
-  for (const group of macGroups(events, periods, now, calls, blocks, removed)) {
-    if (!group.id.startsWith("pin-")) suggest(group);
-    else if (!edits.has(group.id) && !hidden.has("skip:" + group.id))
-      blocks.push(group);
-  }
+  mac.forEach(suggest);
   suggestValuationContext(
     suggestions,
     blocks,
@@ -300,16 +276,41 @@ export async function loadDay(
       current,
       last: last ? { at: last.at, work: last.work } : undefined,
     },
+    changes: items.filter(
+      (i) => i.kind === "mac" && (i.payload as { changed?: boolean }).changed,
+    ).length,
     blocks,
     suggestions,
     visits,
     tracks,
     calls,
-    projects: projects.map(({ id, name, type }) => ({
-      id,
-      name,
-      valuation: type === "TAXATIE",
-    })),
+    projects: [
+      ...projects.map(({ id, name, type, projectStatus }) => ({
+        id,
+        name,
+        valuation: type === "TAXATIE",
+        work:
+          type === "TAXATIE"
+            ? "Taxatie"
+            : type === "VERKOOP"
+              ? "Verkoop"
+              : type === "AANKOOP"
+                ? "Aankoop"
+                : undefined,
+        archived: ["GEANNULEERD", "AFGEROND", "GEPASSEERD"].includes(
+          projectStatus || "",
+        ),
+        priority: [
+          "ACTIEF",
+          "RAPPORT_CONCEPT",
+          "LIVE_FUNDA",
+          "OTD_ONDERTEKEND",
+          "ONDER_BOD",
+          "KOOPAKTE",
+        ].includes(projectStatus || ""),
+      })),
+      ...internal,
+    ],
     alerts,
     focus,
     focusChangedAt:

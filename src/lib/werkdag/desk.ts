@@ -1,6 +1,9 @@
 import { kinds } from "./core";
 
 export type Desk = {
+  history?: { project: string; work: string }[];
+  since?: number;
+  label?: string;
   start: number;
   revision: number;
   mode: "pin" | "pause" | "auto";
@@ -15,17 +18,27 @@ export function currentDesk(d: Desk | undefined, w?: { start: number } | null) {
 export function changeDesk(
   previous: Desk | undefined,
   start: number,
-  input: Partial<Desk>,
+  input: Partial<Desk> & { back?: boolean },
 ) {
   const revision = previous?.revision ?? 0;
   if (input.revision !== revision) return;
   const { mode, work, project } = input;
   const stamp = { start, revision: revision + 1 };
+  const history = previous?.history ?? [];
+  if (
+    input.back &&
+    (mode !== "pin" ||
+      !history.length ||
+      history[0].project !== project ||
+      history[0].work !== work)
+  )
+    return;
   if (mode === "auto") return { ...stamp, mode, work: "", project: "" } as Desk;
   if (mode === "pause")
     return {
       ...stamp,
       mode,
+      history,
       work: previous?.work || "",
       project: previous?.project || "",
     } as Desk;
@@ -36,8 +49,20 @@ export function changeDesk(
     work &&
     kinds.includes(work) &&
     !["Pauze", "Telefoon"].includes(work)
-  )
-    return { ...stamp, mode, work, project } as Desk;
+  ) {
+    const changed =
+      previous?.project &&
+      (previous.project !== project || previous.work !== work);
+    const stack = input.back
+      ? history.slice(1)
+      : changed && previous
+        ? [
+            { project: previous.project, work: previous.work },
+            ...history,
+          ].slice(0, 12)
+        : history;
+    return { ...stamp, mode, work, project, history: stack } as Desk;
+  }
 }
 
 // Older extension versions can only report automatic suggestions.
