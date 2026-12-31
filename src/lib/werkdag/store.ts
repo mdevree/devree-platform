@@ -1,3 +1,4 @@
+import { workWindow } from "./mac";
 import { knownAddress } from "./visits";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -187,4 +188,32 @@ export async function stateNow(owner: string, now: number) {
     return { until: manual && manual.until > now ? manual.until : 0 };
   const [data, agenda] = await Promise.all([rows(owner, day), meetings(day)]);
   return timeline(data, agenda, now);
+}
+
+// Use the owner/day/kind index. Only read the segment times, not GPS samples.
+export async function currentWorkWindow(
+  owner: string,
+  day: string,
+  db: DB = prisma,
+  lock = false,
+) {
+  const times = await db.$queryRaw<
+    { began: string; expires: string; stopped: string | null }[]
+  >`
+    SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.start')) AS began,
+           JSON_UNQUOTE(JSON_EXTRACT(payload,'$.limit')) AS expires,
+           JSON_UNQUOTE(JSON_EXTRACT(payload,'$.end')) AS stopped
+    FROM workday_entries
+    WHERE owner=${owner} AND day=${day} AND kind='track'
+    ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
+  const now = Date.now();
+  if (day !== dayOf(now)) return null;
+  return workWindow(
+    times.map((t) => ({
+      start: Number(t.began),
+      limit: Number(t.expires),
+      end: t.stopped == null ? undefined : Number(t.stopped),
+    })),
+    now,
+  );
 }

@@ -1,3 +1,4 @@
+import { macIntervals, type MacEvent } from "./mac";
 import { prisma } from "@/lib/prisma";
 import { getContactNumber } from "@/lib/phone";
 import { searchContactByPhone } from "@/lib/mautic";
@@ -239,12 +240,9 @@ export async function loadDay(
     }
   const events = items
     .filter((r) => r.kind === "mac")
-    .map((r) => r.payload as { at: number; project: string; work: string })
-    .sort((a, b) => a.at - b.at);
+    .map((r) => r.payload as MacEvent);
   let group: Block | undefined;
-  for (const [i, e] of events.entries()) {
-    const next = events[i + 1];
-    if (!next || e.work === "Stop" || next.at - e.at > 6 * minute) continue;
+  for (const e of macIntervals(events, tracks, now)) {
     const after = calls.find(
       (c) =>
         c.end &&
@@ -260,14 +258,14 @@ export async function loadDay(
       group.project === e.project &&
       group.work === work
     ) {
-      group.end = next.at;
+      group.end = e.end;
       continue;
     }
     if (group) suggest(group);
     group = {
       id: "mac-" + e.at,
       start: e.at,
-      end: next.at,
+      end: e.end,
       project: e.project,
       work,
       source: "Mac",

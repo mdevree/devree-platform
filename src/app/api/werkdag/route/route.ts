@@ -44,6 +44,15 @@ export async function POST(req: Request) {
     // Mobile 1.15 reports a closed segment on End Workday and Privacy Pause.
     // Close only a personal focus block active at that time, even on offline sync.
     const day = dayOf(start);
+    if (end !== undefined && old?.end === undefined) {
+      // Only provisional Mac samples for this exact segment. A late phone
+      // stop must not retain a private project or activity after the boundary.
+      await tx.$executeRaw`UPDATE workday_entries
+        SET payload=JSON_OBJECT('work','Stop','project','','at',${end},'workStart',${start})
+        WHERE owner=${who.owner} AND day=${day} AND kind='mac'
+          AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.workStart'))=${String(start)}
+          AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.at')) AS UNSIGNED)>=${end}`;
+    }
     if (
       end !== undefined &&
       old?.end === undefined &&

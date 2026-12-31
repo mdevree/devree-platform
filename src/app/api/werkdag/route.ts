@@ -16,6 +16,7 @@ import {
   response,
   identity,
   isPost,
+  currentWorkWindow,
   get,
   put,
   meetings,
@@ -204,11 +205,29 @@ export async function POST(req: Request) {
         (!kinds.includes(v.work) && v.work !== "Stop")
       )
         return bad();
-      await put(owner, day, "mac", "mac:" + id, {
-        work: v.work,
-        project: v.project || "",
-        at: now,
+      if (!Number.isSafeInteger(v.workStart)) return bad();
+      const saved = await prisma.$transaction(async (tx) => {
+        const current = await currentWorkWindow(owner, day, tx, true);
+        const at = Date.now();
+        if (!current || current.start !== v.workStart || at >= current.limit)
+          return false;
+        await put(
+          owner,
+          day,
+          "mac",
+          "mac:" + id,
+          {
+            work: v.work,
+            project: v.project || "",
+            at,
+            workStart: current.start,
+          },
+          tx,
+        );
+        return true;
       });
+      if (!saved)
+        return response({ error: "Geen bijbehorende actieve werkdag." }, 409);
       break;
     }
     case "seen": {
