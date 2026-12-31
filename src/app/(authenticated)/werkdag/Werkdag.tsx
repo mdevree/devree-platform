@@ -186,6 +186,7 @@ function Editor({
           await act({
             action: "save",
             id: block.id,
+            measuredEnd: block.measuredEnd ?? block.end,
             start: ms(start, block.start),
             end: ms(end, block.end),
             work,
@@ -235,7 +236,11 @@ function Editor({
             onClick={async () => {
               if (
                 confirm("Dit werkblok verwijderen?") &&
-                (await act({ action: "remove", id: block.id }))
+                (await act({
+                  action: "remove",
+                  id: block.id,
+                  measuredEnd: block.measuredEnd ?? block.end,
+                }))
               )
                 close();
             }}
@@ -540,12 +545,171 @@ function MacGroup({
     </details>
   );
 }
+function DossierKeuze({
+  status,
+  projects,
+  busy,
+  act,
+  now,
+}: {
+  status: NonNullable<Day["macStatus"]>;
+  projects: Day["projects"];
+  busy: boolean;
+  act: Act;
+  now: number;
+}) {
+  const { desk, current, last } = status;
+  const [search, find] = useState("");
+  const [project, select] = useState("");
+  const [work, choose] = useState("Taxatie");
+  const [show, toggle] = useState(!desk?.project);
+  const [bridge, setBridge] = useState("");
+  useEffect(() => {
+    function read() {
+      setBridge(document.documentElement.dataset.dvDesk || "");
+    }
+    const watch = new MutationObserver(read);
+    watch.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-dv-desk"],
+    });
+    read();
+    return () => watch.disconnect();
+  }, []);
+  if (!current) return null;
+  const enabled = now - Number(bridge) < 15000 && Number(bridge) <= now + 2000;
+  const paused = desk?.mode === "pause";
+  const name = projects.find((p) => p.id === desk?.project)?.name;
+  const visible = projects.filter((p) =>
+    p.name.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  function change(mode: "pin" | "auto" | "pause", id = "", kind = "") {
+    return act({
+      action: "desk",
+      workStart: current!.start,
+      revision: desk?.revision ?? 0,
+      mode,
+      project: id,
+      work: kind,
+    });
+  }
+  return (
+    <>
+      {desk?.project && (
+        <p>
+          <strong>
+            {desk.work} · {name || "Gekozen dossier"}
+          </strong>
+        </p>
+      )}
+      <p role="status">
+        {paused
+          ? "Mac gepauzeerd. Alleen handmatig hervatten."
+          : desk?.mode === "pin"
+            ? !last || last.work === "Stop"
+              ? "Wacht op Mac-activiteit."
+              : now - last.at > 95000
+                ? "Geen recente meting. Controleer Chrome en Kantoor."
+                : "Telt mee in alle apps · laatste meting " + clock(last.at)
+            : "Automatische voorstellen in Realworks en Kantoor. Bevestig ze om de tijd mee te tellen."}
+      </p>
+      <div>
+        {paused ? (
+          <button
+            className={styles.main}
+            disabled={busy || !enabled}
+            onClick={() =>
+              change(desk.project ? "pin" : "auto", desk.project, desk.work)
+            }
+          >
+            Hervat Mac
+          </button>
+        ) : (
+          <button disabled={busy} onClick={() => change("pause")}>
+            Pauzeer Mac
+          </button>
+        )}
+        {desk?.project && (
+          <>
+            <button disabled={busy} onClick={() => toggle(!show)}>
+              {show ? "Annuleer wissel" : "Wissel dossier"}
+            </button>
+            <button disabled={busy} onClick={() => change("auto")}>
+              Terug naar voorstellen
+            </button>
+          </>
+        )}
+      </div>
+      {enabled && show && (
+        <div>
+          <input
+            aria-label="Zoek dossier"
+            placeholder="Zoek adres of dossier"
+            value={search}
+            onChange={(e) => {
+              find(e.target.value);
+              select("");
+            }}
+          />
+          <select
+            aria-label="Dossier voor alle apps"
+            value={project}
+            onChange={(e) => {
+              select(e.target.value);
+              if (visible.find((p) => p.id === e.target.value)?.valuation)
+                choose("Taxatie");
+            }}
+          >
+            <option value="">
+              {visible.length ? "Kies dossier" : "Geen dossier gevonden"}
+            </option>
+            {visible.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Werksoort voor alle apps"
+            value={work}
+            onChange={(e) => choose(e.target.value)}
+          >
+            {kinds
+              .filter((k) => !["Pauze", "Telefoon"].includes(k))
+              .map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+          </select>
+          <button
+            className={styles.main}
+            disabled={busy || !project}
+            onClick={() => change("pin", project, work)}
+          >
+            {paused ? "Start en hervat Mac" : "Start dossier"}
+          </button>
+        </div>
+      )}
+      <small>
+        {enabled
+          ? "Een gekozen dossier telt direct mee in alle apps. Vergrendeling of 3 minuten inactiviteit pauzeert de meting vanzelf. Houd Kantoor open in Chrome."
+          : bridge === "off"
+            ? "Zet ‘Werkblokken automatisch voorstellen’ aan in de Chrome-extensie."
+            : "Voor een vast dossier heb je Mijn werkdag 1.3.0 of hoger in Chrome op de Mac nodig."}
+        {current.desktop
+          ? " Start op je iPhone neemt de werkdag over."
+          : " De gps stop je op je iPhone via Route aan → Privépauze."}
+      </small>
+    </>
+  );
+}
 function MacPanel({
+  projects,
   status,
   busy,
   act,
   day,
 }: {
+  projects: Day["projects"];
   status: NonNullable<Day["macStatus"]>;
   busy: boolean;
   act: Act;
@@ -586,31 +750,37 @@ function MacPanel({
           </button>
         )}
       </div>
-      <p>
-        {closed
-          ? "Vanaf morgen kun je opnieuw starten."
-          : !current
-            ? "Start zonder gps. Houd Kantoor open in Chrome. De registratie stopt uiterlijk om 21.00 uur."
-            : !last
-              ? "Wacht op de eerste meting. Werk in Realworks of in een Kantoor-project. Controleer bij uitblijven de optie ‘Werkblokken automatisch voorstellen’ in Chrome."
-              : last.work === "Stop"
-                ? "Meting gepauzeerd om " +
-                  clock(last.at) +
-                  ". Ga terug naar Realworks of een project om verder te meten."
-                : (recent ? "Laatste meting" : "Geen recente meting") +
-                  " · " +
-                  last.work +
-                  " om " +
-                  clock(last.at)}
-      </p>
-      {!closed && current && (
-        <small>
-          {current.desktop
-            ? "Een start op je iPhone neemt de registratie over."
-            : "Pauzeer of stop op de iPhone."}{" "}
-          Alleen gemeten activiteit levert voorstellen op. Bevestig ze om de
-          tijd mee te tellen.
-        </small>
+      {closed ? (
+        <p>Vanaf morgen kun je opnieuw starten.</p>
+      ) : !current ? (
+        <p>
+          Start zonder gps. Houd Kantoor open in Chrome. De registratie stopt
+          uiterlijk om 21.00 uur.
+        </p>
+      ) : (
+        <>
+          <DossierKeuze
+            key={current.start + "-" + (status.desk?.revision ?? 0)}
+            projects={projects}
+            status={status}
+            busy={busy}
+            act={act}
+            now={now}
+          />
+          {(!status.desk || status.desk.mode === "auto") && (
+            <p>
+              {!last
+                ? "Wacht op de eerste meting."
+                : last.work === "Stop"
+                  ? "Meting gepauzeerd om " + clock(last.at)
+                  : (recent ? "Laatste meting" : "Geen recente meting") +
+                    " · " +
+                    last.work +
+                    " om " +
+                    clock(last.at)}
+            </p>
+          )}
+        </>
       )}
     </section>
   );
@@ -670,7 +840,11 @@ export default function Werkdag() {
         msg("Controleer de actuele metingen en selecteer opnieuw.");
         return false;
       }
-      if (data.action === "desktopStart" || data.action === "desktopStop") {
+      if (
+        data.action === "desk" ||
+        data.action === "desktopStart" ||
+        data.action === "desktopStop"
+      ) {
         await load();
         msg(
           "Controleer de actuele status van de Mac-registratie. De werkdag kan intussen gewijzigd zijn.",
@@ -774,6 +948,7 @@ export default function Werkdag() {
       {today && day.macStatus && (
         <MacPanel
           key={day.day}
+          projects={day.projects}
           status={day.macStatus}
           busy={busy}
           act={act}

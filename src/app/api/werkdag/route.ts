@@ -1,3 +1,9 @@
+import {
+  changeDesk,
+  currentDesk,
+  acceptsSample,
+  type Desk,
+} from "@/lib/werkdag/desk";
 import { selectedMeasurements } from "@/lib/werkdag/context";
 import { desktopChange } from "@/lib/werkdag/mac";
 import { amsterdamTime } from "@/lib/pbx/core";
@@ -56,6 +62,16 @@ export async function POST(req: Request) {
         where: { id: v.project },
         select: { id: true },
       })))
+  )
+    return bad();
+  if (
+    (v.action === "remove" || v.action === "save") &&
+    validId &&
+    id.startsWith("pin-") &&
+    (!Number.isSafeInteger(v.measuredEnd) ||
+      v.measuredEnd <= Number(id.slice(4)) ||
+      v.measuredEnd > now ||
+      dayOf(v.measuredEnd - 1) !== day)
   )
     return bad();
   switch (v.action) {
@@ -119,6 +135,7 @@ export async function POST(req: Request) {
         return bad();
       await put(owner, day, "block", "block:" + id, {
         id,
+        ...(id.startsWith("pin-") ? { measuredEnd: v.measuredEnd } : {}),
         start,
         end,
         work,
@@ -132,7 +149,18 @@ export async function POST(req: Request) {
       break;
     case "remove":
       if (!validId) return bad();
-      await prisma.$executeRaw`DELETE FROM workday_entries WHERE owner=${owner} AND day=${day} AND kind='block' AND ref=${"block:" + id}`;
+      await prisma.$transaction(async (tx) => {
+        if (id.startsWith("pin-"))
+          await put(
+            owner,
+            day,
+            "skip",
+            "skip:" + id,
+            { measuredEnd: v.measuredEnd },
+            tx,
+          );
+        await tx.$executeRaw`DELETE FROM workday_entries WHERE owner=${owner} AND day=${day} AND kind='block' AND ref=${"block:" + id}`;
+      });
       break;
     case "call": {
       if (!validId) return bad();
@@ -261,6 +289,36 @@ export async function POST(req: Request) {
         );
       break;
     }
+    case "desk": {
+      if (day !== today || !Number.isSafeInteger(v.workStart)) return bad();
+      const ok = await prisma.$transaction(async (tx) => {
+        const w = await currentWorkWindow(owner, day, tx, true);
+        if (!w || w.start !== v.workStart) return false;
+        const key = "desk:" + day;
+        const previous = currentDesk(await get<Desk>(owner, key, tx, true), w);
+        const choice = changeDesk(previous, w.start, v);
+        if (!choice) return false;
+        await put(owner, day, "desk", key, choice, tx);
+        // Close exactly at the user's action. A new measured heartbeat must start the next interval.
+        await put(
+          owner,
+          day,
+          "mac",
+          "mac:" + crypto.randomUUID(),
+          {
+            work: "Stop",
+            project: "",
+            at: Date.now(),
+            workStart: w.start,
+          },
+          tx,
+        );
+        return true;
+      });
+      if (!ok)
+        return response({ error: "Keuze gewijzigd of werkdag gestopt." }, 409);
+      break;
+    }
     case "mac": {
       if (
         day !== today ||
@@ -274,6 +332,12 @@ export async function POST(req: Request) {
         const at = Date.now();
         if (!current || current.start !== v.workStart || at >= current.limit)
           return false;
+        const choice = currentDesk(
+          await get<Desk>(owner, "desk:" + day, tx, true),
+          current,
+        );
+        if (!acceptsSample(choice, v.work, v.project || "", v.revision))
+          return false;
         await put(
           owner,
           day,
@@ -283,6 +347,9 @@ export async function POST(req: Request) {
             work: v.work,
             project: v.project || "",
             at,
+            ...(choice?.mode === "pin" && v.work !== "Stop"
+              ? { pinned: true }
+              : {}),
             workStart: current.start,
           },
           tx,

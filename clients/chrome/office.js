@@ -24,6 +24,11 @@
     if (!chrome.runtime?.id) return;
     try {
       const s = await chrome.storage.local.get(["monitor", "autoWork"]);
+      if (location.pathname === "/werkdag") {
+        document.documentElement.dataset.dvDesk = s.autoWork
+          ? String(Date.now())
+          : "off";
+      }
       if (s.monitor || s.autoWork)
         await chrome.runtime.sendMessage({ action: "pulse" });
     } catch {

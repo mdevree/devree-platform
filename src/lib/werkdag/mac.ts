@@ -40,6 +40,7 @@ export type MacEvent = {
   at: number;
   work: string;
   project: string;
+  pinned?: boolean;
   workStart?: number;
 };
 
@@ -86,7 +87,11 @@ export function macIntervals(
       );
       if (boundary <= now) end = Math.min(end, boundary);
     }
-    if (end <= now && end > e.at && end - e.at <= 6 * minute)
+    if (
+      end <= now &&
+      end > e.at &&
+      end - e.at <= (e.pinned ? 95000 : 6 * minute)
+    )
       result.push({ ...e, end });
   }
   return result;

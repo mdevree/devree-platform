@@ -11,9 +11,9 @@ async function init() {
   el("monitor").checked = !!s.monitor;
   el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-  if (chrome.runtime.getManifest().version !== "1.2.1") {
+  if (chrome.runtime.getManifest().version !== "1.3.0") {
     el("workState").textContent =
-      "Klik op Update toepassen voor herkenning van taxatieformulieren. Je voorkeuren blijven behouden.";
+      "Klik op Update toepassen voor één dossier voor alle apps. Je voorkeuren blijven behouden.";
     el("update").hidden = false;
     el("update").onclick = () => chrome.runtime.reload();
     return;

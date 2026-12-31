@@ -116,25 +116,31 @@ export function macGroups(
   now: number,
   calls: DayCall[],
   confirmed: Block[],
+  removed: [string, number][] = [],
 ) {
-  const saved = new Map(confirmed.map((b) => [b.id, b.end]));
+  const saved = new Map<string, number>(removed);
+  for (const b of confirmed) saved.set(b.id, b.measuredEnd ?? b.end);
   const result: Block[] = [];
   let group: Block | undefined;
   for (const e of macIntervals(events, periods, now)) {
-    const after = calls.find(
-      (c) =>
-        c.end &&
-        c.end <= e.at &&
-        e.at - c.end < 5 * minute &&
-        c.project &&
-        c.project === e.project,
-    );
+    const id = (e.pinned ? "pin-" : "mac-") + e.at;
+    const after =
+      !e.pinned &&
+      calls.find(
+        (c) =>
+          c.end &&
+          c.end <= e.at &&
+          e.at - c.end < 5 * minute &&
+          c.project &&
+          c.project === e.project,
+      );
     const work = after ? "Nawerk" : e.work;
     if (
       group &&
       group.end === e.at &&
       (saved.get(group.id) ?? Infinity) > e.at &&
-      !saved.has("mac-" + e.at) &&
+      !saved.has(id) &&
+      group.id.startsWith("pin-") === !!e.pinned &&
       !periods.some((t) => t.start > group!.start && t.start <= e.at) &&
       group.project === e.project &&
       group.work === work
@@ -144,12 +150,12 @@ export function macGroups(
     }
     if (group) result.push(group);
     group = {
-      id: "mac-" + e.at,
+      id,
       start: e.at,
       end: e.end,
       project: e.project,
       work,
-      source: "Mac",
+      source: e.pinned ? "Mac · gekozen dossier" : "Mac",
     };
   }
   if (group) result.push(group);

@@ -72,9 +72,10 @@ const missing = "Uit · open Kantoor en controleer je aanmelding.";
 const ready = "Uit · start in Mijn werkdag op de Mac of op je iPhone.";
 const running = "Aan · werkdag actief.";
 const unavailable = "Uit · werkdagstatus niet beschikbaar.";
-async function record(workStart, work, project = "") {
+async function record(workStart, work, project = "", revision) {
   return api({
     action: "mac",
+    revision,
     work,
     project,
     workStart,
@@ -85,7 +86,7 @@ async function stopCapture() {
   const { recording } = await session.get("recording");
   if (!recording) return;
   await session.remove("recording");
-  await record(recording.start, "Stop").catch(() => {});
+  await record(recording.start, "Stop", "", recording.revision).catch(() => {});
 }
 async function activeWork() {
   const tab = await current();
@@ -102,8 +103,12 @@ async function activeWork() {
       return { work: "Administratie", project };
   } else if (tab.url.startsWith("https://crm.realworks.nl/")) {
     return {
-      work: new URL(tab.url).pathname.startsWith("/servlets/objects/broker.taxatie/") ||
-        /taxat/i.test(tab.title || "") ? "Taxatie" : "Overig",
+      work:
+        new URL(tab.url).pathname.startsWith(
+          "/servlets/objects/broker.taxatie/",
+        ) || /taxat/i.test(tab.title || "")
+          ? "Taxatie"
+          : "Overig",
       project: "",
     };
   }
@@ -145,23 +150,40 @@ async function syncWork(force = false) {
     }
     if (recording && recording.start !== w.start)
       await session.remove("recording");
-    const work = await activeWork();
+    const desk = status.desk;
+    if (desk && (desk.start !== w.start || desk.mode === "pause")) {
+      // The server already closed the previous interval on the user's click.
+      await session.remove("recording");
+      return "Mac gepauzeerd · hervat in Mijn werkdag.";
+    }
+    const pinned = desk?.mode === "pin";
+    const revision = desk?.revision;
+    const label = pinned ? "Aan · " + desk.work + " in alle apps." : running;
+    // Explicit choice needs no foreground app, title, URL or new host access.
+    const work = pinned
+      ? (await chrome.idle.queryState(180)) === "active"
+        ? desk
+        : undefined
+      : await activeWork();
     if (!work || !(await state.get("autoWork")).autoWork) {
       await stopCapture();
-      return running;
+      return pinned ? "Mac inactief · automatisch hervatten." : running;
     }
     const key = work.work + "|" + work.project;
     if (
       recording?.start === w.start &&
       recording.key === key &&
-      Date.now() - recording.at < 4 * 60000
+      recording.revision === revision &&
+      Date.now() - recording.at < (pinned ? 30000 : 4 * 60000)
     )
-      return running;
+      return label;
     if (w.limit <= Date.now()) return ready;
-    const saved = await record(w.start, work.work, work.project);
+    const saved = await record(w.start, work.work, work.project, revision);
     if (!saved.ok) throw Error("Werkdag gestopt");
-    await session.set({ recording: { start: w.start, at: Date.now(), key } });
-    return running;
+    await session.set({
+      recording: { start: w.start, at: Date.now(), key, revision },
+    });
+    return label;
   } catch {
     await session.remove("recording");
     return missing;
@@ -258,7 +280,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 async function initialize() {
   await state.remove("track");
-  await chrome.alarms.create("work-sync", { periodInMinutes: 1 });
+  await chrome.alarms.create("work-sync", { periodInMinutes: 0.5 });
   const tabs = await chrome.tabs.query({ url: base + "/*" });
   await Promise.all(
     tabs
@@ -282,22 +304,45 @@ chrome.alarms.onAlarm.addListener((a) => {
 const crm = "https://crm.realworks.nl/";
 const objectLink = crm + "#dv-open-object";
 function isObject(t) {
-  if (!t || t.incognito || t.discarded || t.pendingUrl || !t.url?.startsWith(crm)) return false;
-  return /^\/servlets\/objects\/broker\.(taxatie|brokerobject)\/(modify|view)\/?$/.test(new URL(t.url).pathname);
+  if (
+    !t ||
+    t.incognito ||
+    t.discarded ||
+    t.pendingUrl ||
+    !t.url?.startsWith(crm)
+  )
+    return false;
+  return /^\/servlets\/objects\/broker\.(taxatie|brokerobject)\/(modify|view)\/?$/.test(
+    new URL(t.url).pathname,
+  );
 }
 async function goObject(id, created) {
   const tabs = await chrome.tabs.query({ url: crm + "*" });
-  const selected = tabs.filter(isObject).sort((a,b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
-  if (!selected) return indicate("Geen open taxatie of woning. Kies je dossier in Realworks.", "");
+  const selected = tabs
+    .filter(isObject)
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+  if (!selected)
+    return indicate(
+      "Geen open taxatie of woning. Kies je dossier in Realworks.",
+      "",
+    );
   const dest = await chrome.tabs.get(selected.id);
   if (!isObject(dest) || dest.url !== selected.url) return;
-  await chrome.tabs.update(dest.id, {active:true});
-  await chrome.windows.update(dest.windowId, {focused:true});
+  await chrome.tabs.update(dest.id, { active: true });
+  await chrome.windows.update(dest.windowId, { focused: true });
   if (created) {
     const launcher = await chrome.tabs.get(id).catch(() => null);
-    if (launcher && launcher.id !== dest.id && !launcher.pinned && !launcher.incognito &&
-        !launcher.openerTabId && (!launcher.url || launcher.url === "about:blank" || launcher.url === objectLink) &&
-        (launcher.pendingUrl || launcher.url) === objectLink)
+    if (
+      launcher &&
+      launcher.id !== dest.id &&
+      !launcher.pinned &&
+      !launcher.incognito &&
+      !launcher.openerTabId &&
+      (!launcher.url ||
+        launcher.url === "about:blank" ||
+        launcher.url === objectLink) &&
+      (launcher.pendingUrl || launcher.url) === objectLink
+    )
       await chrome.tabs.remove(launcher.id);
   }
   return indicate("Realworks · laatste open taxatie of woning", "");
@@ -308,18 +353,20 @@ function checkObject(tab) {
   const now = Date.now();
   const stamp = justCreated.get(tab.id);
   if (stamp === -1) return;
-  justCreated.set(tab.id,-1);
-  void goObject(tab.id, stamp > now-5000).catch(() =>
-    indicate("Open je taxatie of woning in Realworks.", "?"));
+  justCreated.set(tab.id, -1);
+  void goObject(tab.id, stamp > now - 5000).catch(() =>
+    indicate("Open je taxatie of woning in Realworks.", "?"),
+  );
 }
-chrome.tabs.onCreated?.addListener((t)=>{
+chrome.tabs.onCreated?.addListener((t) => {
   const now = Date.now();
-  for (const [id, at] of justCreated) if (at !== -1 && at < now-5000) justCreated.delete(id);
-  justCreated.set(t.id,now);
+  for (const [id, at] of justCreated)
+    if (at !== -1 && at < now - 5000) justCreated.delete(id);
+  justCreated.set(t.id, now);
   checkObject(t);
 });
-chrome.tabs.onRemoved?.addListener(id=>justCreated.delete(id));
-chrome.tabs.onUpdated.addListener((id, change, t)=>{
+chrome.tabs.onRemoved?.addListener((id) => justCreated.delete(id));
+chrome.tabs.onUpdated.addListener((id, change, t) => {
   if (!change.url) return;
   if (change.url === objectLink) checkObject(t);
   else if (justCreated.get(id) === -1) justCreated.delete(id);

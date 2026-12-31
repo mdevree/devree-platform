@@ -21,6 +21,7 @@ export type Block = {
   work: string;
   project: string;
   source?: string;
+  measuredEnd?: number;
   later?: boolean;
   call?: string;
 };
@@ -58,6 +59,7 @@ export type DayCall = {
 export type StoreRow = { ref: string; kind: string; payload: unknown };
 export type Day = {
   macStatus?: {
+    desk?: import("./desk").Desk;
     latest: number;
     current: { start: number; limit: number; desktop?: boolean } | null;
     last?: { at: number; work: string };

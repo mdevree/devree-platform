@@ -1,3 +1,4 @@
+import { currentDesk, type Desk } from "./desk";
 import { macGroups, suggestValuationContext } from "./context";
 import { callReview } from "./callReview";
 import { type MacEvent, windowStamps, workWindow } from "./mac";
@@ -259,8 +260,26 @@ export async function loadDay(
         .filter((e) => e.workStart === current.start)
         .sort((a, b) => b.at - a.at)[0]
     : undefined;
-  for (const group of macGroups(events, periods, now, calls, blocks))
-    suggest(group);
+  const desk = currentDesk(
+    items.find((r) => r.ref === "desk:" + day)?.payload as Desk | undefined,
+    current,
+  );
+  const hidden = new Set(
+    items.filter((r) => r.kind === "skip").map((r) => r.ref),
+  );
+  const edits = new Set(blocks.map((b) => b.id));
+  const removed: [string, number][] = [];
+  for (const r of items) {
+    if (r.ref.startsWith("skip:pin-")) {
+      const { measuredEnd } = r.payload as { measuredEnd?: number };
+      if (measuredEnd) removed.push([r.ref.slice(5), measuredEnd]);
+    }
+  }
+  for (const group of macGroups(events, periods, now, calls, blocks, removed)) {
+    if (!group.id.startsWith("pin-")) suggest(group);
+    else if (!edits.has(group.id) && !hidden.has("skip:" + group.id))
+      blocks.push(group);
+  }
   suggestValuationContext(
     suggestions,
     blocks,
@@ -276,6 +295,7 @@ export async function loadDay(
   return {
     day,
     macStatus: {
+      desk,
       latest: periods.reduce((n, t) => Math.max(n, t.start), 0),
       current,
       last: last ? { at: last.at, work: last.work } : undefined,
