@@ -797,6 +797,12 @@ function MacPanel({
         </p>
       ) : (
         <>
+          {current.desktop && (
+            <small>
+              Stop op Mac beëindigt ook tijdelijke Focus. Handmatig Niet storen
+              en afspraken blijven gelden.
+            </small>
+          )}
           <DossierKeuze
             key={current.start + "-" + (status.desk?.revision ?? 0)}
             projects={projects}
@@ -1028,7 +1034,8 @@ export default function Werkdag() {
           <p>
             Langste aaneengesloten werkblok zonder gesprek{" "}
             <strong>{duration(report.longest)}</strong> · {day.changes ?? 0}{" "}
-            dossierwissels op de Mac · {report.calls} gesprekken, waarvan{" "}
+            dossierwissels op de Mac · {report.calls}{" "}
+            {report.calls === 1 ? "gesprek" : "gesprekken"}, waarvan{" "}
             {report.interruptions} tijdens werk aan een ander dossier.
           </p>
           {[...report.projects]

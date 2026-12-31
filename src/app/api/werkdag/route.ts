@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import {
   dayOf,
   focusChange,
+  focusAfterStop,
   type FocusBlock,
   question,
   moving,
@@ -298,6 +299,12 @@ export async function POST(req: Request) {
           segment,
           tx,
         );
+        if (v.action === "desktopStop") {
+          const key = "focus:" + day;
+          const previous = await get<FocusBlock>(owner, key, tx, true);
+          const stopped = focusAfterStop(previous, at, Date.now());
+          if (stopped) await put(owner, day, "focus", key, stopped, tx);
+        }
         return true;
       });
       if (!saved)

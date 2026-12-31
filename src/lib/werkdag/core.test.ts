@@ -4,6 +4,7 @@ import {
   allocate,
   focusAppliesAtStop,
   focusChange,
+  focusAfterStop,
   dayOf,
   journeys,
   question,
@@ -235,4 +236,24 @@ test("Een laat startverzoek van een oud scherm kan de stop niet terugdraaien", (
     focusChange(stopped!, start + m, true, start + 2 * m)?.until,
     start + 47 * m,
   );
+});
+
+test("Mac en iPhone stoppen tijdelijke Focus, een latere keuze blijft staan", () => {
+  const active = focusChange(undefined, 0, true, 1000)!;
+  const stopped = focusAfterStop(active, 3000, 4000)!;
+  assert.equal(stopped.until, 0);
+  assert.equal(focusChange(stopped, 1000, true, 5000), null);
+  assert.equal(
+    focusAfterStop(focusChange(stopped, 4000, true, 5000)!, 3000, 6000),
+    undefined,
+  );
+  assert.equal(focusAfterStop(stopped, 3000, 6000), undefined);
+  const expired = focusAfterStop(active, active.until, active.until + 1)!;
+  assert.equal(expired.until, 0);
+  assert.equal(
+    focusChange(expired, active.changedAt, true, active.until + 2),
+    null,
+  );
+  const idle = focusAfterStop(undefined, 3000, 4000);
+  assert.equal(focusChange(idle, 0, true, 5000), null);
 });

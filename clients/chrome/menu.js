@@ -11,7 +11,7 @@ async function init() {
   el("monitor").checked = !!s.monitor;
   el("autoWork").checked = !!s.autoWork;
   if (s.message) el("status").textContent = s.message;
-  if (chrome.runtime.getManifest().version !== "1.5.1") {
+  if (chrome.runtime.getManifest().version !== "1.5.2") {
     el("workState").textContent =
       "Klik op Update toepassen voor het projectwiel en de pauzeknop. Je voorkeuren blijven behouden.";
     el("update").hidden = false;

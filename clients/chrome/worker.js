@@ -78,7 +78,21 @@ async function indicate(message, badge) {
 }
 const off = "Automatisch voorstellen staat uit.";
 const missing = "Uit · open Kantoor en controleer je aanmelding.";
-const ready = "Uit · start in Mijn werkdag op de Mac of op je iPhone.";
+function closed(now) {
+  return (
+    Number(
+      new Date(now).toLocaleTimeString("nl-NL", {
+        timeZone: "Europe/Amsterdam",
+        hourCycle: "h23",
+        hour: "2-digit",
+      }),
+    ) >= 21
+  );
+}
+const ready = () =>
+  closed(Date.now())
+    ? "Uit · de werkdag is afgelopen. Je kunt morgen opnieuw starten."
+    : "Uit · start in Mijn werkdag op de Mac of op je iPhone.";
 const running = "Aan · werkdag actief.";
 const unavailable = "Uit · werkdagstatus niet beschikbaar.";
 async function record(workStart, work, project = "", revision) {
@@ -168,13 +182,7 @@ async function reminder(running, allow) {
     !tab.url?.startsWith("https://crm.realworks.nl/") ||
     !(await chrome.windows.get(tab.windowId)).focused ||
     (await chrome.idle.queryState(60)) !== "active" ||
-    Number(
-      new Date(now).toLocaleTimeString("nl-NL", {
-        hour: "2-digit",
-        hourCycle: "h23",
-        timeZone: "Europe/Amsterdam",
-      }),
-    ) >= 21
+    closed(now)
   ) {
     if (nudge.at) await session.set({ nudge: { day, done: !!nudge.shown } });
     return false;
@@ -408,7 +416,7 @@ async function capture(force, report) {
     ) {
       // The server closes the old segment at the actual phone stop time.
       await session.remove("recording");
-      return w === null ? ready : unavailable;
+      return w === null ? ready() : unavailable;
     }
     if (recording && recording.start !== w.start)
       await session.remove("recording");
@@ -439,7 +447,7 @@ async function capture(force, report) {
       Date.now() - recording.at < (pinned ? 30000 : 4 * 60000)
     )
       return label;
-    if (w.limit <= Date.now()) return ready;
+    if (w.limit <= Date.now()) return ready();
     const saved = await record(w.start, work.work, work.project, revision);
     if (!saved.ok) throw Error("Werkdag gestopt");
     await session.set({
@@ -512,12 +520,27 @@ async function run(action) {
     if (action === "focus") {
       const last = await api();
       const on = last.focus <= Date.now();
-      await api({ action: "focus", on });
+      const changed = await api(
+        { action: "focus", on, expected: last.changedAt ?? 0 },
+        { wheel: true },
+      );
+      if (!changed?.ok || !Number.isSafeInteger(changed.changedAt))
+        return indicate("Focus niet bevestigd. Controleer Mijn werkdag.", "?");
       await indicate("Wijziging aangevraagd · wacht op de centrale", "…");
       for (let i = 0; i < 5; i++) {
         await new Promise((resolve) => setTimeout(resolve, 2400));
         const s = await api();
-        if (s.ack < 0) continue;
+        if (s.changedAt !== changed.changedAt)
+          return indicate(
+            "Focus is inmiddels gewijzigd. Controleer Mijn werkdag.",
+            "?",
+          );
+        if (
+          s.ack < 0 ||
+          !s.acknowledgedAt ||
+          s.acknowledgedAt <= changed.changedAt
+        )
+          continue;
         if (s.manual)
           return indicate("Handmatig Niet storen blijft actief", "DND");
         if (s.ack > Date.now() && (!on || s.ack >= s.focus - 1000))
@@ -591,7 +614,7 @@ async function wheelChange(m) {
   if (m.mode === "start" && !s.current) {
     body = { action: "desktopStart", expected: s.latest, day: s.day };
   } else {
-    if (!s.current) throw Error(ready);
+    if (!s.current) throw Error(ready());
     body = {
       action: "desk",
       day: s.day,

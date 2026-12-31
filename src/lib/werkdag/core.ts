@@ -292,6 +292,22 @@ export function focusAppliesAtStop(block: FocusBlock | undefined, end: number) {
   return (block.changedAt ?? block.until - 45 * minute) <= end;
 }
 
+// End the same personal block on the Mac and iPhone. A newer choice wins.
+export function focusAfterStop(
+  block: FocusBlock | undefined,
+  end: number,
+  now: number,
+) {
+  const previous = block?.changedAt ?? 0;
+  if (
+    previous > end ||
+    (block && block.until > end && !focusAppliesAtStop(block, end))
+  )
+    return;
+  // Also invalidate a pending start from an old screen when focus was off.
+  return { until: 0, changedAt: Math.max(now, previous + 1) };
+}
+
 export function quietUntil(
   now: number,
   manual: number,

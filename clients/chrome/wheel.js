@@ -151,6 +151,17 @@ function renderProjects() {
   if (term && matches.length > 60)
     target.append("Meer dan 60 resultaten. Verfijn je zoekopdracht.");
 }
+function closed() {
+  return (
+    Number(
+      new Date(Date.now()).toLocaleTimeString("nl-NL", {
+        timeZone: "Europe/Amsterdam",
+        hourCycle: "h23",
+        hour: "2-digit",
+      }),
+    ) >= 21
+  );
+}
 function render() {
   const { desk, current, enabled } = data;
   const paused = desk?.mode === "pause";
@@ -192,11 +203,18 @@ function render() {
     current && !current.desktop
       ? "Gps stop je op je iPhone"
       : "Esc om te sluiten";
+  if (closed()) {
+    el("state").textContent = "Werkdag afgelopen";
+    el("verb").textContent = "Gesloten";
+    el("detail").textContent = "vanaf 21.00";
+    el("toggle").disabled = true;
+  }
   renderProjects();
   message(hint());
 }
 function hint() {
   if (!data) return "";
+  if (closed()) return "Vanaf morgen kun je je werkdag weer starten.";
   if (!data.enabled) return "Zet werkblokvoorstellen aan in de extensie.";
   if (!data.current) return "Start eerst je werkdag. Je gps blijft uit.";
   if (data.desk?.mode === "pause")
@@ -246,6 +264,10 @@ async function load() {
 }
 async function change(mode, extra = {}) {
   if (!data || busy) return;
+  if (closed()) {
+    render();
+    return;
+  }
   busy = true;
   el("toggle").disabled =
     el("search").disabled =

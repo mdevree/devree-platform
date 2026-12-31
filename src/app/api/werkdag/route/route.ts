@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import {
   dayOf,
   validTrack,
-  focusAppliesAtStop,
+  focusAfterStop,
   type FocusBlock,
   type Track,
 } from "@/lib/werkdag/core";
@@ -60,21 +60,8 @@ export async function POST(req: Request) {
     ) {
       const key = "focus:" + day;
       const focus = await get<FocusBlock>(who.owner, key, tx, true);
-      // Mark the stop even when a start request from an older screen is still in flight.
-      const lastChange = focus?.changedAt ?? 0;
-      if (
-        focusAppliesAtStop(focus, end) ||
-        ((!focus || !focus.until) && lastChange <= end)
-      ) {
-        await put(
-          who.owner,
-          day,
-          "focus",
-          key,
-          { until: 0, changedAt: Math.max(Date.now(), lastChange + 1) },
-          tx,
-        );
-      }
+      const stopped = focusAfterStop(focus, end, Date.now());
+      if (stopped) await put(who.owner, day, "focus", key, stopped, tx);
     }
     return true;
   });
