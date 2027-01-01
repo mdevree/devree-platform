@@ -1,3 +1,4 @@
+import {callbackOwner} from "@/lib/pbx/balie";
 import {prisma} from "@/lib/prisma";
 import {getPbxConfig} from "@/lib/pbx/store";
 import {callbackDue} from "@/lib/pbx/core";
@@ -23,9 +24,9 @@ export async function POST(req:Request){
   // Never create a task or consume this link while displaying the destination.
   if(preview)return Response.json({last4:t.phone.slice(-4)},{headers});
   const cfg=await getPbxConfig();
-  const owners=await prisma.user.findMany({where:{active:true,...(cfg.ownerId?{id:cfg.ownerId}:{name:{startsWith:"Melvin"}})},select:{id:true}});
-  if(owners.length!==1)return reply(503);
-  const who=owners[0].id,receivedAt=new Date(),notes=details(body.lang);
+  const who=await callbackOwner(prisma,cfg.ownerId);
+  if(!who)return reply(503);
+  const receivedAt=new Date(),notes=details(body.lang);
   const existing=await prisma.pbxRequest.findUnique({where:{callId},select:{id:true}});
   if(existing)return reply(409);
   await prisma.$transaction(async tx=>{

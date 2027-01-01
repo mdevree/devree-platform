@@ -1,3 +1,4 @@
+import {claimCallback,deskQueue,visibleCallbacks} from "@/lib/pbx/balie";
 import {confirm,pending} from "@/lib/pbx/terugvraag";
 import {searchContactByPhone} from "@/lib/mautic";
 import { speechAccess } from "@/lib/pbx/spraakView";
@@ -12,8 +13,8 @@ const headers={"Cache-Control":"private, no-store"};
 export async function GET(req:Request) {
   const id=(await auth())?.user?.id;
   if(!id) return new Response(null,{status:401});
-  const where={assigneeId:id,assignee:{active:true},status:{in:["open","bezig","wacht_op_klant"]},
-    pbxRequests:{some:{kind:{in:["callback","manual"]}}}};
+  const queue=await deskQueue(prisma,id);
+  const where=visibleCallbacks(id,queue);
   if(new URL(req.url).searchParams.get("details")!=="1") {
     const question=await pending(prisma,id).catch(()=>{console.warn("Terugbelvraag niet beschikbaar");return null;});
     return NextResponse.json({count:await prisma.task.count({where}),question:question?.view??null},{headers});
@@ -21,10 +22,10 @@ export async function GET(req:Request) {
   const {shared}=await speechAccess(id,true);
   const tasks=await prisma.task.findMany({
     where,orderBy:[{dueDate:"asc"},{createdAt:"asc"}],
-    select:{id:true,dueDate:true,status:true,updatedAt:true,
+    select:{id:true,assigneeId:true,dueDate:true,status:true,updatedAt:true,
       pbxRequests:{orderBy:{receivedAt:"desc"},select:{id:true,updatedAt:true,kind:true,contactName:true,phone:true,receivedAt:true,notes:true,voiceMessage:shared?{select:voiceFields}:false}}},
   });
-  return NextResponse.json({tasks},{headers});
+  return NextResponse.json({tasks:tasks.map(t=>({...t,general:t.assigneeId===queue}))},{headers});
 }
 
 export async function PATCH(req:Request) {
@@ -32,6 +33,17 @@ export async function PATCH(req:Request) {
   if(!id) return new Response(null,{status:401});
   if(req.headers.get("content-type")?.split(";")[0]!=="application/json")return new Response(null,{status:415});
   const body=await req.json().catch(()=>null);
+  if(body?.action==="claim"){
+    if(typeof body.id!=="string"||typeof body.updatedAt!=="string")return new Response(null,{status:400});
+    try{
+      const ok=await prisma.$transaction(tx=>claimCallback(tx,id,body.id,body.updatedAt),
+        {isolationLevel:"Serializable",maxWait:1000,timeout:4500});
+      return NextResponse.json({ok},{status:ok?200:409,headers});
+    }catch(e){
+      if((e as {code?:string}).code==="P2034")return NextResponse.json({ok:false},{status:409,headers});
+      return new Response(null,{status:503});
+    }
+  }
   if(body?.action==="confirm-call"){
     if(typeof body.token!=="string"||!/^[a-f0-9]{64}$/.test(body.token)||typeof body.done!=="boolean")
       return new Response(null,{status:400});

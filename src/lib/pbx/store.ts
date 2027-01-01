@@ -1,3 +1,4 @@
+import {callbackOwner} from "./balie";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { callbackDue, confirmationMessage, defaultPbxConfig, sendingAllowed, type PbxConfig, type PbxEventInput } from "./core";
@@ -7,10 +8,6 @@ export async function getPbxConfig(): Promise<PbxConfig> {
 }
 export async function receivePbxEvent(e: PbxEventInput) {
   const cfg = await getPbxConfig();
-  const owners = cfg.ownerId
-    ? await prisma.user.findMany({ where: { id: cfg.ownerId, active: true }, select: { id: true } })
-    : await prisma.user.findMany({ where: { name: { startsWith: "Melvin" }, active: true }, select: { id: true } });
-  if (e.kind === "callback" && owners.length !== 1) throw new Error("Stel eerst de verantwoordelijke medewerker in");
   for (let attempt = 0; ; attempt++) {
     try {
       return await prisma.$transaction(async tx => {
@@ -29,11 +26,16 @@ export async function receivePbxEvent(e: PbxEventInput) {
           if (e.kind === "callback") {
             const previous = e.phone ? await tx.pbxRequest.findFirst({ where: { phone: e.phone, kind: "callback", task: { status: { not: "afgerond" } } }, orderBy: { receivedAt: "desc" } }) : null;
             taskId = previous?.taskId ?? null;
-            if (!taskId) {
+            if (taskId) {
+              // Expire any list opened before this additional caller message.
+              await tx.task.update({where:{id:taskId},data:{updatedAt:new Date()}});
+            } else {
+              const owner=await callbackOwner(tx,cfg.ownerId);
+              if(!owner)throw new Error("Controleer de verantwoordelijke voor terugbelverzoeken");
               const task = await tx.task.create({ data: {
                 title: e.phone ? `Terugbelverzoek: ${e.phone}` : "PBX-bericht: nummer ontbreekt — uitzoeken",
                 description: "Ontvangen via het PBX-keuzemenu. Bekijk de opname en conversatie onder Telefonie → PBX-opvang.",
-                assigneeId: owners[0].id, creatorId: owners[0].id, category: "binnendienst",
+                assigneeId: owner, creatorId: owner, category: "binnendienst",
                 dueDate: callbackDue(new Date(e.receivedAt), cfg.closedDates),
               } });
               taskId = task.id;

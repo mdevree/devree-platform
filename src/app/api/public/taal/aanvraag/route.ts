@@ -1,3 +1,4 @@
+import {callbackOwner} from "@/lib/pbx/balie";
 import {Prisma} from "@prisma/client";
 import {prisma} from "@/lib/prisma";
 import {getPbxConfig} from "@/lib/pbx/store";
@@ -19,9 +20,9 @@ export async function POST(req:Request){
   if(!v)return reply(400);
   const {number,lang,id,callId}=v;
   const cfg=await getPbxConfig();
-  const owners=await prisma.user.findMany({where:{active:true,...(cfg.ownerId?{id:cfg.ownerId}:{name:{startsWith:"Melvin"}})},select:{id:true}});
-  if(owners.length!==1)return reply(503);
-  const who=owners[0].id,receivedAt=new Date();
+  const who=await callbackOwner(prisma,cfg.ownerId);
+  if(!who)return reply(503);
+  const receivedAt=new Date();
   const label=new Intl.DisplayNames(["nl"],{type:"language"}).of(lang);
   const notes="Terugbellen in het "+label+" ("+lang+"). "+
     (shortList.includes(lang)?"":"Controleer of hulp in deze taal beschikbaar is. ")+

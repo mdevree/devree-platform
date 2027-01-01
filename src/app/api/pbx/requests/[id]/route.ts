@@ -13,21 +13,31 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const row = await prisma.pbxRequest.findUnique({ where: { id }, include: { task: true } });
   if (!row) return new Response(null, { status: 404 });
   const b = await req.json();
+  const stale=()=>NextResponse.json({error:"Het verzoek is al gewijzigd. Vernieuw de lijst."},{status:409});
   if (b.split === true && row.task) {
+    if(b.taskUpdatedAt!==row.task.updatedAt.toISOString())return stale();
+    const original=row.task;
     const { title,description,priority,dueDate,category,assigneeId,creatorId,projectId } = row.task;
-    await prisma.$transaction(async tx => {
+    const split=await prisma.$transaction(async tx => {
+      const match=await tx.task.updateMany({where:{id:original.id,updatedAt:original.updatedAt,
+        pbxRequests:{some:{id}}},data:{updatedAt:new Date()}});
+      if(!match.count || await tx.pbxRequest.count({where:{taskId:original.id}})<2)return false;
       const task = await tx.task.create({ data: { title,description,priority,dueDate,category,assigneeId,creatorId,projectId } });
       await tx.pbxRequest.update({ where: { id }, data: { taskId: task.id } });
+      return true;
     });
+    if(!split)return stale();
   } else if (b.status !== undefined || b.dueDate !== undefined || b.assigneeId !== undefined) {
     if (!row.taskId) return NextResponse.json({ error: "Geen terugbeltaak" }, { status: 400 });
     if (b.status !== undefined && !["open","bezig","wacht_op_klant","afgerond"].includes(b.status)) return new Response(null,{status:400});
     if (b.dueDate !== undefined && !Number.isFinite(Date.parse(b.dueDate))) return new Response(null,{status:400});
     if (b.assigneeId && !await prisma.user.findFirst({where:{id:b.assigneeId,active:true}})) return new Response(null,{status:400});
-    await prisma.task.update({ where: { id: row.taskId }, data: {
+    if(!row.task || b.taskUpdatedAt!==row.task.updatedAt.toISOString())return stale();
+    const update=await prisma.task.updateMany({ where: { id: row.taskId,updatedAt:row.task.updatedAt,assigneeId:row.task.assigneeId }, data: {
       ...(b.status !== undefined ? { manualAt:new Date(),reviewGroup:null,status:b.status, completedAt:b.status === "afgerond" ? (row.task?.completedAt ?? new Date()) : null } : {}),
       ...(b.dueDate ? { dueDate:new Date(b.dueDate) } : {}), ...(b.assigneeId ? {assigneeId:b.assigneeId} : {}),
     } });
+    if(update.count!==1)return stale();
   } else if (b.contactId !== undefined) {
     if (!Number.isSafeInteger(b.contactId) || b.contactId < 1) return new Response(null,{status:400});
     if(requestedLanguage(row.callId)&&row.phone){

@@ -23,7 +23,7 @@ test("Website maakt alleen een interne taak met terugbelverzoek, ongeacht herhal
    create:({data}:{data:Record<string,unknown>})=>calls.push(data)
   }
  };
- globals.prisma={appSetting:{findUnique:()=>null},user:{findMany:()=>[{id:"staff"}]},
+ globals.prisma={appSetting:{findUnique:()=>null},user:{findMany:({where}:{where:{name:string}})=>where.name==="Algemeen"?[{id:"general"}]:[]},
   $transaction:(fn:(q:typeof tx)=>unknown)=>fn(tx)};
  const {POST}=await import("../../app/api/public/taal/aanvraag/route");
  const fresh=()=>newForm(Date.now()-10000);
@@ -44,6 +44,7 @@ test("Website maakt alleen een interne taak met terugbelverzoek, ongeacht herhal
  assert.equal(await run({phone:"0610001235"}),409);
  assert.equal(await run({proof:fresh()}),201);
  assert.equal(tasks.length,1);assert.equal(calls.length,1);
+ assert.equal((tasks[0] as {assigneeId:string}).assigneeId,"general");
  assert.equal(calls[0].phone,"+31610001234");
  assert.equal(calls[0].kind,"manual");
  assert.equal(calls[0].contactId,undefined);

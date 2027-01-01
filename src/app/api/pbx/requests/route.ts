@@ -1,3 +1,4 @@
+import {canDialRequest,deskQueue} from "@/lib/pbx/balie";
 import { voiceFields } from "@/lib/pbx/voiceMessage";
 import {requestedLanguage} from "@/lib/pbx/websiteCallback";
 import { dutchNumber, phoneHints } from "@/lib/pbx/phoneCards";
@@ -17,9 +18,10 @@ export async function GET(req: Request) {
   // Een taak kan meerdere oproepen bevatten. Toon ze samen vóór afhandelen.
   const selected=focus?await prisma.pbxRequest.findUnique({where:{id:focus},select:{taskId:true}}):null;
   const where = focus ? (selected?.taskId?{taskId:selected.taskId}:{id:focus}) : status === "active" ? { task: { status: { not: "afgerond" } } } : status === "done" ? { task: { status: "afgerond" } } : { taskId: null };
-  const [rows, total] = await Promise.all([
+  const [rows, total, queue] = await Promise.all([
     prisma.pbxRequest.findMany({ where, orderBy: { receivedAt: status === "active" ? "asc" : "desc" }, skip: focus?0:(page-1)*50, take: focus?undefined:50, include: { voiceMessage: shared ? {select:voiceFields} : false, task: { include: { assignee: { select: { id:true, name:true } }, project: { select: { id:true, name:true } } } } } }),
     prisma.pbxRequest.count({ where }),
+    session.user?.id?deskQueue(prisma,session.user.id):null,
   ]);
   const webIds=rows.filter(r=>requestedLanguage(r.callId)).map(r=>"webtaal-saved:"+r.id);
   const stored=new Set(webIds.length?(await prisma.pbxEvent.findMany({where:{id:{in:webIds}},select:{id:true}})).map(e=>e.id):[]);
@@ -28,5 +30,5 @@ export async function GET(req: Request) {
   const messages = await prisma.waMessage.findMany({ where: { evolutionMsgId: { in: providerIds } }, select: { evolutionMsgId:true, deliveryStatus:true } });
   const numbers = rows.map(r => shared && !r.contactId && !r.contactName ? dutchNumber(r.phone) : null);
   const hints = await phoneHints(numbers);
-  return NextResponse.json({ rows: rows.map((r,i)=>({ ...r, voiceMessage:shared && !r.recordingDeletedAt && !(r.task?.status==="afgerond" && r.task.completedAt && +r.task.completedAt<Date.now()-30*86400000)?r.voiceMessage:null, webLanguage:requestedLanguage(r.callId),canSaveLanguage:Boolean(shared),languageSaved:stored.has("webtaal-saved:"+r.id),phoneCards: hints.get(numbers[i] ?? ""), messages: outbox.filter(o=>o.requestId===r.id).map(o=>({ ...o, delivery: messages.find(m=>m.evolutionMsgId===o.providerMsgId)?.deliveryStatus ?? null })) })), total, page }, {headers:{"Cache-Control":"private, no-store"}});
+  return NextResponse.json({ rows: rows.map((r,i)=>({ ...r, canDial:canDialRequest(r,session.user?.id), canClaim:!!queue&&r.task?.assigneeId===queue&&r.task.status!=="afgerond", voiceMessage:shared && !r.recordingDeletedAt && !(r.task?.status==="afgerond" && r.task.completedAt && +r.task.completedAt<Date.now()-30*86400000)?r.voiceMessage:null, webLanguage:requestedLanguage(r.callId),canSaveLanguage:Boolean(shared),languageSaved:stored.has("webtaal-saved:"+r.id),phoneCards: hints.get(numbers[i] ?? ""), messages: outbox.filter(o=>o.requestId===r.id).map(o=>({ ...o, delivery: messages.find(m=>m.evolutionMsgId===o.providerMsgId)?.deliveryStatus ?? null })) })), total, page }, {headers:{"Cache-Control":"private, no-store"}});
 }

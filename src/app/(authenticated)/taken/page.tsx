@@ -374,6 +374,7 @@ export default function TakenPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: editTask.id,
+          expected: editTask.updatedAt,
           title: editForm.title,
           description: editForm.description || null,
           priority: editForm.priority,
@@ -383,6 +384,11 @@ export default function TakenPage() {
           projectId: editForm.projectId || null,
         }),
       });
+      if (response.status===409) {
+        alert("De taak is intussen gewijzigd. Je wijzigingen zijn niet opgeslagen. Open de taak opnieuw.");
+        void fetchTasks();
+        return;
+      }
       if (response.ok) {
         setEditTask(null);
         fetchTasks();
@@ -428,16 +434,22 @@ export default function TakenPage() {
     }
   }
 
-  async function updateTaskStatus(taskId: string, newStatus: string) {
+  async function updateTaskStatus(task: Task, newStatus: string): Promise<Task|undefined> {
     try {
-      await fetch("/api/taken", {
+      const result=await fetch("/api/taken", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: taskId, status: newStatus }),
+        body: JSON.stringify({id:task.id,status:newStatus,expected:task.updatedAt}),
       });
-      fetchTasks();
+      void fetchTasks();
+      if(result.status===409){
+        alert("De taak is intussen gewijzigd. Open de taak opnieuw.");
+        return;
+      }
+      if(!result.ok)throw Error();
+      return (await result.json()).task;
     } catch {
-      console.error("Fout bij bijwerken taak");
+      alert("Status niet bevestigd. Controleer de takenlijst.");
     }
   }
 
@@ -662,7 +674,7 @@ export default function TakenPage() {
                           <div className="flex gap-1">
                             {group.key !== "open" && (
                               <button
-                                onClick={() => updateTaskStatus(task.id, "open")}
+                                onClick={() => updateTaskStatus(task, "open")}
                                 className="rounded px-2 py-0.5 text-[10px] text-gray-500 hover:bg-gray-100"
                               >
                                 Open
@@ -670,7 +682,7 @@ export default function TakenPage() {
                             )}
                             {group.key !== "bezig" && (
                               <button
-                                onClick={() => updateTaskStatus(task.id, "bezig")}
+                                onClick={() => updateTaskStatus(task, "bezig")}
                                 className="rounded px-2 py-0.5 text-[10px] text-blue-600 hover:bg-blue-50"
                               >
                                 Bezig
@@ -678,7 +690,7 @@ export default function TakenPage() {
                             )}
                             {group.key !== "afgerond" && (
                               <button
-                                onClick={() => updateTaskStatus(task.id, "afgerond")}
+                                onClick={() => updateTaskStatus(task, "afgerond")}
                                 className="rounded px-2 py-0.5 text-[10px] text-green-600 hover:bg-green-50"
                               >
                                 Afgerond
@@ -758,7 +770,7 @@ export default function TakenPage() {
                   <td className="px-4 py-3">
                     <select
                       value={task.status}
-                      onChange={(e) => updateTaskStatus(task.id, e.target.value)}
+                      onChange={(e) => updateTaskStatus(task, e.target.value)}
                       className="rounded border border-gray-200 px-2 py-1 text-xs focus:border-primary focus:outline-none"
                     >
                       <option value="open">Open</option>
@@ -874,8 +886,8 @@ export default function TakenPage() {
                   key={s}
                   type="button"
                   onClick={async () => {
-                    await updateTaskStatus(editTask.id, s);
-                    setEditTask({ ...editTask, status: s });
+                    const saved=await updateTaskStatus(editTask, s);
+                    if(saved)setEditTask(current=>current?.id===saved.id?saved:current);
                   }}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                     editTask.status === s

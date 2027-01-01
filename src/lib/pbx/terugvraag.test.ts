@@ -110,3 +110,13 @@ test("Eigen taak ook toegestaan, geen rechten op de taak van de andere collega",
   tasks[0].assigneeId="m";
   assert.ok(!await confirm(tx,"a",q.view.token,true));
 });
+
+test("Een eigen Voys-gesprek kan een algemeen verzoek bevestigen tot iemand anders het oppakt",async()=>{
+  const {tx,tasks}=db();
+  Object.assign(tasks[0],{assigneeId:"g",assignee:{name:"Algemeen"}});
+  await registerQuestion(tx,call,"604","a@example.invalid");
+  const q=await pending(tx,"a");
+  assert.ok(q);
+  Object.assign(tasks[0],{assigneeId:"t",assignee:{name:"Trudie"}});
+  assert.equal(await confirm(tx,"a",q.view.token,true),false);
+});

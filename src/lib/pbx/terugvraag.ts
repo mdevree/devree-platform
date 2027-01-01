@@ -1,3 +1,4 @@
+import {accounts, generalName} from "./balie";
 import {match205,type Evidence205} from "./uit205";
 import type { Call, Prisma } from "@prisma/client";
 import { eligible, selectTask } from "./afhandelen";
@@ -26,15 +27,6 @@ export function staffCaller(raw:unknown) {
   return {ext:ext as Staff,email:c.user_emails[0].toLowerCase()};
 }
 
-async function accounts(tx:Db) {
-  const setting=await tx.appSetting.findUnique({where:{key:"pbx.click.users"},select:{value:true}});
-  const map=setting?.value as Record<string,string>|null;
-  if(!map || !process.env.WEBPHONE_USER_ID || map["602"]!==process.env.WEBPHONE_USER_ID ||
-     new Set([map["602"],map["604"],map["605"]]).size!==3 ||
-     ![map["604"],map["605"]].every(id=>typeof id==="string"&&deskAllowed(id,process.env.WEBPHONE_DESK_USER_IDS)))return null;
-  return map;
-}
-
 export function matchRequest(tasks:Tasks,owner:string,call:Call) {
   const num=normalizePbxPhone(call.destinationNumber);
   if(!num || !target(num) || !call.mauticContactId || call.direction!=="outbound" ||
@@ -50,8 +42,8 @@ async function candidate(tx:Db,owner:string,person:string,call:Call) {
   if(!number || !target(number) || !call.mauticContactId)return null;
   const variants=[number,"0"+number.slice(3),"00"+number.slice(1),number.slice(1)];
   const tasks=await tx.task.findMany({where:{status:{in:["open","bezig","wacht_op_klant"]},
-    pbxRequests:{some:{phone:{in:variants}}}},select:selectTask,take:2});
-  return matchRequest(tasks,tasks[0]?.assigneeId===person?person:owner,call);
+    pbxRequests:{some:{phone:{in:variants}}}},select:{...selectTask,assignee:{select:{name:true}}},take:2});
+  return matchRequest(tasks,tasks[0]?.assignee?.name===generalName ? tasks[0].assigneeId : tasks[0]?.assigneeId===person?person:owner,call);
 }
 function marker(person:string,call:Call,route:string,m:NonNullable<ReturnType<typeof matchRequest>>){
   return prefix(person)+route+"/"+digest(JSON.stringify([person,route,call.id,call.mauticContactId,m.num,m.task.id,m.task.assigneeId,

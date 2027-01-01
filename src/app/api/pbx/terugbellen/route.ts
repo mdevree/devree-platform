@@ -1,3 +1,4 @@
+import {canDialRequest} from "@/lib/pbx/balie";
 import {createHmac,randomBytes} from "node:crypto";
 import {auth} from "@/lib/auth";
 import {prisma} from "@/lib/prisma";
@@ -22,7 +23,7 @@ async function account(){
   const employee=devices.find(n=>map[n]===id);
   if(!employee)return;
   const saved=await prisma.appSetting.findUnique({where:{key:preference(employee)}});
-  return {employee,device:choice(employee,saved?.value)};
+  return {person:id,employee,device:choice(employee,saved?.value)};
 }
 export async function GET(req:Request){
   const who=await account();
@@ -60,7 +61,12 @@ export async function POST(req:Request){
     if(!test)return reply(null,403);
     number=probeNumber;grantVersion=grant.updatedAt;
   }else if(b.source==="request"){
-    const r=await prisma.pbxRequest.findUnique({where:{id:b.id},select:{phone:true}});
+    const r=await prisma.pbxRequest.findUnique({where:{id:b.id},select:{phone:true,kind:true,callId:true,task:{select:{
+      assigneeId:true,assignee:{select:{name:true}},status:true
+    }}}});
+    if(r?.task && (!canDialRequest(r,who.person)||
+       (b.assigneeId!==undefined && r.task.assigneeId!==b.assigneeId)))
+      return reply({error:"Controleer eerst wie dit verzoek oppakt in Telefonie."},409);
     number=target(r?.phone);
   }else if(b.source==="call"){
     const c=await prisma.call.findUnique({where:{id:b.id},select:{id:true,reason:true,status:true,direction:true,callerNumber:true}});

@@ -1,4 +1,5 @@
 "use client";
+import ClaimCallback from "./ClaimCallback";
 import VoiceMessageCard from "./VoiceMessageCard";
 import type {VoiceMessage} from "@/lib/pbx/voiceMessage";
 import {Belknop, Toestel} from "@/components/pbx/Belknop";
@@ -8,7 +9,7 @@ import {callbackUpdate} from "./CallbackDialog";
 
 type RequestRow={voiceMessage?:VoiceMessage|null;id:string;updatedAt:string;kind:string;contactName:string|null;phone:string|null;receivedAt:string;notes:string|null};
 type Question={token:string;name:string|null;phone:string;called:string;requested:string};
-type Item={id:string;dueDate:string|null;updatedAt:string;pbxRequests:RequestRow[]};
+type Item={id:string;general:boolean;assigneeId:string;dueDate:string|null;updatedAt:string;pbxRequests:RequestRow[]};
 const endpoint="/api/pbx/requests/personal";
 const time=(iso:string)=>new Date(iso).toLocaleString("nl-NL",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 
@@ -41,8 +42,7 @@ export default function PersonalCallbacks(){
     const d=dialog.current;
     if(open)d?.showModal();
     void refresh();
-    // Keep an open list stable while it is being read. PATCH checks all versions.
-    const timer=open?undefined:setInterval(refresh,45000);
+    const timer=setInterval(refresh,open?15000:45000);
     window.addEventListener(callbackUpdate,refresh);
     document.addEventListener("visibilitychange",refresh);
     return ()=>{
@@ -81,7 +81,7 @@ export default function PersonalCallbacks(){
     {question && later===question.token && <button type="button" className="mr-1 rounded bg-amber-100 px-2 py-2 text-sm text-amber-950"
       onClick={()=>setLater("")}>Belresultaat</button>}
     {count>0 && <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-2 text-sm font-medium text-amber-950 hover:bg-amber-200"
-      onClick={()=>setOpen(true)} aria-label={count+" terug te bellen"} title="Mijn terugbelverzoeken">
+      onClick={()=>setOpen(true)} aria-label={count+" terug te bellen"} title="Terugbelverzoeken">
       <PhoneArrowUpRightIcon className="size-4"/><span className="hidden sm:inline">Terugbellen</span>
       <span aria-live="polite">{count}</span>
     </button>}
@@ -102,7 +102,7 @@ export default function PersonalCallbacks(){
     {open&&<dialog ref={dialog} onCancel={e=>{e.preventDefault();close();}} aria-labelledby="personal-title"
       className="m-auto max-h-[85dvh] w-[min(31rem,94vw)] rounded-xl bg-white text-gray-900 shadow-xl backdrop:bg-black/40">
       <div className="sticky top-0 flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3">
-        <h2 id="personal-title" className="text-lg font-semibold">Mijn terugbelverzoeken</h2>
+        <h2 id="personal-title" className="text-lg font-semibold">Terugbelverzoeken</h2>
         <button aria-label="Sluiten" onClick={close} className="rounded-lg p-2 hover:bg-gray-100"><XMarkIcon className="size-5"/></button>
       </div>
       {error&&<p role="alert" className="px-4 pt-3 text-sm text-red-700">{error}</p>}
@@ -114,15 +114,15 @@ export default function PersonalCallbacks(){
         {item.pbxRequests.map(r=><div key={r.id}>
           <div className="flex flex-wrap gap-2 font-semibold">
             {r.contactName&&<span>{r.contactName}</span>}
-            {r.phone?<>{r.phone}<Belknop source="request" id={r.id} phone={r.phone}/></>:"Nummer ontbreekt"}
+            {r.phone?<>{r.phone}{!item.general&&<Belknop source="request" id={r.id} phone={r.phone} assigneeId={item.assigneeId}/>}</>:"Nummer ontbreekt"}
           </div>
-          <p className="text-xs text-gray-600">{time(r.receivedAt)} · {r.kind==="manual"?"Via een collega":"Via het keuzemenu"}</p>
+          <p className="text-xs text-gray-600">{time(r.receivedAt)} · {r.kind==="manual"?(r.notes?.startsWith("Terugbellen in het ")?"Via taalkeuze":"Via een collega"):"Via het keuzemenu"}</p>
           <VoiceMessageCard message={r.voiceMessage}/>
           {r.notes&&<p className="mt-1 whitespace-pre-wrap break-words">{r.notes}</p>}
         </div>)}
-        <button type="button" disabled={busy} onClick={()=>complete(item)} className="rounded-lg bg-primary px-3 py-2 font-medium text-white disabled:opacity-50">
+        {item.general?<ClaimCallback id={item.id} updatedAt={item.updatedAt}/>:<button type="button" disabled={busy} onClick={()=>complete(item)} className="rounded-lg bg-primary px-3 py-2 font-medium text-white disabled:opacity-50">
           {item.pbxRequests.length>1?"Deze "+item.pbxRequests.length+" oproepen afronden":"Als afgehandeld markeren"}
-        </button>
+        </button>}
       </article>)}
     </dialog>}
   </>;

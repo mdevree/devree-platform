@@ -59,7 +59,7 @@ export function Toestel(){
     {error&&<span role="alert">Keuze niet opgeslagen.</span>}
   </div>;
 }
-export function Belknop({source,id,phone}:{source:"request"|"call";id:string;phone:string}){
+export function Belknop({source,id,phone,assigneeId}:{assigneeId?:string;source:"request"|"call";id:string;phone:string}){
   const current=useDevice();
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
@@ -74,7 +74,7 @@ export function Belknop({source,id,phone}:{source:"request"|"call";id:string;pho
   async function call(){
     setBusy(true);setMessage("De centrale kiest je toestel…");
     try{
-      const start=await post({id,source,visible:phone,device:current,probe});
+      const start=await post({id,source,assigneeId,visible:phone,device:current,probe});
       const result=await start.json();
       if(!start.ok){setMessage(result?.error||"Niet gestart.");return;}
       if(probe)setUsed(true);
