@@ -44,6 +44,7 @@ test("matcht taxatieprojecten waarvan woningAdres al postcode en plaats bevat", 
 
   const result = matchTaxatieMail([project, { ...baseProject, id: "project-2", woningAdres: "Repel 91 , 3224VE HELLEVOETSLUIS", contactEmail: null }], {
     messageId: "m1b",
+    receivedAt: "2026-06-15T12:00:00Z",
     mailbox: "info@devreemakelaardij.nl",
     subject: "NWWI aanvraag Oostkade 4 c4 Hellevoetsluis",
     bodyText: "Object: Oostkade 4 c4, 3221 AJ Hellevoetsluis. Opdrachtgever avonk39@hotmail.com",
