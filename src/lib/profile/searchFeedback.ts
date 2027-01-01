@@ -178,8 +178,22 @@ export function searchFeedback(input: {
       normalize(e.text),
     ),
   );
+  // An unverified or stale search sync must not make an older direct
+  // purchase statement disappear after 90 days. Only a clear restart counts.
+  const unresolvedPurchase = (text: string, at: Date) =>
+    at <= now &&
+    (!input.searchStart || at >= input.searchStart) &&
+    (!resumed || at >= resumed.at) &&
+    ["Aankoop gemeld", "Woning gevonden"].includes(searchReplySignal(text));
   const stop =
     state === "stop" ||
+    mail.some(
+      (m) => m.direction === "ontvangen" && unresolvedPurchase(m.text, m.at),
+    ) ||
+    messages.some(
+      (m) =>
+        m.direction === "INBOUND" && unresolvedPurchase(m.body, m.createdAt),
+    ) ||
     mail.some(
       (m) =>
         m.direction === "ontvangen" &&

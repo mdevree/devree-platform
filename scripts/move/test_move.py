@@ -54,6 +54,15 @@ class MoveTests(unittest.TestCase):
             return dict(decision='nakijken',subject='',body='',reason='controle')
         editor.prepare(dict(id='x',version=2,info={'kanaal':'whatsapp'},feedback='korter',vorigeVersie='test'),ask)
         self.assertTrue(prompts[0].startswith(editor.VIEWING))
+    def test_quiet_only_for_clean_move(self):
+        job=dict(id='a',version=4,info={},feedback=None,vorigeVersie=None)
+        def answer(**patch):
+            return lambda _:dict(dict(decision='geen_aanleiding',subject='',body='',reason='Vraag opgelost.'),**patch)
+        self.assertEqual(editor.prepare(job,answer())['decision'],'geen_aanleiding')
+        for change in (dict(feedback='even aanpassen'),dict(vorigeVersie='versie'),dict(info={'openstaand':['afspraak']})):
+            self.assertEqual(editor.prepare({**job,**change},answer())['decision'],'nakijken')
+        with self.assertRaises(ValueError):editor.prepare({**job,'info':{'kanaal':'whatsapp'}},answer())
+        with self.assertRaises(ValueError):editor.prepare(job,answer(body='toch sturen'))
     def test_no_escalation(self):
         job=dict(id='a',version=4,info={},feedback=None,vorigeVersie=None)
         result=editor.prepare(job,lambda _:dict(action='send',version=1,id='b',decision='concept',reason='ok',subject='test',body='voorbeeld'))

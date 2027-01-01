@@ -171,7 +171,9 @@ export function applySearchHistory(
           : "";
     return check ? { ...c, reason: check + c.reason } : c;
   }
-  if (!h?.langdurig && !topic) return c;
+  // Viewing activity alone is not a request for help. Only ask how to
+  // improve a selection when there is a specific preference or rejection.
+  if (!topic && !h?.afgewezen) return null;
   const reason = [
     h?.langdurig ? "Zoekopdracht sinds " + h.sinds + "." : "",
     topic ? "Controleer " + topic + "." : "",

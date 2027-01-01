@@ -181,6 +181,28 @@ test("Move van bron tot dubbele goedkeuring, ook na herplanning en mutatie", asy
     body: "Is het gelukt?",
     reason: "Aanvraag",
   };
+  const before = { ...get() };
+  const checkJob = await claim();
+  assert.ok(checkJob);
+  await draft(
+    get(),
+    {
+      decision: "geen_aanleiding",
+      reason: "Antwoord is al gegeven.",
+      body: "",
+      subject: "",
+    },
+    "Umbrel",
+  );
+  assert.equal(get().state, "gesloten");
+  assert.equal(delivered.length, 0);
+  assert.equal(writes, 0);
+  current = { ...before };
+  await act(get(), { action: "purchase" }, "kantoor");
+  assert.equal(get().state, "gesloten");
+  assert.equal(get().outcome, "Gekocht via kantoor");
+  assert.equal(delivered.length, 0);
+  current = { ...before };
   const firstClaim = await claim();
   assert.ok(firstClaim, get().reason);
   assert.deepEqual(firstClaim.info.profielTerControle.eerdereOpvolging, {

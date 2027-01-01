@@ -1,3 +1,4 @@
+import { purchaseChecks } from "./buyer";
 import {
   hasContact,
   type Attempt,
@@ -110,8 +111,15 @@ export async function shortlist(
     ...(sweep?.lastReviewIds ?? []),
     ...(sweep?.reviewIds ?? []),
   ]);
+  const buyers = await purchaseChecks(
+    searches.flatMap((s) =>
+      s.mauticContactId && s.lastSyncedAt >= fresh ? [s.mauticContactId] : [],
+    ),
+    now,
+  );
   const unique = searches.filter(
     (s) =>
+      !buyers.has(s.mauticContactId!) &&
       s.clientEmail &&
       s.relationSystemId &&
       s.lastSyncedAt >= fresh &&

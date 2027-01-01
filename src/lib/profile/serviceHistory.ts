@@ -95,6 +95,7 @@ export function mailSelection(sorted: Mail[]) {
 }
 
 type Meeting = {
+  mauticContactId?: number | null;
   agbegin: Date | null;
   agstatus: string | null;
   agtype: string | null;

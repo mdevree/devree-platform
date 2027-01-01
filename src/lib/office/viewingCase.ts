@@ -1,3 +1,4 @@
+import { bought, buyerReason } from "./buyer";
 import { verifySupply } from "./supply";
 import { windowFits } from "./channel";
 import type { FollowUpDraft, MoveCase } from "@prisma/client";
@@ -320,7 +321,7 @@ export async function updateOriginal(
   status: "draft" | "approved" | "rejected",
   body: string,
   context?: { hash: string; reason: string },
-  manual?: { channel: string; outcome: string },
+  manual?: { channel: string; outcome: string } | { purchase: true },
 ) {
   if (
     !matchesViewing(c, d) ||
@@ -353,7 +354,20 @@ export async function updateOriginal(
       next,
       d.agendaAfspraakId,
     );
-    if (manual && status === "rejected") {
+    if (manual && "purchase" in manual) {
+      if (status !== "rejected") throw new Stale();
+      await revise(tx, c, actor, "overslaan", {
+        ...clean,
+        state: "gesloten",
+        outcome: bought,
+        reason: buyerReason,
+        channelAdvice: null,
+        adviceReason: null,
+        viewingDraftId: null,
+        viewingVersion: null,
+        viewingSupply: null,
+      });
+    } else if (manual && status === "rejected") {
       await revise(tx, c, actor, "Handmatig " + manual.channel, {
         ...clean,
         state: "gesloten",

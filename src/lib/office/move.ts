@@ -1,3 +1,4 @@
+import {purchaseChecks,bought,buyerReason} from "./buyer";
 import {archivedMove,waitingMove,type Tab} from "./hub";
 import { channels, periods, outcomes, windowFits } from "./channel";
 import {
@@ -380,11 +381,21 @@ async function context(c: MoveCase, now = new Date(), inspect = false) {
     name: profile.name,
   };
 }
+// Skip just the current Move round. Never dismiss a staff edit, a pending
+// WhatsApp, a service task or an ambiguous delivery. Keep its version history.
+async function quiet(c:MoveCase, reason:string) {
+  if (c.viewingDraftId || c.feedback || c.body || !c.contactId ||
+      !["wachten","schrijven","nakijken"].includes(c.state) || c.outcome==="Afmelding")
+    return false;
+  await change(c,"Kantoor","overslaan",{...clean,state:"gesloten",reason,channelAdvice:null,adviceReason:null});
+  return true;
+}
 async function hold(c: MoveCase, e: unknown) {
   const reason =
     e instanceof Hold
       ? e.message
       : "Gegevens tijdelijk niet volledig beschikbaar. Controleer de bronnen en probeer opnieuw.";
+  if(e instanceof Hold && e.message===buyerReason && await quiet(c,buyerReason)) return;
   await change(c, "Kantoor", "controle", {
     state: "nakijken",
     reason,
@@ -422,6 +433,10 @@ export async function claim() {
     return null;
   }
   try {
+    if(c.contactId && !c.viewingDraftId) {
+      const block=(await purchaseChecks([c.contactId],now)).get(c.contactId);
+      if(block)throw new Hold(block);
+    }
     const attempts = await prisma.moveChange.count({
       where: {
         caseId: c.id,
@@ -481,6 +496,13 @@ export async function draft(c: MoveCase, data: Input, actor: string) {
     throw new Stale();
   const { subject, body, reason } = data;
   if (!validText(reason, 700)) throw new Stale();
+  if(remote && !c.viewingDraftId && data.decision==="geen_aanleiding"){
+    if(subject!=="" || body!=="")throw new Stale();
+    const x=await context(c);
+    if(c.contextHash!==x.hash || x.info.openstaand.length || !(await quiet(c,"Geen aanvullende hulp nodig. "+reason)))
+      await hold(c,new Hold("Dossier gewijzigd, feedback of afspraak open. Controleer de aanleiding."));
+    return;
+  }
   if (remote && data.decision === "nakijken") {
     await change(c, actor, "nakijken", { ...clean, state: "nakijken", reason });
     return;
@@ -662,9 +684,10 @@ async function deliver(c: MoveCase, actor: string) {
     return "geblokkeerd";
   }
   // The durable claim commits before the only outbound attempt, including on a timeout.
-  const locked = await change(c, actor, "akkoord", {
-    state: "verzenden",
-    until: null,
+  const contactId=c.contactId;
+  const locked=await prisma.$transaction(async tx=>{
+    if((await purchaseChecks([contactId],new Date(),tx)).size)throw new Stale();
+    return revise(tx,c,actor,"akkoord",{state:"verzenden",until:null});
   });
   const tokens = {
     dvonderwerp: c.subject,
@@ -711,6 +734,16 @@ async function deliver(c: MoveCase, actor: string) {
 }
 export async function act(c: MoveCase, d: Input, actor: string) {
   const a = d.action;
+  if (a==="resumeSearch" && c.contactId && !c.viewingDraftId && c.outcome!=="Afmelding" &&
+      ["gesloten","verzonden","nakijken"].includes(c.state)) {
+    if(!(await purchaseChecks([c.contactId])).has(c.contactId))throw new Stale();
+    await change(c,actor,"zoektocht hervat",{
+      reason:"Kantoor heeft bevestigd dat deze relatie opnieuw zoekt. Alleen nieuwe aanleidingen beoordelen.",
+
+      outcome:c.outcome===bought?null:c.outcome,
+    });
+    return "bewaard";
+  }
   if (
     a === "outcome" &&
     c.contactId &&
@@ -798,6 +831,15 @@ export async function act(c: MoveCase, d: Input, actor: string) {
     await draft(c, d, actor);
     return "bewaard";
   }
+  if(a==="purchase" && c.contactId){
+    if(c.viewingDraftId){
+      const d=await original(c);
+      await updateOriginal(c,d,actor,"rejected",d.body,undefined,{purchase:true});
+    }else{
+      await change(c,actor,"overslaan",{...clean,state:"gesloten",outcome:bought,reason:buyerReason,channelAdvice:null,adviceReason:null});
+    }
+    return "gesloten";
+  }
   if (a === "skip") {
     if (c.viewingDraftId) {
       const d = await original(c);
@@ -865,6 +907,14 @@ export async function notify() {
       orderBy: { updatedAt: "asc" },
     });
     if (!check) return "geen nieuwe beoordeling";
+    if(check.contactId && !check.viewingDraftId){
+      const block=(await purchaseChecks([check.contactId])).get(check.contactId);
+      if(block===buyerReason && await quiet(check,block))return "overgeslagen";
+      if(block && check.reason!==block){
+        await change(check,"Kantoor","controle",{reason:block,channelAdvice:null,adviceReason:null});
+        return "gewijzigd";
+      }
+    }
     if (
       (
         await prisma.moveCase.updateMany({
@@ -996,8 +1046,10 @@ export async function list(focus?:string,tab?:Tab,page=1) {
       body: true,
     },
   });
+  const buyers=await purchaseChecks(rows.flatMap(c=>c.contactId?[c.contactId]:[]));
   return Promise.all(
-    rows.map(async (c) => {
+    rows.map(async (row) => {
+      const c={...row,buyerCheck:row.contactId?buyers.get(row.contactId):undefined};
       const [events, changes, recipient] = await Promise.all([
         prisma.moveSource.findMany({
           where: { caseId: c.id },

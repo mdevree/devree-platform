@@ -3,6 +3,7 @@ import {
   lastingPreferences,
   searchMemory,
 } from "./searchMemory";
+import { purchaseChecks, signingReason } from "../office/buyer";
 import { searchFeedback } from "./searchFeedback";
 import {
   serviceMail,
@@ -120,6 +121,8 @@ export async function serviceContext(
   received?: Date,
   suggestPages = true,
 ) {
+  const buyer = (await purchaseChecks([id], now)).get(id);
+  if (buyer) throw new Hold(buyer);
   const c = await identity(id, emailHash);
   const since = new Date(+now - 90 * DAY);
   const ai = readProfile(c.aiProfile),
@@ -157,7 +160,8 @@ export async function serviceContext(
       },
       select: { direction: true, createdAt: true, body: true },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      ...(received ? {} : { take: 16 }),
+      // Check every incoming message in the current window for a stop signal;
+      // only a bounded selection is exposed in the editor facts below.
     }),
     prisma.agendaAfspraak.findMany({
       where: {
@@ -178,7 +182,13 @@ export async function serviceContext(
         agbegin: { gte: since },
         AND: [{ OR: [{ aginactive: false }, { aginactive: null }] }],
       },
-      select: { agbegin: true, agtype: true, aglocation: true, agstatus: true },
+      select: {
+        agbegin: true,
+        agtype: true,
+        aglocation: true,
+        agstatus: true,
+        mauticContactId: true,
+      },
       orderBy: [{ agbegin: "desc" }, { id: "desc" }],
     }),
     prisma.call.findMany({
@@ -384,6 +394,17 @@ export async function serviceContext(
       : relevant(text);
   };
   const timeline = serviceAgenda(meetings, now);
+  // Includes appointments matched by verified Realworks relation even when the Mautic FK is missing.
+  if (
+    [...timeline.past, ...timeline.future].some(
+      (a) =>
+        a.agtype === "Tekenen koper(s)" &&
+        a.agstatus === "Definitief" &&
+        !a.mauticContactId,
+    )
+  )
+    throw new Hold(signingReason);
+  if (feedback.controle) throw new Hold(feedback.controle);
   const inboundMail = correspondence.filter((m) => m.direction === "ontvangen");
   const mail = mailSelection(correspondence).map((m) => ({
     datum: m.at,
@@ -393,6 +414,26 @@ export async function serviceContext(
         ? replyText(m.at, "E-mail", m.text)
         : relevant(m.text),
   }));
+  if (received && topics.length) {
+    if (
+      holds.some((r) => r.kind === "promise" || r.kind === "wait") ||
+      tasks.some((t) =>
+        /\b(?:terugbellen|terugbelverzoek|terugkoppeling|belafspraak)\b/i.test(
+          t.title,
+        ),
+      )
+    )
+      throw new Hold(
+        "Er is al een afspraak of terugbeltaak. Volg eerst die afspraak op.",
+      );
+    if (
+      searchHistory.some((s) => s.updatedAt >= received) ||
+      sent.some((d) => d.sentAt && d.sentAt >= received)
+    )
+      throw new Hold(
+        "Er is na deze aanvraag al een opvolging verstuurd. Controleer het eerdere bericht.",
+      );
+  }
   if (received) {
     if (
       inboundMail.some((m) => reviewContactRequest(m.text)) ||

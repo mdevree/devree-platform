@@ -1,3 +1,4 @@
+import {purchaseChecks} from "./office/buyer";
 import type {SweepLease} from "./searcherSweepLease";
 import { CHECK,SWEEP_KEY } from "./zoekerProtocol";
 import { isCurrentListing, mutationDay, sourceSelection } from "./marketMutationOrder";
@@ -116,13 +117,14 @@ export async function activeOpportunityIds(now = new Date()) {
     where: {kind:"zoekadvies",contactId:{in:people},OR:[{state:{in:["signaal","herzien","akkoord","verzenden","onzeker","reactietermijn","kanaalcheck","na_poging","eindcontrole","dossiercheck"]}},{state:{in:["afgehandeld","overgeslagen","verzonden"]},updatedAt:{gte:recent}}]},
     select:{sourceKey:true,contactId:true}
   });
+  const buyers = await purchaseChecks(searchers.flatMap(s=>s.mauticContactId && people.includes(s.mauticContactId)?[s.mauticContactId]:[]),now);
   return open
     .filter((o) => {
       if (o.sourceType !== "realworks_object_match") return true;
       const c = o.mauticContactId;
       if (
         !c ||
-        skip.has(c) ||
+        skip.has(c) || buyers.has(c) ||
         queued.some(q=>q.contactId===c && /^zoek(check|vervolg)\//.test(q.sourceKey)) ||
         o.createdAt < recent ||
         !searchers.some(

@@ -1,3 +1,4 @@
+import { purchaseChecks } from "./buyer";
 import type { OfficeReview } from "@prisma/client";
 import { reviewEmail } from "../listingSearch";
 import { prisma } from "../prisma";
@@ -182,6 +183,8 @@ export async function sendSearch(
     throw new Stale();
   const claim = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM office_reviews WHERE contactId=${contactId} FOR UPDATE`;
+    if ((await purchaseChecks([contactId], new Date(), tx)).size)
+      throw new Stale();
     const recentSend = new Date(Date.now() - 14 * DAY);
     const move = await tx.moveCase.findUnique({
       where: { contactId },

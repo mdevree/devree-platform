@@ -1,3 +1,4 @@
+import { purchaseChecks } from "./buyer";
 import { heldAppointments } from "./hold";
 import type { FollowUpDraft } from "@prisma/client";
 import { prisma } from "../prisma";
@@ -13,6 +14,7 @@ import { isIndividueleBezichtiging } from "../systemDataQuality";
 export async function viewingSafeToRelease(d: FollowUpDraft) {
   if (!d.agendaAfspraakId || !d.mauticContactId || !d.recipientPhone)
     return false;
+  if ((await purchaseChecks([d.mauticContactId])).size) return false;
   const a = await prisma.agendaAfspraak.findUnique({
     where: { id: d.agendaAfspraakId },
   });

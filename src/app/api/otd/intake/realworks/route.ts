@@ -1,3 +1,4 @@
+import { recordBuyer } from "@/lib/office/buyerObservation";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -67,8 +68,16 @@ export async function POST(request: NextRequest) {
         take: 2,
       });
     }
+    // Separate evidence for follow-up. Preserve project phase, client roles and fees.
+    const extension = body?.source === "realworks_browserext" &&
+      body.realworksPath === "/servlets/objects/broker.brokerobject/save" &&
+      fields.source === "realworks" && !!process.env.N8N_WEBHOOK_SECRET && request.headers.get("x-webhook-secret")===process.env.N8N_WEBHOOK_SECRET;
     const decision = assessSaleIntake(candidates, otd, fields, disposition);
-    if (decision.ignoredReason) return { ignoredReason: decision.ignoredReason };
+    if (decision.ignoredReason) {
+      if (extension && candidates.length === 1 && intakeReadOnly(candidates[0]))
+        await recordBuyer(tx, fields, candidates[0]);
+      return { ignoredReason: decision.ignoredReason };
+    }
     const existing = candidates[0];
     if (existing) {
       const completed = decision.completed && !await transportBlocked(tx, existing.id, fields.lissttrans, new Date());
@@ -86,9 +95,11 @@ export async function POST(request: NextRequest) {
         await logChange(tx, "project", existing.id, "system:verkoopstatus", "Verstreken transportdatum",
           existing, project, "realworks:lissttrans:" + stringValue(fields.lissttrans));
       }
+      if (extension) await recordBuyer(tx, fields, project);
       return { project, created: false };
     }
     const project = await tx.project.create({ data: updateData });
+    if (extension) await recordBuyer(tx, fields, project);
     return { project, created: true };
   }
 

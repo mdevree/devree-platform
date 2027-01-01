@@ -1,3 +1,4 @@
+import { purchaseChecks, buyerReason } from "./buyer";
 import type { OfficeReview } from "@prisma/client";
 import { prisma } from "../prisma";
 import { Hold } from "../profile/serviceContext";
@@ -69,8 +70,24 @@ export async function scanFollow(now: Date) {
       },
     },
   });
+  const buyers = await purchaseChecks(
+    rows.flatMap((r) => (r.contactId ? [r.contactId] : [])),
+    now,
+  );
   let errors = 0;
   for (const row of rows) {
+    if (row.contactId && buyers.get(row.contactId) === buyerReason) {
+      try {
+        await prisma.$transaction((tx) =>
+          revise(tx, row, "Kantoor", "aankoop bevestigd", {
+            state: "afgehandeld",
+          }),
+        );
+      } catch {
+        errors++;
+      }
+      continue;
+    }
     const due = dateStep(row.state, row.updatedAt, now);
     if (!due && !visibleSteps.includes(row.state)) continue;
     try {

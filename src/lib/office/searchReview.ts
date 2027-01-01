@@ -15,6 +15,7 @@ import {
 } from "./searchFollow";
 import type { OfficeReview } from "@prisma/client";
 import { prisma } from "../prisma";
+import {purchaseChecks,buyerReason} from "./buyer";
 import { reviewEmail } from "../listingSearch";
 import { Hold } from "../profile/serviceContext";
 import { sendSearch, target } from "./searchDelivery";
@@ -84,8 +85,14 @@ export async function scanSearch(now = new Date()) {
     closed: 0,
     errors: followErrors,
   };
+  const buyers=await purchaseChecks(active.flatMap(r=>r.contactId?[r.contactId]:[]),now);
   for (const row of active) {
     try {
+      if(row.contactId && buyers.get(row.contactId)===buyerReason){
+        await prisma.$transaction(tx=>revise(tx,row,"Kantoor","aankoop bevestigd",{state:"overgeslagen"}));
+        stats.closed++;
+        continue;
+      }
       const item = entries.find((x) => x.key === row.sourceKey);
       const candidate = item && (await check(item, now));
       const state = !candidate
@@ -232,6 +239,7 @@ export async function searchList() {
     take: 20,
   });
   const waiting=await waitingSearch();
+  const buyers=await purchaseChecks(items.flatMap(r=>r.contactId?[r.contactId]:[]));
   const blocked = new Set<string>();
   for (const row of items.filter(
     (r) => visibleSteps.includes(r.state) && r.state !== "dossiercheck",
@@ -250,12 +258,13 @@ export async function searchList() {
     history,
     waiting,
     items: items.map(({ evidence, sourceKey, ...r }) => {
+      const buyer=r.contactId && buyers.get(r.contactId);
       if (sourceKey.startsWith(followPrefix)) {
         const state = blocked.has(r.id) ? "dossiercheck" : r.state;
         return {
           ...r,
           state,
-          reason: followReason({ ...r, state }),
+          reason: buyer || followReason({ ...r, state }),
           destination: null,
           follow: true,
         };
@@ -269,8 +278,8 @@ export async function searchList() {
           : null;
       return {
         ...r,
-        reason: evidence.slice(65),
-        destination,
+        reason: buyer || evidence.slice(65),
+        destination: buyer ? null : destination,
         check: sourceKey.startsWith(checkPrefix),
       };
     }),

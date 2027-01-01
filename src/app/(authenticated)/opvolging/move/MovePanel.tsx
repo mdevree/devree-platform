@@ -41,6 +41,7 @@ const reasonLabels: Record<string, string> = {
   realworks_relatie_zonder_mautic_koppeling: "Mautic-koppeling ontbreekt",
 };
 type Item = {
+  buyerCheck?: string;
   channelAdvice: string | null;
   adviceReason: string | null;
   preferredChannel: string | null;
@@ -101,6 +102,20 @@ function Case({ c, refresh }: { c: Item; refresh: () => Promise<void> }) {
     body !== (c.body || "") || (!wa && subject !== (c.subject || ""));
   async function act(action: string) {
     if (busy) return;
+    if (
+      action === "purchase" &&
+      !confirm(
+        "Weet je zeker dat deze relatie bij ons heeft gekocht? Deze zoekronde en een eventueel gekoppeld concept worden afgesloten. Dossiertaken en Realworks blijven staan.",
+      )
+    )
+      return;
+    if (
+      action === "resumeSearch" &&
+      !confirm(
+        "Heeft de klant bevestigd opnieuw te zoeken of is de koop niet doorgegaan? Nieuwe signalen kunnen weer worden beoordeeld. Dit verstuurt niets.",
+      )
+    )
+      return;
     if (
       action === "manual" &&
       !confirm(
@@ -177,6 +192,30 @@ function Case({ c, refresh }: { c: Item; refresh: () => Promise<void> }) {
           </a>
         )}
       </div>
+      {c.buyerCheck && (
+        <p className="my-3 text-sm font-medium">{c.buyerCheck}</p>
+      )}
+      {c.contactId && c.outcome !== "Afmelding" && open && (
+        <button
+          className={btn}
+          disabled={busy || dirty || !!feedback}
+          onClick={() => act("purchase")}
+        >
+          Gekocht via ons · zoekronde sluiten
+        </button>
+      )}
+      {c.buyerCheck &&
+        !wa &&
+        c.outcome !== "Afmelding" &&
+        ["gesloten", "verzonden", "nakijken"].includes(c.state) && (
+          <button
+            className={btn}
+            disabled={busy || dirty || !!feedback}
+            onClick={() => act("resumeSearch")}
+          >
+            Zoektocht hervat
+          </button>
+        )}
       {wa && (
         <section className="mt-4">
           <h2 className="text-lg font-semibold">
@@ -260,7 +299,9 @@ function Case({ c, refresh }: { c: Item; refresh: () => Promise<void> }) {
             ) : (
               <button
                 className="rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white disabled:opacity-40"
-                disabled={!!feedback || !c.recipient?.clientEmail}
+                disabled={
+                  !!c.buyerCheck || !!feedback || !c.recipient?.clientEmail
+                }
                 onClick={() => act("send")}
               >
                 {wa ? "Akkoord en appen" : "Akkoord en mailen"}
